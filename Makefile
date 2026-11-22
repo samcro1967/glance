@@ -82,7 +82,8 @@ DEPLOY_IMAGE ?= ghcr.io/samcro1967/glance:latest
 DEPLOY_DEV_IMAGE ?= ghcr.io/samcro1967/glance:dev
 DEPLOY_CONTAINER ?= glance
 DEPLOY_SERVICE ?= glance
-DEPLOY_DIR ?= ..
+DEPLOY_DIR ?= ../docker-compose
+DEPLOY_PROJECT_NAME ?= docker
 DEPLOY_COMPOSE_FILE ?= docker-compose.yml
 DEPLOY_URL ?= http://127.0.0.1:8092/
 DEPLOY_RETRIES ?= 6
@@ -1847,7 +1848,7 @@ deploy-status:
 	echo "Release=$${release_tag:-none}"; \
 	echo; \
 	echo "=== COMPOSE CONFIGURATION ==="; \
-	compose_images="$$(cd "$(DEPLOY_DIR)" && docker compose config --images "$(DEPLOY_SERVICE)" 2>/dev/null || true)"; \
+	compose_images="$$(cd "$(DEPLOY_DIR)" && COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose config --images "$(DEPLOY_SERVICE)" 2>/dev/null || true)"; \
 	if [ -n "$$compose_images" ]; then \
 		printf '%s\n' "$$compose_images"; \
 		if printf '%s\n' "$$compose_images" | grep -Fxq "$(DEPLOY_IMAGE)"; then \
@@ -1936,7 +1937,7 @@ deploy-dev:
 	echo "Image run:    $$run_id"; \
 	echo; \
 	echo "=== VERIFY BASE COMPOSE CONFIGURATION ==="; \
-	compose_images="$$(cd "$(DEPLOY_DIR)" && docker compose config --images "$(DEPLOY_SERVICE)")"; \
+	compose_images="$$(cd "$(DEPLOY_DIR)" && COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose config --images "$(DEPLOY_SERVICE)")"; \
 	if ! printf '%s\n' "$$compose_images" | grep -Fxq "$(DEPLOY_IMAGE)"; then \
 		echo "Refusing development deployment: base Compose configuration does not reference $(DEPLOY_IMAGE)."; \
 		echo "Keep the permanent Compose configuration on the formal latest image."; \
@@ -1961,7 +1962,7 @@ deploy-dev:
 	trap 'rm -f "$$override_file"' EXIT; \
 	printf 'services:\n  %s:\n    image: %s\n' "$(DEPLOY_SERVICE)" "$(DEPLOY_DEV_IMAGE)" > "$$override_file"; \
 	cd "$(DEPLOY_DIR)"; \
-	docker compose -f "$(DEPLOY_COMPOSE_FILE)" -f "$$override_file" up -d --force-recreate --no-deps "$(DEPLOY_SERVICE)"; \
+	COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose -f "$(DEPLOY_COMPOSE_FILE)" -f "$$override_file" up -d --force-recreate --no-deps "$(DEPLOY_SERVICE)"; \
 	echo; \
 	echo "=== VERIFY DEVELOPMENT CONTAINER ==="; \
 	container_version=""; \
@@ -2065,7 +2066,7 @@ deploy:
 	echo "Release:         $$release_tag"; \
 	echo; \
 	echo "=== VERIFY BASE COMPOSE CONFIGURATION ==="; \
-	compose_images="$$(cd "$(DEPLOY_DIR)" && docker compose config --images "$(DEPLOY_SERVICE)")"; \
+	compose_images="$$(cd "$(DEPLOY_DIR)" && COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose config --images "$(DEPLOY_SERVICE)")"; \
 	if ! printf '%s\n' "$$compose_images" | grep -Fxq "$(DEPLOY_IMAGE)"; then \
 		echo "Refusing deployment: base Compose configuration does not reference $(DEPLOY_IMAGE)."; \
 		echo "Formal production deployment requires the permanent Compose configuration to use latest."; \
@@ -2089,7 +2090,7 @@ deploy:
 	echo; \
 	echo "=== DEPLOY ==="; \
 	cd "$(DEPLOY_DIR)"; \
-	docker compose up -d --force-recreate --no-deps "$(DEPLOY_SERVICE)"; \
+	COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose up -d --force-recreate --no-deps "$(DEPLOY_SERVICE)"; \
 	echo; \
 	echo "=== VERIFY CONTAINER ==="; \
 	container_version=""; \
