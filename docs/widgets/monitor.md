@@ -135,6 +135,26 @@ How long to wait for a response from the server before considering it unreachabl
 
 Whether to ignore invalid/self-signed certificates.
 
+`headers`
+
+Optional HTTP headers sent with the server-side health check to `check-url`, or `url` when no check URL is configured. Headers can be inherited through hierarchical widget defaults and overridden per site. Use environment variable substitution for secrets.
+
+```yaml
+- type: monitor
+  sites:
+    - title: Protected Service
+      url: https://service.example.com
+      headers:
+        Authorization: "Bearer ${SERVICE_TOKEN}"
+    - title: Internal Service
+      url: https://service.example.com
+      check-url: http://192.168.1.100/health
+      headers:
+        Host: service.example.com
+```
+
+The `Host` header is recognized case-insensitively and overrides the HTTP request host, not the connection destination, TLS server name, or browser link. Use one spelling of `Host` across inherited defaults and site headers; conflicting values with different capitalization are rejected. A Host override differing from the URL host is subject to shared cross-origin redirect protection. Configured `basic-auth` credentials take precedence over an explicit `Authorization` header.
+
 `same-tab`
 
 Whether to open the link in the same or a new tab.
