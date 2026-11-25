@@ -8,6 +8,8 @@
 !/pkg/
 !/go.mod
 !/go.sum
+!/third_party/
+!/third_party/yaml.v3/
 !main.go
 !/docs/
 !/README.md

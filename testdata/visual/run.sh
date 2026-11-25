@@ -7,6 +7,11 @@ MODE="${1:-qa}"
 shift || true
 
 case "$MODE" in
+    config-editor)
+        RUNNER="testdata/visual/config-editor-browser.js"
+        RUNNER_ARGS=()
+        ACTIVITY="Configuration editor browser check"
+        ;;
     config-inspector|config-inspector-scale)
         RUNNER="testdata/visual/config-inspector-browser.js"
         RUNNER_ARGS=()
@@ -49,7 +54,7 @@ case "$MODE" in
         ;;
     *)
         echo "ERROR: unknown visual runner mode: $MODE" >&2
-        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, qa, docs, or all" >&2
+        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, qa, docs, or all" >&2
         exit 2
         ;;
 esac
@@ -95,6 +100,14 @@ elif [ "$MODE" = "widget-loading" ]; then
     make test-instance-start TEST_CONFIG=testdata/widget-loading.yml
 elif [ "$MODE" = "config-inspector" ]; then
     make test-instance-start TEST_CONFIG=testdata/config-inspector.yml
+elif [ "$MODE" = "config-editor" ]; then
+    fixture_dir="$(mktemp -d "$ROOT/.glance-editor-browser.XXXXXX")"
+    # shellcheck source=testdata/visual/config-editor-fixture.sh
+    source testdata/visual/config-editor-fixture.sh
+    prepare_config_editor_fixture "$fixture_dir"
+    export GLANCE_EDITOR_BROWSER_RECOVERY="$fixture_dir/recovery"
+    make test-instance-start TEST_CONFIG="$fixture_dir/config/glance.yml"
+    RUNNER_ARGS=("$fixture_dir")
 elif [ "$MODE" = "config-inspector-scale" ]; then
     fixture_dir="$(mktemp -d /tmp/glance-inspector-scale.XXXXXX)"
     GLANCE_INSPECTOR_SCALE_FIXTURE="$fixture_dir" make test-focused \

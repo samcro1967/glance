@@ -1221,10 +1221,46 @@ function markPageContentReady() {
     pageReadiness.reveal();
 }
 
+function setupConfigEditorLinks() {
+    const links = document.querySelectorAll("[data-check-config-editor]");
+    if (links.length === 0) return;
+
+    let expiration, generation = 0;
+    const rename = label => links.forEach(link => { link.textContent = label; });
+    async function refresh() {
+        const current = ++generation;
+        clearTimeout(expiration);
+        rename("Inspect config");
+        try {
+            const response = await fetch(`${pageData.baseURL}/api/config-inspector/editor/availability`, {
+                mode: "same-origin",
+                credentials: "same-origin",
+                cache: "no-store",
+                signal: AbortSignal.timeout(PAGE_CONTENT_FETCH_TIMEOUT_MS),
+            });
+            if (!response.ok) return;
+            const capability = await response.json();
+            const delay = Date.parse(capability.expires) - Date.now();
+            if (current === generation && delay > 0 && capability.writable > 0) {
+                rename("Edit config");
+                expiration = setTimeout(() => rename("Inspect config"), delay);
+            }
+        } catch {
+            // The inspector remains available when the capability check fails.
+        }
+    }
+
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) void refresh();
+    });
+    void refresh();
+}
+
 async function setupPage() {
     const setupStarted = performance.now();
     frontendDiagnostic("page_setup_start");
     runFrontendDiagnosticStage("decorations", () => setupDecorations());
+    setupConfigEditorLinks();
 
     runFrontendDiagnosticStage(
         "theme_picker",

@@ -48,7 +48,7 @@ The fork's differences from upstream span both user-visible functionality and un
 
 ### Dashboard, layout, and widgets
 
-- **Configuration inspector** — Adds an opt-in, administrator-only read-only workspace for inspecting dashboard membership, layout, curated widget properties, and source ownership. Inspired by the visual dashboard editor in [Dynacat](https://github.com/Panonim/dynacat). See [Configuration inspector](configuration.md#configuration-inspector).
+- **Configuration inspector** — Adds an opt-in administrator workspace for inspecting dashboard membership, layout, curated widget properties, and source ownership. Separately authorized writers can edit supported scalar properties in an eligible source file. Inspired by the visual dashboard editor in [Dynacat](https://github.com/Panonim/dynacat). See [Configuration inspector](configuration.md#configuration-inspector).
 
 - **Server Stats compact header visibility** — Adds optional per-server `hide-compact-header: true` to suppress the server name and status/uptime header in the compact view while preserving CPU, RAM, and disk metrics and the expanded view. Defaults to the existing visible-header presentation. Inspired by [Dynacat issue #215](https://github.com/Mayurifag/dynacat/issues/215) from [@Mayurifag](https://github.com/Mayurifag). See [Server Stats](widgets/server-stats.md).
 
@@ -429,12 +429,25 @@ the grant format. Edit the overlay and run `make test-prod-config-refresh`
 after each grant change. Removing a grant from the overlay removes it from
 the prepared configuration on refresh.
 
-Future configuration editing will use the same authenticated OIDC identity
-and grant matching under a separate writer allowlist. Writes require write
-enablement, inspector eligibility, and an explicit writer grant. The editor
-must check the current policy on every operation and again under reload
-coordination before mutation. Issuer and subject identify the OIDC actor
-internally for transaction ownership and audit attribution.
+For live editor acceptance, start or restart test-prod with
+`TEST_PROD_EDITOR_ISOLATION=true TEST_PROD_PROXIED=true`. Keep the test site's
+HTTPS origin and explicit trusted proxy in the private overlay. Set
+`server.config-inspector.editor.recovery-directory` to
+`/app/config-editor-recovery` and give the selected local and verified OIDC
+accounts writer grants. These include inspector access. Give a writer a
+separate inspector grant to retain read-only access after writer revocation.
+This mode uses the invoking
+non-root UID and GID, private writable config and recovery directories, a
+private copy of the reference's separately mounted `.env`, and read-only
+reference assets and time settings. The test container keeps the same name,
+port, and networks. The protected recovery directory and generated config
+are removed by `test-prod-stop`.
+
+For an isolated editor test, refresh reapplies the private overlay to the
+staged root baseline under the editor lock and preserves edited include
+files. Refresh resets edits made to the generated root file. Use
+`TEST_PROD_PROXIED=true` on refresh as on start. Restart with the same
+isolation flag to take a fresh copy of the reference.
 
 The helper uses Glance's YAML parser to locate mappings and verify the
 prepared result. It preserves source comments, formatting, line endings,

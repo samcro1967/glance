@@ -788,7 +788,7 @@ icon: /assets/gitea-icon.png
 The configuration inspector is disabled by default. Enable it to give selected
 administrators a read-only view of dashboard membership, page and widget
 structure, supported properties, and include ownership. It uses the existing
-local or OIDC login. The inspector does not write configuration.
+local or OIDC login. Writing requires separate editor enablement and grants.
 
 ```yaml
 server:
@@ -859,6 +859,90 @@ because it adds indentation. The inspector also bounds syntax traversal at
 1,600 widget and widget-default entries, 3,200 dashboard page memberships,
 24 widget nesting levels, and 4 MiB of snapshot JSON. If a nested include crosses
 the line budget, the displayed count reflects the completed root expansion.
+
+### Configuration editor API
+
+The editor is disabled by default. To enable its API, configure a dedicated
+private recovery directory and give each operator a writer grant. A writer
+grant also permits inspection. Use `auth.config-inspector` for readers and
+for writers who should retain inspection after their writer grant is
+removed. For example, an existing local account called `operator` can use
+this configuration.
+
+```yaml
+server:
+  config-inspector:
+    enabled: true
+    editor:
+      enabled: true
+      origin: https://glance.example.net
+      recovery-directory: /var/lib/glance/config-recovery
+      coordination: cooperative
+auth:
+  config-inspector-writers:
+    local-users: [operator]
+```
+
+Writer grants accept the same local usernames, verified OIDC emails and pinned
+subjects as inspector grants. Access still requires authority for every
+dashboard and page. The editor requires HTTPS at the configured origin. For
+Caddy or another TLS-terminating proxy, set `server.proxied`, explicitly list
+the proxy peer under `server.trusted-proxies`, and preserve the public Host and
+HTTPS scheme.
+
+On Docker, use a reserved Caddy address on a user-defined network and list
+that address in `server.trusted-proxies`. Caddy can continue to reach Glance
+by service name. Another option is a dedicated proxy-to-Glance network
+with a fixed CIDR, provided every member is trusted to assert forwarding
+headers. When Caddy reaches Glance over their Docker network, leave the
+backend port unpublished. Docker service names are for routing. Glance's proxy trust list
+accepts IP addresses and CIDRs.
+
+Open **Edit config** and select an eligible property. The dashboard link
+shows **Inspect config** when the session has read access and the editor
+cannot confirm writable fields. The workspace explains why editing is
+unavailable for an authorized writer. Editable booleans
+have a checkbox and page width has a menu. Changes are staged until you choose
+**Apply changes**. You can stage changes in one source file at a time and use
+**Discard** to clear the draft. After a conflict, review the refreshed
+configuration before staging again. If the Apply response is interrupted,
+use **Check apply status** to retrieve its outcome.
+
+The writable profile requires a local Linux ext filesystem with writable
+configuration directories. Individual-file mounts, symlinks, hardlinks and
+unverified metadata leave the affected sources read-only. Glance edits only
+existing explicit page `center-vertically`, page `width` (`default`, `slim`, or
+`wide`), and native clock `hide-header` values in a single, singly owned file
+per request. Page width must use an unquoted value. A slim page can have up to
+two columns. The candidate must pass the same strict validation as
+`config:validate`.
+
+Provision the recovery directory outside the configuration tree and served
+assets. It must belong to the Glance process UID with mode `0700`. It holds a
+stable `transaction.lock`, at most one pending record, and one previously
+committed preimage. Recovery records have mode `0600` and can contain secrets.
+Keep the directory private. The browser API never serves recovery contents.
+Glance checks unresolved records against the current source at startup.
+Uncertain outcomes require operator review and can disable editor writes.
+Recovery never overwrites YAML.
+
+Schedule manual changes outside browser Apply operations or have external
+tools take an exclusive advisory lock on the same `transaction.lock` for their
+update. Keep the lock file in place. A writer that ignores the lock can still
+change a pathname between its final check and rename.
+
+The JSON API lives under `/api/config-inspector/editor` and honors the configured
+base URL. A GET returns a short-lived edit revision, a CSRF token, and opaque
+handles for the eligible values. Apply uses POST on `/transactions` with
+`Content-Type: application/json`, the `X-Glance-Config-CSRF` header, and a body
+containing `requestId`, `baseRevision`, and `operations` with a `handle` and
+`value` for each operation. Use a JSON boolean for a checkbox or one of the
+strings in the field's `options` for page width. Request IDs should be random and use 16–64
+ASCII letters, digits, hyphens or underscores. A current writer can check their
+transaction with GET on `/transactions/{id}`, using the client request ID or the
+returned transaction ID. An identical retry from the same session returns the
+recorded result while it remains available. A stale draft requires a fresh
+capability and review.
 
 ## Analytics
 

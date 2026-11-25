@@ -1,0 +1,147 @@
+package glance
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"maps"
+	"os"
+	"slices"
+)
+
+var (
+	errConfigEditInputs     = errors.New("configuration edit inputs changed or are unavailable")
+	errConfigEditValidation = errors.New("configuration does not pass strict validation")
+)
+
+// Frozen inputs are transaction-local. Keep raw bytes and variable values out
+// of the inspector projection, logs, and HTTP error messages.
+type frozenConfigEditInputs struct {
+	root      configEditSource
+	original  *parsedYAMLConfig
+	files     map[string]configEditSource
+	env       map[string]string
+	variables map[string][]byte
+}
+
+type compiledConfigEdit struct {
+	source   *parsedYAMLConfig
+	expanded *parsedYAMLConfig
+	config   *config
+}
+
+func freezeConfigEditInputs(document *configEditDocument) (*frozenConfigEditInputs, error) {
+	parsed := document.parsed
+	sources := parsed.inspector.editFiles
+	if len(sources) == 0 || len(sources) != len(parsed.inspector.occurrences) {
+		return nil, errConfigEditInputs
+	}
+	inputs := &frozenConfigEditInputs{
+		root: sources[1], original: parsed, files: make(map[string]configEditSource),
+		env: make(map[string]string), variables: make(map[string][]byte),
+	}
+	for _, source := range sources {
+		if previous, exists := inputs.files[source.path]; exists &&
+			(!os.SameFile(previous.info, source.info) || !bytes.Equal(previous.contents, source.contents)) {
+			return nil, errConfigEditInputs
+		}
+		inputs.files[source.path] = source
+	}
+	// Resolve each dependency at most once, even when the same file or
+	// environment value is referenced using more than one variable expression.
+	var variableBytes int
+	_, err := expandConfigVariables(parsed, configVariableReads{
+		maxExpandedBytes: configInspectorMaxYAMLBytes,
+		lookupEnv: func(name string) (string, bool) {
+			if value, ok := inputs.env[name]; ok {
+				return value, true
+			}
+			value, ok := os.LookupEnv(name)
+			if ok {
+				inputs.env[name] = value
+			}
+			return value, ok
+		},
+		readFile: func(path string) ([]byte, error) {
+			if value, ok := inputs.variables[path]; ok {
+				return value, nil
+			}
+			value, err := readConfigEditVariableFile(path, configInspectorMaxSourceBytes-variableBytes)
+			if err == nil {
+				inputs.variables[path] = value
+				variableBytes += len(value)
+			}
+			return value, err
+		},
+	})
+	if err != nil {
+		return nil, errConfigEditInputs
+	}
+	return inputs, nil
+}
+
+// compile with an empty path reproduces the baseline. Other calls replace a
+// single captured source in memory and use the same frozen variable inputs.
+func (inputs *frozenConfigEditInputs) compile(path string, contents []byte) (*compiledConfigEdit, error) {
+	if _, exists := inputs.files[path]; path != "" && !exists {
+		return nil, errConfigEditInputs
+	}
+	contents = bytes.Clone(contents)
+	captured := &configInspectorSources{
+		hash: sha256.New(), files: make(map[string]int), editFiles: make(map[int]configEditSource),
+	}
+	parsed, err := expandConfigIncludes(inputs.root.path, nil, 0, captured, 0, 0,
+		func(name string, _ int) ([]byte, bool, os.FileInfo, error) {
+			source, ok := inputs.files[name]
+			if !ok {
+				return nil, false, nil, errConfigEditInputs
+			}
+			if name == path {
+				return contents, true, source.info, nil
+			}
+			return source.contents, true, source.info, nil
+		})
+	if err != nil || captured.failure.Code != "" || len(parsed.Contents) > configInspectorMaxYAMLBytes ||
+		!maps.Equal(inputs.original.Includes, parsed.Includes) ||
+		!slices.Equal(inputs.original.Sources, parsed.Sources) ||
+		!slices.Equal(inputs.original.inspectorOccurrences, parsed.inspectorOccurrences) ||
+		!slices.Equal(inputs.original.inspector.occurrences, captured.occurrences) {
+		return nil, errConfigEditInputs
+	}
+	expanded, err := expandConfigVariables(parsed, configVariableReads{
+		maxExpandedBytes: configInspectorMaxYAMLBytes,
+		lookupEnv: func(name string) (string, bool) {
+			value, ok := inputs.env[name]
+			return value, ok
+		},
+		readFile: func(path string) ([]byte, error) {
+			value, ok := inputs.variables[path]
+			if !ok {
+				return nil, errConfigEditInputs
+			}
+			return value, nil
+		},
+	})
+	if err != nil || len(expanded.Contents) > configInspectorMaxYAMLBytes {
+		return nil, errConfigEditInputs
+	}
+	compiled, err := compileExpandedConfig(expanded, false)
+	if err != nil || len(configValidationIssues(compiled)) != 0 {
+		return nil, errConfigEditValidation
+	}
+	return &compiledConfigEdit{source: parsed, expanded: expanded, config: compiled}, nil
+}
+
+func (inputs *frozenConfigEditInputs) variablesCurrent() bool {
+	for name, expected := range inputs.env {
+		if value, ok := os.LookupEnv(name); !ok || value != expected {
+			return false
+		}
+	}
+	for path, expected := range inputs.variables {
+		if value, err := readConfigEditVariableFile(path, len(expected)); err != nil || !bytes.Equal(value, expected) {
+			return false
+		}
+	}
+	return true
+}

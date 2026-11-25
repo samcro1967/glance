@@ -100,12 +100,21 @@ type configInspectorSources struct {
 	readCount   int
 	files       map[string]int
 	occurrences []configInspectorSource
+	editFiles   map[int]configEditSource
 }
 
 // Use the canonical include walk even when a rooted proof is unavailable.
 // Close the root before handing captured metadata to the runtime.
 func readInspectorIncludes(path string) (*parsedYAMLConfig, error) {
-	sources := &configInspectorSources{hash: sha256.New(), files: make(map[string]int)}
+	return readConfigIncludesCaptured(path, nil)
+}
+
+func readConfigIncludesCaptured(path string, editFiles map[int]configEditSource) (*parsedYAMLConfig, error) {
+	return readConfigIncludesWithProvenance(path, nil, editFiles)
+}
+
+func readConfigIncludesWithProvenance(path string, includes map[string]struct{}, editFiles map[int]configEditSource) (*parsedYAMLConfig, error) {
+	sources := &configInspectorSources{hash: sha256.New(), files: make(map[string]int), editFiles: editFiles}
 	if absolute, err := filepath.Abs(path); err == nil && !inspectorHasParentTraversal(path) {
 		sources.root = openInspectorRoot(filepath.Dir(absolute))
 	}
@@ -115,26 +124,47 @@ func readInspectorIncludes(path string) (*parsedYAMLConfig, error) {
 			sources.root = nil
 		}()
 	}
-	return readConfigIncludes(path, nil, 0, sources, 0, 0)
+	return readConfigIncludes(path, includes, 0, sources, 0, 0)
 }
 
-func (s *configInspectorSources) read(path string, parent int) ([]byte, bool, error) {
+func (s *configInspectorSources) read(path string, parent int) ([]byte, bool, os.FileInfo, error) {
+	if s.editFiles != nil {
+		// Editor capture needs complete rooted proof and a bounded read.
+		// A source outside that profile is still available to ordinary loading.
+		if s.root == nil || s.failure.Code != "" {
+			return nil, false, nil, errConfigEditSource
+		}
+		edit, info := openConfigEditSource(s.root, path, nil)
+		if edit == nil {
+			return nil, false, nil, errConfigEditSource
+		}
+		defer func() { _ = edit.Close() }()
+		remaining := configInspectorMaxSourceBytes - s.readBytes
+		if info.Size() > int64(remaining) {
+			return nil, false, nil, errConfigEditSource
+		}
+		contents, err := io.ReadAll(io.LimitReader(edit, int64(remaining)+1))
+		if err != nil || len(contents) > remaining {
+			return nil, false, nil, errConfigEditSource
+		}
+		return contents, true, info, nil
+	}
 	if s.root == nil || s.failure.Code != "" || (parent != 0 && s.occurrences[parent-1].Opaque) {
 		contents, err := os.ReadFile(path)
-		return contents, false, err
+		return contents, false, nil, err
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	defer func() { _ = file.Close() }()
 	if rooted := inspectorRootedFile(s.root, path, file); rooted != nil {
 		defer func() { _ = rooted.Close() }()
 		contents, err := io.ReadAll(rooted)
-		return contents, true, err
+		return contents, true, nil, err
 	}
 	contents, err := io.ReadAll(file)
-	return contents, false, err
+	return contents, false, nil, err
 }
 
 func inspectorHasParentTraversal(path string) bool {

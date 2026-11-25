@@ -1,3 +1,5 @@
+import { createInspectorEditor } from './config-inspector-editor.js';
+
 const root = document.querySelector('[data-config-inspector]');
 const find = name => root.querySelector('[data-inspector-' + name + ']');
 const status = find('status');
@@ -19,6 +21,13 @@ const expanded = new Set();
 const layoutExpanded = new Set();
 const layoutCards = new Map();
 let requestSequence = 0;
+const editor = createInspectorEditor({
+    endpoint: root.dataset.configEditor,
+    find,
+    render: () => renderProperties(entries.get(selection)),
+    reload: loadSnapshot,
+    focusSelection: () => heading.focus(),
+});
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -253,9 +262,10 @@ function locationLabel(source) {
         (definition ? ' · Definition ' + definition : '') + (reuse > 1 ? ' · ' + reuse + ' occurrences' : '');
 }
 
-function property(list, label, value, note) {
+function property(list, label, value, note, control) {
     const row = element('div', undefined, 'inspector-property');
-    const details = element('dd', value);
+    const details = element('dd', control ? undefined : value);
+    if (control) details.append(control);
     if (note) details.append(element('small', note));
     row.append(element('dt', label), details);
     list.append(row);
@@ -297,20 +307,34 @@ function renderProperties(entry) {
     if (node.kind === 'diagnostics') property(summary, 'Messages', String(view.diagnostics?.length ?? 0));
     if (node.kind === 'schema') property(summary, 'Widget types', String(view.schema.length));
     if (summary.childElementCount) properties.append(summary);
-    if (node.fields?.length) {
+    const projectedFields = node.fields ?? [];
+    const additionalFields = editor.alternateFields(entry.key)
+        .filter(editable => !projectedFields.some(field => field.name === editable.property));
+    if (projectedFields.length || additionalFields.length) {
         const fields = element('dl', undefined, 'inspector-fields');
-        for (const field of node.fields) {
+        for (const field of projectedFields) {
             const state = fieldState(field);
             const value = field.value === '' ? 'Empty string' : field.value ?? state;
             const notes = [field.value === undefined ? '' : state, field.effective === undefined ? '' : 'Effective: ' + field.effective];
             if (field.origin && field.origin !== 'Built-in widget default') notes.push(field.origin);
             if (field.source) notes.push(locationLabel(field.source));
-            property(fields, fieldLabel(field.name), value, notes.filter(Boolean).join(' · '));
+            const label = fieldLabel(field.name);
+            // A writer capability proves the exact token for this revision
+            // independently of the read-only inspector's display boundaries.
+            const control = editor.control(entry.key, label, field.name, element);
+            if (control) notes[0] = 'Editable';
+            property(fields, label, value, notes.filter(Boolean).join(' · '), control);
+        }
+        for (const field of additionalFields) {
+            const label = fieldLabel(field.property);
+            property(fields, label, String(field.value), 'Editable',
+                editor.control(entry.key, label, field.property, element));
         }
         properties.append(fields);
     } else if (node.kind === 'widget' || node.kind === 'micro') {
         properties.append(element('p', 'No inspectable properties.', 'inspector-muted'));
     }
+    editor.update?.();
 }
 
 function layoutButton(entry) {
@@ -542,8 +566,8 @@ narrow.addEventListener('change', () => ensureLayout(entries.get(selection)));
 dashboard.addEventListener('change', () => showDashboard(page.value));
 page.addEventListener('change', rebuildPage);
 
-function showSnapshot(result) {
-    const sameRevision = Boolean(revision) && revision === result.revision;
+function showSnapshot(result, preserveRevision) {
+    const sameRevision = Boolean(revision) && (revision === result.revision || preserveRevision === result.revision);
     const previousDashboard = sameRevision ? dashboard.value : '0';
     const previousPage = sameRevision ? page.value : '';
     if (!sameRevision) {
@@ -608,8 +632,9 @@ function snapshotFailureMessage(diagnostic) {
     return message;
 }
 
-async function loadSnapshot() {
+async function loadSnapshot({ preserveRevision, message } = {}) {
     const sequence = ++requestSequence;
+    editor.reset();
     refresh.disabled = true;
     status.textContent = 'Loading configuration snapshot…';
     try {
@@ -617,6 +642,7 @@ async function loadSnapshot() {
         if (sequence !== requestSequence) return;
         if (!response.ok) {
             const accessLost = [401, 403, 404].includes(response.status);
+            if (accessLost) editor.reset(true);
             clearSnapshot();
             status.textContent = accessLost ? 'Configuration inspector access is unavailable.' : 'Unable to load the configuration snapshot.';
             return;
@@ -628,16 +654,17 @@ async function loadSnapshot() {
             status.textContent = snapshotFailureMessage(result.snapshotDiagnostic);
             return;
         }
-        showSnapshot(result);
-        status.textContent = result.rejected
+        showSnapshot(result, preserveRevision);
+        status.textContent = message || (result.rejected
             ? 'The latest reload was rejected. Showing the last accepted configuration.'
-            : 'Read-only snapshot of the accepted configuration.';
+            : root.dataset.configEditor ? 'Showing the accepted configuration.' : 'Read-only snapshot of the accepted configuration.');
+        await editor.snapshot(result);
     } catch {
         if (sequence !== requestSequence) return;
         clearSnapshot();
         status.textContent = 'Unable to load the configuration snapshot.';
     } finally {
-        if (sequence === requestSequence) refresh.disabled = false;
+        if (sequence === requestSequence) refresh.disabled = editor.blocksRefresh();
     }
 }
 

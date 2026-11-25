@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const configInspectorPath = "/api/config-inspector"
@@ -27,47 +28,64 @@ type configInspectorGrants struct {
 	OIDCSubjects []configInspectorOIDCSubject `yaml:"oidc-subjects"`
 }
 
+func (grants configInspectorGrants) empty() bool {
+	return len(grants.LocalUsers)+len(grants.OIDCUsers)+len(grants.OIDCSubjects) == 0
+}
+
 func validateConfigInspector(c *config, parsed *parsedYAMLConfig, sources *configSemanticSources) error {
 	grants := c.Auth.ConfigInspector
-	if c.Server.ConfigInspector.Enabled && len(grants.LocalUsers)+len(grants.OIDCUsers)+len(grants.OIDCSubjects) == 0 {
+	if c.Server.ConfigInspector.Enabled && grants.empty() && c.Auth.ConfigInspectorWriters.empty() {
 		return semanticConfigDiagnostic(parsed, semanticSourceLine(sources.serverConfigInspector, sources.server, sources.root),
-			errors.New("server.config-inspector.enabled requires at least one explicit inspector grant"))
+			errors.New("server.config-inspector.enabled requires at least one explicit inspector or writer grant"))
 	}
 	line := semanticSourceLine(sources.authConfigInspector, sources.auth, sources.root)
+	if err := validateConfigInspectorGrants(c, grants, "auth.config-inspector"); err != nil {
+		return semanticConfigDiagnostic(parsed, line, err)
+	}
+	if err := validateConfigInspectorGrants(c, c.Auth.ConfigInspectorWriters, "auth.config-inspector-writers"); err != nil {
+		return semanticConfigDiagnostic(parsed, semanticSourceLine(sources.authConfigInspectorWriters, sources.auth, sources.root), err)
+	}
+	if err := validateConfigEditor(c); err != nil {
+		return semanticConfigDiagnostic(parsed, semanticSourceLine(sources.serverConfigInspector, sources.server, sources.root), err)
+	}
+	return nil
+}
+
+func validateConfigInspectorGrants(c *config, grants configInspectorGrants, key string) error {
 	localUsers := make(map[string]bool, len(grants.LocalUsers))
 	for _, username := range grants.LocalUsers {
 		if c.Auth.Users[username] == nil {
-			return semanticConfigDiagnostic(parsed, line, errors.New("auth.config-inspector.local-users must name configured local users"))
+			return errors.New(key + ".local-users must name configured local users")
 		}
 		if localUsers[username] {
-			return semanticConfigDiagnostic(parsed, line, errors.New("auth.config-inspector.local-users contains a duplicate grant"))
+			return errors.New(key + ".local-users contains a duplicate grant")
 		}
 		localUsers[username] = true
 	}
 	if len(grants.OIDCUsers) > 0 && c.Auth.OIDC.Issuer == "" {
-		return semanticConfigDiagnostic(parsed, line, errors.New("auth.config-inspector.oidc-users requires a configured OIDC provider"))
+		return errors.New(key + ".oidc-users requires a configured OIDC provider")
 	}
 	oidcUsers := make(map[string]bool, len(grants.OIDCUsers))
 	for _, email := range grants.OIDCUsers {
 		normalized := normalizeOIDCEmail(email)
 		if normalized == "" {
-			return semanticConfigDiagnostic(parsed, line, errors.New("auth.config-inspector.oidc-users entries must not be empty"))
+			return errors.New(key + ".oidc-users entries must not be empty")
 		}
 		if oidcUsers[normalized] {
-			return semanticConfigDiagnostic(parsed, line, errors.New("auth.config-inspector.oidc-users contains a duplicate grant"))
+			return errors.New(key + ".oidc-users contains a duplicate grant")
 		}
 		oidcUsers[normalized] = true
 	}
 	oidcSubjects := make(map[configInspectorOIDCSubject]bool, len(grants.OIDCSubjects))
 	for _, subject := range grants.OIDCSubjects {
 		if subject.Issuer == "" || subject.Issuer != c.Auth.OIDC.Issuer || strings.TrimSpace(subject.Subject) == "" {
-			return semanticConfigDiagnostic(parsed, line, errors.New("auth.config-inspector.oidc-subjects requires the configured issuer and a nonempty subject"))
+			return errors.New(key + ".oidc-subjects requires the configured issuer and a nonempty subject")
 		}
 		if _, err := encodeOIDCPrincipal(subject.Issuer, subject.Subject); err != nil {
-			return semanticConfigDiagnostic(parsed, line, errors.New("auth.config-inspector.oidc-subjects contains an invalid principal"))
+			return errors.New(key + ".oidc-subjects contains an invalid principal")
 		}
 		if oidcSubjects[subject] {
-			return semanticConfigDiagnostic(parsed, line, errors.New("auth.config-inspector.oidc-subjects contains a duplicate grant"))
+			return errors.New(key + ".oidc-subjects contains a duplicate grant")
 		}
 		oidcSubjects[subject] = true
 	}
@@ -78,7 +96,28 @@ func (a *application) canInspectConfig(session authenticatedSession) bool {
 	if !a.Config.Server.ConfigInspector.Enabled || !a.RequiresAuth {
 		return false
 	}
-	grants := a.Config.Auth.ConfigInspector
+	if !a.Config.Auth.ConfigInspector.matches(session) && !a.hasConfigWriterGrant(session) {
+		return false
+	}
+	if !a.authorization.canAccessAllDashboards(session.AuthorizationIdentity, a.dashboards) {
+		return false
+	}
+	for _, dashboard := range a.dashboards {
+		for _, page := range dashboard.Pages {
+			if !a.authorization.canAccessDashboardPage(session.AuthorizationIdentity, dashboard, page) {
+				return false
+			}
+		}
+	}
+	for i := range a.Config.Pages {
+		if !a.authorization.canAccessPage(session.AuthorizationIdentity, &a.Config.Pages[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (grants configInspectorGrants) matches(session authenticatedSession) bool {
 	switch session.Method {
 	case authMethodLocal:
 		if session.Principal == "" || !slices.Contains(grants.LocalUsers, session.Principal) {
@@ -98,21 +137,6 @@ func (a *application) canInspectConfig(session authenticatedSession) bool {
 		}
 	default:
 		return false
-	}
-	if !a.authorization.canAccessAllDashboards(session.AuthorizationIdentity, a.dashboards) {
-		return false
-	}
-	for _, dashboard := range a.dashboards {
-		for _, page := range dashboard.Pages {
-			if !a.authorization.canAccessDashboardPage(session.AuthorizationIdentity, dashboard, page) {
-				return false
-			}
-		}
-	}
-	for i := range a.Config.Pages {
-		if !a.authorization.canAccessPage(session.AuthorizationIdentity, &a.Config.Pages[i]) {
-			return false
-		}
 	}
 	return true
 }
@@ -154,9 +178,16 @@ func (a *application) handleConfigInspectorWorkspace(w http.ResponseWriter, r *h
 		}
 	}
 	data := struct {
-		App   *application
-		Theme *themeProperties
-	}{a, &theme}
+		App                         *application
+		Theme                       *themeProperties
+		Editor                      bool
+		EditorRequiresSecureRequest bool
+	}{App: a, Theme: &theme}
+	session, authenticated := a.resolveAuthenticatedSession(r, time.Now())
+	if authenticated && a.canWriteConfig(session) {
+		data.Editor = a.configEditor != nil && a.acceptsConfigEditorRequest(r, false)
+		data.EditorRequiresSecureRequest = !data.Editor
+	}
 	var response bytes.Buffer
 	if err := configInspectorTemplate().Execute(&response, data); err != nil {
 		writeInternalServerError(w, "Unable to render configuration inspector", err)
@@ -164,6 +195,10 @@ func (a *application) handleConfigInspectorWorkspace(w http.ResponseWriter, r *h
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(response.Bytes())
+}
+
+func (a *application) canOfferConfigEditor(r *http.Request, session authenticatedSession) bool {
+	return a.configEditor != nil && a.canWriteConfig(session) && a.acceptsConfigEditorRequest(r, false)
 }
 
 func (a *application) handleConfigInspectorSnapshot(w http.ResponseWriter, r *http.Request) {

@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
 	"syscall"
 	"time"
 
@@ -209,6 +208,9 @@ func serveApp(configPath string) error {
 	initialApp.configDiagnostics = configDiagnostics
 	initialApp.profilingDiagnostics = profilingDiagnostics
 	initialApp.acceptInspectorSource(parsedConfig, nil)
+	generation := &runtimeGeneration{config: &initialApp.Config}
+	editor := newConfigEditor(configPath, generation)
+	initialApp.configEditor = editor
 
 	initialHandler := initialApp.router()
 	server, err := newProcessServer(
@@ -221,13 +223,9 @@ func serveApp(configPath string) error {
 	}
 	server.profileDiagnostics = profilingDiagnostics
 	server.setActiveApplication(initialApp)
+	editor.server = server
 
-	initialRuntime := initialApp.startRuntime()
-	generation := &runtimeGeneration{
-		runtime: initialRuntime,
-		config:  &initialApp.Config,
-	}
-	var reloadMu sync.Mutex
+	generation.runtime = initialApp.startRuntime()
 
 	server.reconcileProfiling(initialApp.Config.Server.FrontendDiagnostics)
 	configDiagnostics.recordLoaded(time.Now())
@@ -257,9 +255,6 @@ func serveApp(configPath string) error {
 	}()
 
 	onChange := func(newParsed *parsedYAMLConfig) {
-		reloadMu.Lock()
-		defer reloadMu.Unlock()
-
 		active := generation.runtime.app
 		if newParsed.inspectorSourceOnly {
 			state := active.configInspector.Load()
@@ -303,6 +298,7 @@ func serveApp(configPath string) error {
 
 		configDiagnostics.recordReloadAccepted(time.Now())
 		slog.Info("Configuration reload accepted")
+		editor.initialize(generation.runtime.app)
 		generation.completeReload(previousRuntime)
 	}
 
@@ -325,23 +321,22 @@ func serveApp(configPath string) error {
 		slog.Error("Error watching configuration files", "error", err)
 	}
 
-	stopWatching, watchErr := configFilesWatcherWithSources(
+	stopWatching, watchErr := watchConfigFiles(
 		configPath,
 		parsedConfig,
 		onChange,
 		onErr,
-		func() bool {
-			active := server.activeApplication.Load()
-			return active != nil && active.Config.Server.ConfigInspector.Enabled
+		configWatchOptions{
+			inspect: func() bool {
+				return generation.runtime.app.Config.Server.ConfigInspector.Enabled
+			},
+			coordinate:  generation.coordinate,
+			watchStatus: editor.watching.Store,
+			consume:     editor.observe,
 		},
 	)
-	if watchErr == nil {
-		defer func() {
-			if err := stopWatching(); err != nil {
-				slog.Warn("Failed to stop configuration file watcher", "error", err)
-			}
-		}()
-	} else {
+	generation.coordinate(func() { editor.initialize(generation.runtime.app) })
+	if watchErr != nil {
 		slog.Warn(
 			"Failed to start configuration file watcher; configuration changes require a manual restart",
 			"error", watchErr,
@@ -358,9 +353,13 @@ func serveApp(configPath string) error {
 		slog.Info("Shutdown signal received")
 	}
 
-	reloadMu.Lock()
-	generation.runtime.stop()
-	reloadMu.Unlock()
+	if watchErr == nil {
+		editor.watching.Store(false)
+		if err := stopWatching(); err != nil {
+			slog.Warn("Failed to stop configuration file watcher", "error", err)
+		}
+	}
+	generation.coordinate(func() { generation.runtime.stop() })
 
 	if err := server.shutdown(); err != nil {
 		if serveErr != nil {

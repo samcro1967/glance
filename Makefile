@@ -41,6 +41,7 @@ TEST_PROD_PROXIED ?= false
 TEST_PROD_EXTRA_ENV ?= GLANCE_OIDC_CLIENT_ID GLANCE_OIDC_CLIENT_SECRET
 TEST_PROD_CONFIG_APPEND_FILE ?= test-prod.yml
 TEST_PROD_CONFIG_DIR ?= .glance-prod-test-config
+TEST_PROD_EDITOR_ISOLATION ?= false
 PPROF_DIR ?= .pprof
 PROFILE ?= heap
 PPROF_SECONDS ?= 30
@@ -175,6 +176,7 @@ help:
 	@echo "                                  Resource-proxy test origins are loaded from .env.test"
 	@echo "                                  Browser frontend diagnostics are enabled by default"
 	@echo "                                  TEST_PROD_EXTRA_ENV='VAR1 VAR2' forwards additional env"
+	@echo "                                  TEST_PROD_EDITOR_ISOLATION=true isolates editor writes and recovery"
 	@echo "    make test-prod-config-refresh Refresh includes and atomically publish the prepared test config"
 	@echo "                                  Use after changing the local overlay while running"
 	@echo "    make test-prod-restart        Cleanly replace the production-runtime current-source test"
@@ -246,6 +248,8 @@ help:
 	@echo "  make frontend-unit            Run targeted frontend JavaScript unit tests"
 	@echo "  make frontend-check           Run frontend regression checks"
 	@echo "  make widget-loading-check     Check cold widget loading and late SSE delivery"
+	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
+	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
 	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
 	@echo "  make check                    Tests + race + build + format + whitespace + docs + lint + frontend audit"
 	@echo "  make lint                     Run correctness-oriented Go static analysis"
@@ -319,6 +323,10 @@ goreleaser-check:
 test:
 	go test ./...
 
+.PHONY: test-yaml-parser
+test-yaml-parser:
+	go test -count=1 gopkg.in/yaml.v3
+
 test-race:
 	go test -race ./...
 
@@ -382,7 +390,7 @@ docs-check: .glance-test-prod-config-tool
 	python3 -m unittest discover -s scripts -p test_check_docs.py -v
 	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
 
-check: test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit
+check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit
 
 lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
@@ -2419,7 +2427,7 @@ test-instance-restart:
 
 .PHONY: test-prod-start test-prod-restart test-prod-config-refresh test-prod-status test-prod-stop
 
-.glance-test-prod-config-tool: Makefile scripts/testprodconfig/main.go go.mod go.sum
+.glance-test-prod-config-tool: Makefile scripts/testprodconfig/main.go go.mod go.sum $(wildcard third_party/yaml.v3/go.mod third_party/yaml.v3/*.go)
 	@set -euo pipefail; \
 	temporary="$$(mktemp "$@.XXXXXX")"; \
 	trap 'rm -f "$$temporary"' EXIT; \
@@ -2437,6 +2445,8 @@ test-prod-config-refresh: .glance-test-prod-config-tool
 		exit 1; \
 	fi; \
 	config_override="$(TEST_PROD_CONFIG_DIR)"; \
+	isolated="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{index .Config.Labels "com.glance.test.editor-isolation"}}')"; \
+	if [ "$$isolated" = "true" ]; then config_override="$$config_override/config"; fi; \
 	config_file="$$config_override/glance.yml"; \
 	if [ ! -d "$$config_override" ] || [ ! -f "$$config_file" ]; then \
 		echo "Production-runtime test config override is unavailable: $$config_override"; \
@@ -2455,18 +2465,32 @@ test-prod-config-refresh: .glance-test-prod-config-tool
 	case "$$config_source/" in \
 		"$$config_override/"*) echo "Test config must be isolated from the production config directory."; exit 1;; \
 	esac; \
-	shopt -s dotglob nullglob; \
-	for entry in "$$config_source"/*; do \
-		if [ "$${entry##*/}" != glance.yml ]; then \
-			cp -a -- "$$entry" "$$config_override"/; \
+	root_source="$$config_source/glance.yml"; \
+	if [ "$$isolated" = "true" ]; then \
+		private_root="$$(dirname -- "$$config_override")"; \
+		test_config_mount="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{range .Mounts}}{{if eq .Destination "/app/config"}}{{.Source}}{{end}}{{end}}')"; \
+		test_recovery_mount="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{range .Mounts}}{{if eq .Destination "/app/config-editor-recovery"}}{{.Source}}{{end}}{{end}}')"; \
+		if [ "$$test_config_mount" != "$$config_override" ] || [ "$$test_recovery_mount" != "$$private_root/recovery" ]; then \
+			echo "The isolated test mounts do not match the generated directory."; exit 1; \
 		fi; \
-	done; \
+		root_source="$$private_root/baseline.yml"; \
+		umask 077; \
+		exec 9<>"$$private_root/recovery/transaction.lock"; \
+		flock -n 9 || { echo "Configuration is being updated; retry refresh after Apply finishes."; exit 1; }; \
+	else \
+		shopt -s dotglob nullglob; \
+		for entry in "$$config_source"/*; do \
+			if [ "$${entry##*/}" != glance.yml ]; then \
+				cp -a -- "$$entry" "$$config_override"/; \
+			fi; \
+		done; \
+	fi; \
 	overlay_args=(); \
 	if [ -n "$(TEST_PROD_CONFIG_APPEND_FILE)" ]; then \
 		overlay_args+=(--overlay "$(TEST_PROD_CONFIG_APPEND_FILE)"); \
 	fi; \
 	python3 scripts/prepare_test_prod_config.py \
-		--source "$$config_source/glance.yml" \
+		--source "$$root_source" \
 		--destination "$$config_file" \
 		--frontend-diagnostics "$(TEST_FRONTEND_DIAGNOSTICS)" \
 		--https "$(TEST_PROD_HTTPS)" --proxied "$(TEST_PROD_PROXIED)" \
@@ -2476,6 +2500,10 @@ test-prod-config-refresh: .glance-test-prod-config-tool
 
 test-prod-start: .glance-test-prod-config-tool
 	@set -euo pipefail; \
+	isolated="$(TEST_PROD_EDITOR_ISOLATION)"; \
+	if [ "$$isolated" != "true" ] && [ "$$isolated" != "false" ]; then \
+		echo "TEST_PROD_EDITOR_ISOLATION must be true or false."; exit 1; \
+	fi; \
 	if [ "$(TEST_FRONTEND_DIAGNOSTICS)" != "false" ] && [ "$(TEST_FRONTEND_DIAGNOSTICS)" != "true" ]; then \
 		echo "TEST_FRONTEND_DIAGNOSTICS must be true or false."; \
 		exit 1; \
@@ -2501,7 +2529,33 @@ test-prod-start: .glance-test-prod-config-tool
 		echo "Runtime reference container does not exist: $(TEST_RUNTIME_CONTAINER)"; \
 		exit 1; \
 	fi; \
-	$(MAKE) --no-print-directory test-all-stop >/dev/null; \
+	previous_profile="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{index .Config.Labels "com.glance.test.editor-isolation"}}' 2>/dev/null || true)"; \
+	if [ "$$isolated" = "true" ]; then \
+		if [ "$(TEST_PROD_CONFIG_OVERRIDE)" != "true" ] || [ "$$(id -u)" -eq 0 ]; then \
+			echo "Editor isolation requires a private config override and a non-root operator."; exit 1; \
+		fi; \
+		reference_id="$$(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format '{{.Id}}')"; \
+		current_id="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{.Id}}' 2>/dev/null || true)"; \
+		if [ "$$reference_id" = "$$current_id" ]; then \
+			echo "The isolated test container cannot be the runtime reference."; exit 1; \
+		fi; \
+		private_root="$$(realpath -m -- "$(TEST_PROD_CONFIG_DIR)")"; \
+		mount_sources="$$(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format '{{range .Mounts}}{{println .Source}}{{end}}')"; \
+		while IFS= read -r source; do \
+			[ -n "$$source" ] || continue; \
+			source="$$(realpath -m -- "$$source")"; \
+			if [ "$$source" = "/" ] || [ "$$private_root" = "/" ]; then \
+				echo "Test storage intersects a reference mount."; exit 1; \
+			fi; \
+			case "$$private_root/" in "$$source/"*) echo "Test storage intersects a reference mount."; exit 1;; esac; \
+			case "$$source/" in "$$private_root/"*) echo "Test storage intersects a reference mount."; exit 1;; esac; \
+		done <<< "$$mount_sources"; \
+		$(MAKE) --no-print-directory test-prod-stop >/dev/null; \
+	elif [ "$$previous_profile" = "true" ]; then \
+		echo "Use TEST_PROD_EDITOR_ISOLATION=true to restart this test, or run test-prod-stop first."; exit 1; \
+	else \
+		$(MAKE) --no-print-directory test-all-stop >/dev/null; \
+	fi; \
 	echo "=== BUILD CURRENT SOURCE TEST IMAGE ==="; \
 	docker build --build-arg BUILD_REVISION="$$(git rev-parse HEAD)" -t "$(TEST_PROD_IMAGE)" .; \
 	image_id="$$(docker image inspect "$(TEST_PROD_IMAGE)" --format "{{.Id}}")"; \
@@ -2509,9 +2563,14 @@ test-prod-start: .glance-test-prod-config-tool
 	echo; \
 	echo "=== START WITH PRODUCTION RUNTIME ==="; \
 	config_override=""; \
+	generated_dir=""; \
+	test_started=false; \
 	cleanup_config_override() { \
-		if [ -n "$$config_override" ]; then \
-			rm -rf "$$config_override"; \
+		if [ "$$isolated" = "true" ] && [ "$$test_started" = "true" ]; then \
+			docker rm -f "$(TEST_PROD_CONTAINER)" >/dev/null || true; \
+		fi; \
+		if [ -n "$$generated_dir" ]; then \
+			rm -rf -- "$$generated_dir"; \
 		fi; \
 	}; \
 	trap cleanup_config_override EXIT; \
@@ -2521,24 +2580,44 @@ test-prod-start: .glance-test-prod-config-tool
 			echo "Runtime reference does not have a usable /app/config bind mount."; \
 			exit 1; \
 		fi; \
-		config_override="$(TEST_PROD_CONFIG_DIR)"; \
-		rm -rf "$$config_override"; \
-		mkdir -p "$$config_override"; \
-		cp -a "$$config_source"/. "$$config_override"/; \
+		generated_dir="$(TEST_PROD_CONFIG_DIR)"; \
+		config_override="$$generated_dir"; \
+		root_source="$$config_source/glance.yml"; \
+		rm -rf -- "$$generated_dir"; \
+		if [ "$$isolated" = "true" ]; then \
+			umask 077; \
+			config_override="$$generated_dir/config"; \
+			mkdir -p -- "$$config_override" "$$generated_dir/recovery"; \
+			chmod 00700 "$$generated_dir" "$$generated_dir/recovery"; \
+			: > "$$generated_dir/recovery/transaction.lock"; \
+			cp -R --preserve=links -- "$$config_source"/. "$$config_override"/; \
+			dotenv_source="$$(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format '{{range .Mounts}}{{if eq .Destination "/app/config/.env"}}{{println .Source}}{{end}}{{end}}')"; \
+			if [ -n "$$dotenv_source" ]; then \
+				rm -f -- "$$config_override/.env"; \
+				install -m 0600 -- "$$dotenv_source" "$$config_override/.env"; \
+			fi; \
+			find "$$config_override" -type f -exec chmod 0600 {} +; \
+			find "$$config_override" -type d -exec chmod 00700 {} +; \
+			install -m 0600 -- "$$root_source" "$$generated_dir/baseline.yml"; \
+			root_source="$$generated_dir/baseline.yml"; \
+		else \
+			mkdir -p "$$config_override"; \
+			cp -a "$$config_source"/. "$$config_override"/; \
+		fi; \
 		config_file="$$config_override/glance.yml"; \
 		overlay_args=(); \
 		if [ -n "$(TEST_PROD_CONFIG_APPEND_FILE)" ]; then \
 			overlay_args+=(--overlay "$(TEST_PROD_CONFIG_APPEND_FILE)"); \
 		fi; \
 		python3 scripts/prepare_test_prod_config.py \
-			--source "$$config_source/glance.yml" \
+			--source "$$root_source" \
 			--destination "$$config_file" \
 			--frontend-diagnostics "$(TEST_FRONTEND_DIAGNOSTICS)" \
 			--https "$(TEST_PROD_HTTPS)" --proxied "$(TEST_PROD_PROXIED)" \
 			--resource-proxy-origins "$${TEST_PROD_RESOURCE_PROXY_ORIGINS:-}" \
 			"$${overlay_args[@]}"; \
 	fi; \
-	declare -a env_args mount_args network_args sysctl_args; \
+	declare -a env_args=() mount_args=() network_args=() sysctl_args=() isolation_args=(); \
 	while IFS= read -r entry; do \
 		[ -n "$$entry" ] || continue; \
 		key="$${entry%%=*}"; \
@@ -2557,6 +2636,15 @@ test-prod-start: .glance-test-prod-config-tool
 	done; \
 	while IFS=$$'\t' read -r type source destination rw; do \
 		[ -n "$$destination" ] || continue; \
+		if [ "$$isolated" = "true" ]; then \
+			case "$$type:$$destination" in \
+				bind:/app/assets) \
+					mount_args+=(--mount "type=bind,src=$$source,dst=$$destination,readonly,bind-propagation=rprivate,bind-recursive=readonly");; \
+				bind:/etc/localtime|bind:/etc/timezone) \
+					mount_args+=(--mount "type=bind,src=$$source,dst=$$destination,readonly");; \
+			esac; \
+			continue; \
+		fi; \
 		case "$$type" in \
 			bind) \
 				if [ -n "$$config_override" ] && [ "$$destination" = "/app/config" ]; then \
@@ -2570,6 +2658,12 @@ test-prod-start: .glance-test-prod-config-tool
 				;; \
 		esac; \
 	done < <(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format "{{range .Mounts}}{{printf \"%s\\t%s\\t%s\\t%t\\n\" .Type .Source .Destination .RW}}{{end}}"); \
+	if [ "$$isolated" = "true" ]; then \
+		isolation_args+=(--user "$$(id -u):$$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+			--label com.glance.test.editor-isolation=true); \
+		mount_args+=(--mount "type=bind,src=$$(realpath -- "$$config_override"),dst=/app/config" \
+			--mount "type=bind,src=$$(realpath -- "$$generated_dir/recovery"),dst=/app/config-editor-recovery"); \
+	fi; \
 	while IFS= read -r network; do \
 		[ -n "$$network" ] || continue; \
 		network_args+=(--network "$$network"); \
@@ -2583,11 +2677,13 @@ test-prod-start: .glance-test-prod-config-tool
 		--hostname "$(TEST_PROD_CONTAINER)" \
 		--restart=no \
 		-p "$(TEST_CONTAINER_PORT):8080" \
+		"$${isolation_args[@]}" \
 		"$${env_args[@]}" \
 		"$${mount_args[@]}" \
 		"$${network_args[@]}" \
 		"$${sysctl_args[@]}" \
 		"$(TEST_PROD_IMAGE)" >/dev/null; \
+	test_started=true; \
 	ready=0; \
 	for attempt in $$(seq 1 20); do \
 		code="$$(curl -sS -o /dev/null -w "%{http_code}" "$(TEST_CONTAINER_URL)/" 2>/dev/null || true)"; \
@@ -2631,12 +2727,14 @@ test-prod-status:
 		exit 1; \
 	fi; \
 	state="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format "{{.State.Status}}")"; \
+	isolated="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{index .Config.Labels "com.glance.test.editor-isolation"}}')"; \
 	image="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format "{{.Config.Image}}")"; \
 	code="$$(curl -sS -o /dev/null -w "%{http_code}" "$(TEST_CONTAINER_URL)/" 2>/dev/null || true)"; \
 	echo "Mode=current source + production runtime"; \
 	echo "Container=$(TEST_PROD_CONTAINER)"; \
 	echo "Image=$$image"; \
 	echo "State=$$state"; \
+	if [ "$$isolated" = "true" ]; then echo "Editor isolation=true"; fi; \
 	echo "URL=$(TEST_CONTAINER_URL)"; \
 	echo "HTTP=$${code:-unavailable}"
 
@@ -2655,7 +2753,7 @@ test-prod-stop:
 	rm -rf "$(TEST_PROD_CONFIG_DIR)"
 
 test-prod-restart:
-	@$(MAKE) --no-print-directory test-prod-start TEST_FRONTEND_DIAGNOSTICS=$(TEST_FRONTEND_DIAGNOSTICS) TEST_PROD_CONFIG_OVERRIDE=$(TEST_PROD_CONFIG_OVERRIDE) TEST_PROD_HTTPS=$(TEST_PROD_HTTPS) TEST_PROD_PROXIED=$(TEST_PROD_PROXIED)
+	@$(MAKE) --no-print-directory test-prod-start TEST_FRONTEND_DIAGNOSTICS=$(TEST_FRONTEND_DIAGNOSTICS) TEST_PROD_CONFIG_OVERRIDE=$(TEST_PROD_CONFIG_OVERRIDE) TEST_PROD_HTTPS=$(TEST_PROD_HTTPS) TEST_PROD_PROXIED=$(TEST_PROD_PROXIED) TEST_PROD_EDITOR_ISOLATION=$(TEST_PROD_EDITOR_ISOLATION)
 
 .PHONY: test-all-stop
 
@@ -3000,13 +3098,20 @@ test-container-restart:
 # Frontend validation and visual QA
 # -----------------------------------------------------------------------------
 
-.PHONY: frontend-audit frontend-unit frontend-check frontend-coverage visual-check visual-screenshots visual-docs visual-docs-promote visual-all
+.PHONY: frontend-audit frontend-unit frontend-check frontend-coverage config-editor-check config-editor-docker-check visual-check visual-screenshots visual-docs visual-docs-promote visual-all
+
+config-editor-check:
+	@bash testdata/visual/run.sh config-editor
+
+config-editor-docker-check:
+	@bash testdata/visual/config-editor-docker.sh
 
 frontend-audit:
 	@echo "=== FRONTEND ARCHITECTURE AUDIT ==="
 	@python3 scripts/audit_frontend.py
 
 frontend-unit:
+	@node --test testdata/visual/config-inspector-editor.test.mjs
 	@echo "=== FRONTEND UNIT TESTS ==="
 	@node --test testdata/visual/search.test.mjs
 	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/reddit-auth.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs

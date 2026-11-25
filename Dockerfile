@@ -3,6 +3,7 @@ FROM golang:1.27.4-alpine3.24 AS builder
 WORKDIR /app
 
 COPY go.mod go.sum ./
+COPY third_party/yaml.v3/go.mod ./third_party/yaml.v3/go.mod
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . /app

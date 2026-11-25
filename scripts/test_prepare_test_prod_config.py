@@ -1,6 +1,9 @@
+import fcntl
+import json
 import os
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -8,6 +11,118 @@ import prepare_test_prod_config as config
 
 
 class TestProductionConfigPreparation(unittest.TestCase):
+    @unittest.skipIf(os.geteuid() == 0, "the editor isolation profile requires a non-root operator")
+    def test_editor_isolation_start_and_refresh(self):
+        repository = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, generated = root / "source", root / "generated"
+            (source / "includes").mkdir(parents=True)
+            (source / "glance.yml").write_text("server:\n  port: 8080\n")
+            (source / ".env").write_text("SOURCE=tree\n")
+            (root / "bind.env").write_text("SOURCE=production-bind\n")
+            (source / "includes" / "page.yml").write_text("width: default\n")
+            overlay = root / "overlay.yml"
+            overlay.write_text("auth:\n  config-inspector-writers:\n    local-users: [fixture-admin]\n")
+
+            docker = root / "docker"
+            docker.write_text("#!/usr/bin/env python3\n" + textwrap.dedent("""\
+                import json, os, sys
+                from pathlib import Path
+                root = Path(os.environ["GLANCE_FIXTURE_ROOT"])
+                source, generated = root / "source", root / "generated"
+                args = sys.argv[1:]
+                run = root / "run.json"
+                mounts = [
+                    (source, "/app/config"),
+                    (root / "bind.env", "/app/config/.env"),
+                    (root / "assets", "/app/assets"),
+                    (root / "production-data", "/app/data"),
+                ]
+                if args[0] == "inspect" and args[1] == "fixture-production":
+                    fmt = args[3] if len(args) == 4 else ""
+                    if ".Id" in fmt:
+                        print("production-id")
+                    elif ".Destination" not in fmt and ".Source" in fmt:
+                        print(*(base for base, _ in mounts), sep="\\n")
+                    elif '"/app/config/.env"' in fmt:
+                        print(root / "bind.env")
+                    elif '"/app/config"' in fmt:
+                        print(source)
+                    elif ".RW" in fmt:
+                        for base, destination in mounts:
+                            print("bind", base, destination, "true", sep="\\t")
+                    elif ".Networks" in fmt:
+                        print("fixture-network")
+                elif args[:2] == ["inspect", "fixture-test"]:
+                    if not run.exists():
+                        sys.exit(1)
+                    fmt = args[3] if len(args) == 4 else ""
+                    if "editor-isolation" in fmt:
+                        print("true")
+                    elif '"/app/config-editor-recovery"' in fmt:
+                        print(generated / "recovery")
+                    elif '"/app/config"' in fmt:
+                        print(generated / "config")
+                    elif ".Image" in fmt:
+                        print("image-id")
+                elif args[:2] == ["image", "inspect"]:
+                    if len(args) < 4:
+                        sys.exit(1)
+                    print("image-id")
+                elif args[0] == "run":
+                    run.write_text(json.dumps(args))
+                elif args[0] != "build":
+                    sys.exit("unexpected Docker invocation")
+                """))
+            curl = root / "curl"
+            curl.write_text("#!/bin/bash\nprintf 200\n")
+            for command_file in (docker, curl):
+                command_file.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}", GLANCE_FIXTURE_ROOT=str(root))
+            options = [
+                f"TEST_ENV_FILE={root / 'unused.env'}", f"TEST_PROD_CONFIG_DIR={generated}",
+                f"TEST_PROD_CONFIG_APPEND_FILE={overlay}", "TEST_PROD_EXTRA_ENV=",
+                "TEST_RUNTIME_CONTAINER=fixture-production", "TEST_PROD_CONTAINER=fixture-test",
+                "TEST_PROD_IMAGE=fixture-image", "TEST_PROD_EDITOR_ISOLATION=true",
+            ]
+
+            def run_target(target):
+                return subprocess.run(
+                    ["make", "--no-print-directory", "-C", str(repository), target, *options],
+                    env=env, capture_output=True, text=True, timeout=20,
+                )
+
+            result = run_target("test-prod-start")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            args = json.loads((root / "run.json").read_text())
+            actual_mounts = [arg for arg in args if arg.startswith("type=bind,")]
+            self.assertCountEqual(actual_mounts, [
+                f"type=bind,src={generated}/config,dst=/app/config",
+                f"type=bind,src={generated}/recovery,dst=/app/config-editor-recovery",
+                f"type=bind,src={root}/assets,dst=/app/assets,readonly,bind-propagation=rprivate,bind-recursive=readonly",
+            ])
+            env_copy = generated / "config" / ".env"
+            lock = generated / "recovery" / "transaction.lock"
+            self.assertEqual(env_copy.read_text(), "SOURCE=production-bind\n")
+            self.assertEqual(env_copy.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(lock.parent.stat().st_mode & 0o7777, 0o700)
+            self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+            page = generated / "config" / "includes" / "page.yml"
+            page.write_text("width: wide\n")
+            overlay.write_text("")
+            with lock.open("r+") as lock_file:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                blocked = run_target("test-prod-config-refresh")
+                self.assertNotEqual(blocked.returncode, 0)
+                self.assertIn("retry refresh after Apply finishes", blocked.stdout)
+            refreshed = run_target("test-prod-config-refresh")
+            self.assertEqual(refreshed.returncode, 0, refreshed.stdout + refreshed.stderr)
+            self.assertNotIn("fixture-admin", (generated / "config" / "glance.yml").read_text())
+            self.assertEqual(page.read_text(), "width: wide\n")
+            self.assertEqual((source / "includes" / "page.yml").read_text(), "width: default\n")
+            self.assertEqual((root / "bind.env").read_text(), env_copy.read_text())
+
     def prepare_config(self, source_text, proxied=False, overlay_text=None, origins=()):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -23,6 +23,20 @@ the Makefile-managed runtime and a separate synthetic fixture. Set
 `GLANCE_INSPECTOR_SCREENSHOTS` to a directory outside the repository to capture
 the desktop dark and narrow light views.
 
+`make config-editor-check` exercises the desktop and mobile editor with
+synthetic credentials and a loopback HTTPS reverse proxy. The editable fixture
+is copied onto the repository filesystem so the test can qualify the local
+write profile. The runner uses ports 18080 and 18443 and removes the copy and
+recovery records when it finishes.
+
+`make config-editor-docker-check GLANCE_EDITOR_CADDY_IMAGE=<local-image-id>`
+repeats the browser checks with the selected Caddy image and a disposable
+Glance image on a dedicated Docker network. It tests a writable directory bind
+as the invoking non-root UID/GID, a read-only directory bind, and an individual
+file bind. It uses the loopback HTTPS port 18443 and a temporary fixture,
+certificates, and recovery directory. The tests use synthetic configuration
+and leave the running Caddy and Glance containers alone.
+
 `make visual-screenshots` captures all canonical QA pages into `testdata/visual/screenshots/`. These files are intentionally ignored by Git. Use `VISUAL_DASHBOARD=<name>` or `VISUAL_PAGE=<slug>` to refresh only one dashboard or canonical page without deleting unrelated captures, for example `make visual-screenshots DASHBOARD=themes` or `make visual-screenshots PAGE=theme-components`.
 
 `make visual-docs` stages every managed browser documentation capture by default. Use `VISUAL_DASHBOARD=<name>` or `VISUAL_PAGE=<slug>` for a targeted refresh. The staging pre-check permits newly registered browser-managed images to be absent from `docs/images` so they can be captured and reviewed before promotion; static-managed images, manifest ownership, Markdown references, and unmanaged files remain strict.

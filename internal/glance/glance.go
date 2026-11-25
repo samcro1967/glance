@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,7 @@ type dashboard struct {
 
 type application struct {
 	configInspector atomic.Pointer[configInspectorState]
+	configEditor    *configEditor
 	Version         string
 	ShortRevision   string
 	CreatedAt       time.Time
@@ -58,23 +60,25 @@ type application struct {
 	releaseStatus  releaseStatusCache
 	parsedManifest []byte
 
-	slugToPage               map[string]*page
-	slugToDashboard          map[string]*dashboard
-	dashboards               []*dashboard
-	defaultDashboard         *dashboard
-	widgetByID               map[uint64]widget
-	widgetPages              map[uint64][]*page
-	globalWidgetIDs          map[uint64]struct{}
-	refreshWidgets           []widget
-	widgetReloadFingerprints map[widget]widgetReloadFingerprint
-	liveUpdates              *liveUpdateBroker
-	configDiagnostics        *configRuntimeDiagnostics
-	profilingDiagnostics     *profilingRuntimeDiagnostics
-	frontendDiagnostics      *frontendRuntimeDiagnostics
-	trustedProxyPrefixes     []netip.Prefix
-	resourceProxy            *resourceProxy
-	widgetProviders          *widgetProviders
-	personalState            *personalStateStore
+	slugToPage                 map[string]*page
+	slugToDashboard            map[string]*dashboard
+	dashboards                 []*dashboard
+	defaultDashboard           *dashboard
+	widgetByID                 map[uint64]widget
+	widgetPages                map[uint64][]*page
+	globalWidgetIDs            map[uint64]struct{}
+	refreshWidgets             []widget
+	widgetReloadFingerprints   map[widget]widgetReloadFingerprint
+	liveUpdates                *liveUpdateBroker
+	configDiagnostics          *configRuntimeDiagnostics
+	profilingDiagnostics       *profilingRuntimeDiagnostics
+	frontendDiagnostics        *frontendRuntimeDiagnostics
+	trustedProxyPrefixes       []netip.Prefix
+	resourceProxy              *resourceProxy
+	preparedProxyRegistrations *preparedProxyRegistrations
+	widgetProviders            *widgetProviders
+	personalState              *personalStateStore
+	pendingPersonalState       string
 
 	RequiresAuth           bool
 	authSecretKey          []byte
@@ -152,6 +156,22 @@ func newApplication(c *config) (*application, error) {
 }
 
 func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusableProxy ...*resourceProxy) (*application, error) {
+	reuse := applicationPreparation{oidc: reusableOIDC}
+	if len(reusableProxy) > 0 {
+		reuse.proxy = reusableProxy[0]
+	}
+	return prepareApplication(c, reuse)
+}
+
+type applicationPreparation struct {
+	oidc          *oidcRuntime
+	proxy         *resourceProxy
+	personalState *personalStateStore
+	staged        bool
+	editor        bool
+}
+
+func prepareApplication(c *config, reuse applicationPreparation) (*application, error) {
 	app := &application{
 		Version:             buildVersion,
 		ShortRevision:       shortBuildRevision(buildRevision),
@@ -175,8 +195,13 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 	// Normalized origin policy is immutable. Retain opaque image registrations
 	// when it is unchanged so reused data/HTML and existing browser image URLs
 	// remain valid. A policy change still gets a fresh registry and fresh widgets.
-	if len(reusableProxy) > 0 && resourceProxyPoliciesEqual(reusableProxy[0], app.resourceProxy) {
-		app.resourceProxy = reusableProxy[0]
+	if resourceProxyPoliciesEqual(reuse.proxy, app.resourceProxy) {
+		app.resourceProxy = reuse.proxy
+		if reuse.staged {
+			app.preparedProxyRegistrations = &preparedProxyRegistrations{
+				proxy: reuse.proxy, byURL: make(map[string]string),
+			}
+		}
 	}
 
 	for _, trustedProxy := range config.Server.TrustedProxies {
@@ -215,9 +240,14 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 	if len(config.Auth.Users) > 0 {
 		app.usernameHashToUsername = make(map[string]string)
 		app.failedAuthAttempts = make(map[string]*failedAuthAttempt)
+		config.Auth.Users = make(map[string]*user, len(c.Auth.Users))
 
-		for username := range config.Auth.Users {
-			user := config.Auth.Users[username]
+		for username, configuredUser := range c.Auth.Users {
+			if configuredUser == nil {
+				return nil, errors.New("local user configuration is empty")
+			}
+			user := *configuredUser
+			config.Auth.Users[username] = &user
 			usernameHash, err := computeUsernameHash(username, app.authSecretKey)
 			if err != nil {
 				return nil, fmt.Errorf("computing username hash for user %s: %w", username, err)
@@ -227,7 +257,7 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 			if user.PasswordHashString != "" {
 				user.PasswordHash = []byte(user.PasswordHashString)
 				user.PasswordHashString = ""
-			} else {
+			} else if user.Password != "" || len(user.PasswordHash) == 0 {
 				hashedPassword, err := bcrypt.GenerateFromPassword([]byte(user.Password), bcrypt.DefaultCost)
 				if err != nil {
 					return nil, fmt.Errorf("hashing password for user %s: %w", username, err)
@@ -235,30 +265,39 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 
 				user.Password = ""
 				user.PasswordHash = hashedPassword
+			} else {
+				user.PasswordHash = slices.Clone(user.PasswordHash)
 			}
 		}
 	}
 
 	if config.Auth.OIDC.configured() {
+		if reuse.editor && (reuse.oidc == nil || reuse.oidc.provider == nil || reuse.oidc.issuer != config.Auth.OIDC.Issuer) {
+			return nil, errors.New("configuration edit requires an active OIDC provider")
+		}
 		var err error
-		app.oidc, err = newOIDCRuntime(config.Auth.OIDC, reusableOIDC)
+		app.oidc, err = newOIDCRuntime(config.Auth.OIDC, reuse.oidc)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	if config.Server.PersonalState.Enabled {
-		app.personalState, err = newPersonalStateStore(config.Server.PersonalState.Path)
-		if err != nil && errors.Is(err, errPersonalStateCorrupt) {
-			quarantinedPath, quarantineErr := quarantinePersonalStateFile(config.Server.PersonalState.Path)
-			if quarantineErr != nil {
-				return nil, fmt.Errorf("quarantining corrupt personal state store: %w", quarantineErr)
+		path := config.Server.PersonalState.Path
+		switch {
+		case reuse.personalState != nil && reuse.personalState.path == path:
+			app.personalState = reuse.personalState
+		case reuse.editor:
+			return nil, errors.New("configuration edit requires the active personal state store")
+		default:
+			app.personalState, err = loadPersonalStateStore(path, !reuse.staged)
+			if reuse.staged && errors.Is(err, errPersonalStateCorrupt) {
+				// Manual reload can recover a new store at publication. A
+				// rejected or discarded candidate leaves its file untouched.
+				app.pendingPersonalState = path
+			} else if err != nil {
+				return nil, err
 			}
-			slog.Warn("Personal state file was corrupt; starting with empty state", "path", config.Server.PersonalState.Path, "quarantined_path", quarantinedPath, "error", err)
-			app.personalState, err = newPersonalStateStore(config.Server.PersonalState.Path)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("initializing personal state store: %w", err)
 		}
 	}
 
@@ -510,11 +549,13 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 
 			if dashboardName != "Default" {
 				if _, exists := app.slugToPage[dashboardSlug]; exists {
-					slog.Warn(
-						"Ignoring dashboard because its slug conflicts with a page slug",
-						"dashboard", dashboardName,
-						"slug", dashboardSlug,
-					)
+					if !reuse.editor {
+						slog.Warn(
+							"Ignoring dashboard because its slug conflicts with a page slug",
+							"dashboard", dashboardName,
+							"slug", dashboardSlug,
+						)
+					}
 					continue
 				}
 			}
@@ -599,7 +640,9 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 	resolveBrandingImage := func(rawURL string) string {
 		resolved, err := resolveBrowserImageURL(rawURL, app.resolveResourceProxyURL)
 		if err != nil {
-			slog.Warn("Branding image resource proxy registration failed", "error", err)
+			if !reuse.editor {
+				slog.Warn("Branding image resource proxy registration failed", "error", err)
+			}
 			return ""
 		}
 		return resolved
@@ -682,6 +725,7 @@ type templateData struct {
 	Dashboard           *dashboard
 	DashboardPath       string
 	ShowConfigInspector bool
+	CheckConfigEditor   bool
 	Docs                *docsPageData
 	Request             templateRequestData
 }
@@ -775,6 +819,7 @@ func (a *application) renderPage(
 	a.populateTemplateRequestData(&data.Request, r, page)
 	if a.Config.Server.ConfigInspector.Enabled {
 		data.ShowConfigInspector = a.canInspectConfig(session)
+		data.CheckConfigEditor = data.ShowConfigInspector && a.canOfferConfigEditor(r, session)
 	}
 	// Browser history is separated by signed-in identity. Anonymous browser
 	// history has a distinct scope and is never migrated into server history.
@@ -1247,6 +1292,12 @@ func (a *application) router() http.Handler {
 	if a.Config.Server.ConfigInspector.Enabled {
 		mux.HandleFunc("GET "+configInspectorPath+"/workspace", a.handleConfigInspectorWorkspace)
 		mux.HandleFunc("GET "+configInspectorPath+"/snapshot", a.handleConfigInspectorSnapshot)
+		if a.Config.Server.ConfigInspector.Editor.Enabled && a.configEditor != nil {
+			mux.HandleFunc("GET "+configEditorPath, a.configEditor.handle)
+			mux.HandleFunc("GET "+configEditorPath+"/availability", a.configEditor.handle)
+			mux.HandleFunc("POST "+configEditorPath+"/transactions", a.configEditor.handle)
+			mux.HandleFunc("GET "+configEditorPath+"/transactions/{transaction}", a.configEditor.handle)
+		}
 	}
 
 	mux.HandleFunc("GET /docs", a.handleDocsRequest)
@@ -1312,7 +1363,7 @@ func (a *application) router() http.Handler {
 		mux.HandleFunc("POST /api/set-theme/{key}", a.handleThemeChangeRequest)
 	}
 
-	if a.personalState != nil {
+	if a.Config.Server.PersonalState.Enabled {
 		mux.HandleFunc("GET /api/personal-state/{namespace}/{id}", a.handlePersonalStateGetRequest)
 		mux.HandleFunc("POST /api/personal-state/{namespace}/{id}", a.handlePersonalStatePostRequest)
 	}

@@ -74,7 +74,7 @@ type configPropertyScanner struct {
 	seen        map[string]bool
 }
 
-func inspectConfigProperties(contents []byte, parsed *parsedYAMLConfig) ([]configPropertyDiagnostic, error) {
+func inspectConfigProperties(contents []byte, parsed *parsedYAMLConfig, observe ...func(*yaml.Node)) ([]configPropertyDiagnostic, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal(contents, &document); err != nil {
 		return nil, configDiagnosticFromYAMLError(parsed, err)
@@ -84,6 +84,9 @@ func inspectConfigProperties(contents []byte, parsed *parsedYAMLConfig) ([]confi
 		active: make(map[*yaml.Node]bool), seen: make(map[string]bool),
 	}
 	if len(document.Content) > 0 {
+		if len(observe) != 0 {
+			observe[0](document.Content[0])
+		}
 		scanner.walk(document.Content[0], reflect.TypeFor[config](), "", "")
 	}
 	return scanner.diagnostics, nil

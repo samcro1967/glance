@@ -36,7 +36,7 @@
 {{ end }}
 
 {{ define "configuration-inspector-link" }}
-<a class="dashboard-switcher-link" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace">Inspect config</a>
+<a class="dashboard-switcher-link" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace"{{ if .CheckConfigEditor }} data-check-config-editor{{ end }}>Inspect config</a>
 {{ end }}
 
 {{ define "dashboard-menu-sections" }}
@@ -120,7 +120,7 @@
                 {{ template "navigation-links" . }}
             </nav>
             {{ if and .ShowConfigInspector (not .Dashboard) }}
-            <a class="nav-item" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace">Inspect config</a>
+            <a class="nav-item" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace"{{ if .CheckConfigEditor }} data-check-config-editor{{ end }}>Inspect config</a>
             {{ end }}
 
             {{ if not .App.Config.Theme.DisablePicker }}
@@ -140,7 +140,7 @@
     {{ end }}
     {{ if and .ShowConfigInspector .Page.HideDesktopNavigation }}
     <div class="content-bounds hide-on-mobile">
-        <a class="nav-item" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace">Inspect config</a>
+        <a class="nav-item" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace"{{ if .CheckConfigEditor }} data-check-config-editor{{ end }}>Inspect config</a>
     </div>
     {{ end }}
 

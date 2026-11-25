@@ -43,6 +43,35 @@
     flex-wrap: wrap;
 }
 
+.inspector-edit-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-block-end: var(--widget-gap);
+}
+
+.inspector-edit-bar .inspector-actions {
+    flex-wrap: wrap;
+}
+
+.inspector-edit-field {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.inspector-edit-field input {
+    flex: none;
+    accent-color: var(--color-primary);
+}
+
+.inspector-main button:disabled {
+    opacity: 0.65;
+    cursor: default;
+}
+
 .inspector-control, .inspector-schema-control {
     display: grid;
     gap: 0.25rem;

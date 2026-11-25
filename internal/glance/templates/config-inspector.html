@@ -11,20 +11,34 @@
     <script type="module" src="{{ .App.StaticAssetPath "js/config-inspector.js" }}"></script>
 </head>
 <body>
-    <main class="content-bounds inspector-main" data-config-inspector="{{ .App.Config.Server.BaseURL }}/api/config-inspector/snapshot">
+    <main class="content-bounds inspector-main" data-config-inspector="{{ .App.Config.Server.BaseURL }}/api/config-inspector/snapshot"
+        {{ if .Editor }}data-config-editor="{{ .App.Config.Server.BaseURL }}/api/config-inspector/editor"{{ end }}>
         <header class="widget-content widget-content-frame inspector-header">
             <div>
                 <a class="color-primary" href="{{ .App.Config.Server.BaseURL }}/">Back to dashboard</a>
                 <h1 class="size-h1 color-highlight">Configuration inspector</h1>
             </div>
             <div class="inspector-actions">
-                <span class="inspector-badge">Read only</span>
+                <span class="inspector-badge" data-inspector-mode>Read only</span>
                 <button type="button" data-inspector-refresh>Refresh snapshot</button>
             </div>
         </header>
         <p role="status" tabindex="-1" data-inspector-status>Loading configuration snapshot…</p>
+        {{ if .EditorRequiresSecureRequest }}
+        <p role="status">Editing requires the configured HTTPS origin and, when proxied, an explicitly trusted proxy.</p>
+        {{ end }}
         <noscript>The configuration inspector requires JavaScript.</noscript>
         <div data-inspector-content hidden>
+            {{ if .Editor }}
+            <div class="widget-content widget-content-frame inspector-edit-bar" data-inspector-edit-bar hidden>
+                <p aria-live="polite" tabindex="-1" data-inspector-edit-status></p>
+                <div class="inspector-actions">
+                    <button type="button" data-inspector-discard>Discard</button>
+                    <button type="button" data-inspector-apply>Apply changes</button>
+                    <button type="button" data-inspector-check hidden>Check apply status</button>
+                </div>
+            </div>
+            {{ end }}
             <div class="inspector-controls">
                 <div class="inspector-control">
                     <label for="inspector-dashboard">Dashboard</label>

@@ -1,0 +1,27 @@
+server:
+  host: 127.0.0.1
+  port: 18080
+  proxied: true
+  trusted-proxies: [127.0.0.1]
+  config-inspector:
+    enabled: true
+    editor:
+      enabled: true
+      origin: https://localhost:18443
+      recovery-directory: ${GLANCE_EDITOR_BROWSER_RECOVERY}
+      coordination: cooperative
+auth:
+  secret-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+  users:
+    fixture-writer: {password: editor-fixture-password}
+    fixture-reader: {password: editor-fixture-password}
+  config-inspector: {local-users: [fixture-reader]}
+  config-inspector-writers: {local-users: [fixture-writer]}
+pages:
+  - name: Editor fixture
+    width: default # preserve the width comment
+    center-vertically: false # preserve the page comment
+    columns:
+      - size: full
+        widgets:
+          $include: nested/stack.yml

@@ -70,6 +70,22 @@ func newPersonalStateStore(path string) (*personalStateStore, error) {
 	return store, nil
 }
 
+func loadPersonalStateStore(path string, recoverCorrupt bool) (*personalStateStore, error) {
+	store, err := newPersonalStateStore(path)
+	if recoverCorrupt && errors.Is(err, errPersonalStateCorrupt) {
+		quarantinedPath, quarantineErr := quarantinePersonalStateFile(path)
+		if quarantineErr != nil {
+			return nil, fmt.Errorf("quarantining corrupt personal state store: %w", quarantineErr)
+		}
+		slog.Warn("Personal state file was corrupt; starting with empty state", "path", path, "quarantined_path", quarantinedPath, "error", err)
+		store, err = newPersonalStateStore(path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("initializing personal state store: %w", err)
+	}
+	return store, nil
+}
+
 func personalStateIdentityKey(identity string) string {
 	sum := sha256.Sum256([]byte(identity))
 	return hex.EncodeToString(sum[:])

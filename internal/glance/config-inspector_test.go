@@ -296,7 +296,7 @@ func TestConfigInspectorOIDCEmailClaims(t *testing.T) {
 
 func TestConfigInspectorInvalidConfig(t *testing.T) {
 	for _, test := range []struct{ source, message string }{
-		{"server:\n  config-inspector:\n    enabled: true\n", "explicit inspector grant"},
+		{"server:\n  config-inspector:\n    enabled: true\n", "explicit inspector or writer grant"},
 		{"auth:\n  config-inspector:\n    local-users: [missing]\n", "configured local users"},
 		{"auth:\n  config-inspector:\n    oidc-subjects: [{issuer: 'https://invalid.example', subject: example}]\n", "configured issuer"},
 	} {
