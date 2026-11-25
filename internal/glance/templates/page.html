@@ -36,7 +36,7 @@
 {{ end }}
 
 {{ define "configuration-inspector-link" }}
-<a class="dashboard-switcher-link" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace"{{ if .CheckConfigEditor }} data-check-config-editor{{ end }}>Inspect config</a>
+<a class="dashboard-switcher-link" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace?dashboard={{ .InspectorDashboard }}&amp;page={{ .InspectorPage }}"{{ if .CheckConfigEditor }} data-check-config-editor{{ end }}>Inspect config</a>
 {{ end }}
 
 {{ define "dashboard-menu-sections" }}
@@ -120,7 +120,7 @@
                 {{ template "navigation-links" . }}
             </nav>
             {{ if and .ShowConfigInspector (not .Dashboard) }}
-            <a class="nav-item" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace"{{ if .CheckConfigEditor }} data-check-config-editor{{ end }}>Inspect config</a>
+            {{ template "configuration-inspector-link" . }}
             {{ end }}
 
             {{ if not .App.Config.Theme.DisablePicker }}
@@ -140,7 +140,7 @@
     {{ end }}
     {{ if and .ShowConfigInspector .Page.HideDesktopNavigation }}
     <div class="content-bounds hide-on-mobile">
-        <a class="nav-item" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace"{{ if .CheckConfigEditor }} data-check-config-editor{{ end }}>Inspect config</a>
+        {{ template "configuration-inspector-link" . }}
     </div>
     {{ end }}
 
@@ -158,6 +158,7 @@
         </div>
 
         <div class="mobile-navigation-actions flex flex-column margin-block-10">
+            {{ if .ShowConfigInspector }}{{ template "configuration-inspector-link" . }}{{ end }}
             {{ if not .App.Config.Theme.DisablePicker }}
             <div class="theme-picker flex justify-between items-center" data-popover-type="html" data-popover-position="above" data-popover-show-delay="0" data-popover-hide-delay="100" data-popover-anchor=".current-theme-preview" data-popover-trigger="click">
                 <div data-popover-html>

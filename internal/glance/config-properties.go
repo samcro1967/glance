@@ -63,7 +63,11 @@ func (*orderedYAMLMap[K, V]) configPropertyValueType() reflect.Type {
 
 type configPropertyField struct {
 	typeOf      reflect.Type
+	index       []int
 	replacement string
+	protected   bool
+	group       string
+	help        string
 }
 
 type configPropertyScanner struct {
@@ -118,6 +122,8 @@ func (s *configPropertyScanner) structFields(t reflect.Type) map[string]configPr
 			}
 			if child.Kind() == reflect.Struct {
 				for name, inherited := range s.structFields(child) {
+					inherited.index = append(append([]int(nil), field.Index...), inherited.index...)
+					inherited.protected = inherited.protected || field.Tag.Get("editor") == "protected"
 					fields[name] = inherited
 				}
 			}
@@ -127,7 +133,8 @@ func (s *configPropertyScanner) structFields(t reflect.Type) map[string]configPr
 		if name == "" {
 			name = strings.ToLower(field.Name)
 		}
-		property := configPropertyField{typeOf: field.Type}
+		property := configPropertyField{typeOf: field.Type, index: field.Index, protected: field.Tag.Get("editor") == "protected",
+			group: field.Tag.Get("editor-group"), help: field.Tag.Get("editor-help")}
 		// This compatibility alias is explicitly retained by markets.initialize.
 		if t == reflect.TypeFor[marketsWidget]() && name == "stocks" {
 			property.replacement = "markets"

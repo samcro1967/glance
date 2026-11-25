@@ -75,8 +75,8 @@ func TestConfigEditPageWidthRejectsInvalidLayoutAndIndirectTokens(t *testing.T) 
 		want                  error
 	}{
 		{"three columns", "    width: wide\n", "[{size: small}, {size: full}, {size: small}]", errConfigEditValidation},
-		{"missing", "", "[{size: full}]", errConfigEditSource},
-		{"quoted", "    width: 'default'\n", "[{size: full}]", errConfigEditSource},
+		{"missing", "", "[{size: full}]", nil},
+		{"quoted", "    width: 'default'\n", "[{size: full}]", nil},
 		{"variable", "    width: ${EDITOR_PAGE_WIDTH}\n", "[{size: full}]", errConfigEditSource},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,8 +89,15 @@ func TestConfigEditPageWidthRejectsInvalidLayoutAndIndirectTokens(t *testing.T) 
 				t.Fatal(err)
 			}
 			width := configEditSelector{property: "width"}
-			if _, err := buildConfigEditCandidate(document, []configEditOperation{{width, "slim"}}); !errors.Is(err, tc.want) {
+			candidate, err := buildConfigEditCandidate(document, []configEditOperation{{width, "slim"}})
+			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if tc.name == "quoted" && !bytes.Contains(candidate.post, []byte("width: 'slim'")) {
+				t.Fatal("edit did not preserve YAML quoting")
+			}
+			if tc.name == "missing" && !bytes.Contains(candidate.post, []byte("name: Home\n    width: slim\n    columns: ")) {
+				t.Fatal("edit did not insert the omitted property in the page mapping")
 			}
 			if tc.name == "three columns" {
 				candidate, err := buildConfigEditCandidate(document, []configEditOperation{{width, "default"}})

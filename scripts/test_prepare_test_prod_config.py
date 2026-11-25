@@ -87,14 +87,15 @@ class TestProductionConfigPreparation(unittest.TestCase):
                 "TEST_PROD_IMAGE=fixture-image", "TEST_PROD_EDITOR_ISOLATION=true",
             ]
 
-            def run_target(target):
+            def run_target(target, overrides=()):
                 return subprocess.run(
-                    ["make", "--no-print-directory", "-C", str(repository), target, *options],
+                    ["make", "--no-print-directory", "-C", str(repository), target, *options, *overrides],
                     env=env, capture_output=True, text=True, timeout=20,
                 )
 
-            result = run_target("test-prod-start")
+            result = run_target("test-editor-start", ("TEST_PROD_EDITOR_ISOLATION=false", "TEST_PROD_PROXIED=false"))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("proxied: true", (generated / "config" / "glance.yml").read_text())
             args = json.loads((root / "run.json").read_text())
             actual_mounts = [arg for arg in args if arg.startswith("type=bind,")]
             self.assertCountEqual(actual_mounts, [

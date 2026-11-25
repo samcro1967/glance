@@ -16,6 +16,11 @@ import (
 
 func configEditorHTTPFixture(t *testing.T) (*configEditor, string, string) {
 	t.Helper()
+	return configEditorHTTPFixtureWithContent(t, editPersistenceFixture)
+}
+
+func configEditorHTTPFixtureWithContent(t *testing.T, content string) (*configEditor, string, string) {
+	t.Helper()
 	root, configDir, recoveryDir := configEditDiskFixture(t)
 	secret := base64.StdEncoding.EncodeToString(make([]byte, AUTH_SECRET_KEY_LENGTH))
 	source := fmt.Sprintf(`
@@ -37,7 +42,7 @@ auth:
     reader: {password: synthetic-password}
   config-inspector: {local-users: [writer, reader]}
   config-inspector-writers: {local-users: [writer, second]}
-`, recoveryDir, secret) + editPersistenceFixture
+`, recoveryDir, secret) + content
 	writeEditSourceFixture(t, configDir, "glance.yml", source)
 	parsed, configuration, err := readStartupConfig(root)
 	if err != nil {
@@ -94,7 +99,7 @@ func requestTestEditorCapability(t *testing.T, handler http.Handler, token strin
 	t.Helper()
 	response := configEditorTestRequest(handler, http.MethodGet, configEditorPath, token, "", "")
 	var capability configEditorCapability
-	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &capability) != nil || len(capability.Fields) != 1 {
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &capability) != nil || len(capability.Fields) == 0 {
 		t.Fatalf("unexpected editor capability: %d", response.Code)
 	}
 	return capability
@@ -124,7 +129,7 @@ func TestConfigEditorMenuAvailabilityAndWriterOnlyConfiguration(t *testing.T) {
 		}
 		if tc.code == 200 {
 			var got configEditorAvailability
-			if json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Writable != 1 || strings.Contains(rec.Body.String(), "csrf") {
+			if json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Writable <= 1 || strings.Contains(rec.Body.String(), "csrf") {
 				t.Fatal("menu check did not return the bounded summary")
 			}
 		}
@@ -137,13 +142,13 @@ func TestConfigEditorMenuAvailabilityAndWriterOnlyConfiguration(t *testing.T) {
 	}
 	_, cached := editor.menuAvailability(active, now)
 	_, expired := editor.menuAvailability(active, now.Add(configEditorAvailabilityTTL+time.Second))
-	if cached.(configEditorAvailability).Writable != 1 || expired.(configEditorAvailability).Writable != 0 {
+	if cached.(configEditorAvailability).Writable <= 1 || expired.(configEditorAvailability).Writable != 0 {
 		t.Fatal("menu eligibility did not reuse and then expire the per-revision summary")
 	}
 	rec := configEditorTestRequest(handler, http.MethodGet, configEditorPath, writer, "", "")
 	var unavailable configEditorCapability
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &unavailable) != nil ||
-		len(unavailable.Fields) != 0 || unavailable.SourceProven != 1 {
+		len(unavailable.Fields) != 0 || unavailable.SourceProven != cached.(configEditorAvailability).Writable {
 		t.Fatal("missing source eligibility diagnostic for a read-only file")
 	}
 }
@@ -322,5 +327,75 @@ func TestConfigEditorHTTPStatusWhileGenerationIsLocked(t *testing.T) {
 	response := configEditorTestRequest(editor.server.handler, http.MethodGet, configEditorPath+"/transactions/"+id, second, "", "")
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("another writer received transaction status: %d", response.Code)
+	}
+}
+
+func TestConfigEditorCapabilityEnumerationLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name                                string
+		pages, widgets                      int
+		readOnly, selectorLimit, fieldLimit bool
+	}{
+		{"moderate", 15, 8, false, false, false},
+		{"field bound", 40, 11, false, false, true},
+		{"large", 95, 12, false, true, true},
+		{"large read-only", 95, 12, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body strings.Builder
+			body.WriteString("footer-micro-widgets:\n  left: []\n  right: []\npages:\n")
+			for i := 1; i <= tc.pages; i++ {
+				fmt.Fprintf(&body, "  - name: Page %d\n    center-vertically: false\n    columns:\n      - size: full\n        widgets:\n", i)
+				for range tc.widgets {
+					body.WriteString("          - type: analog-clock\n")
+				}
+			}
+			editor, root, _ := configEditorHTTPFixtureWithContent(t, body.String())
+			if tc.readOnly {
+				if err := os.Chmod(root, 0444); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := time.Now()
+			rec := configEditorTestRequest(editor.server.handler, http.MethodGet, configEditorPath,
+				editorTestCookie(t, editor, "writer", start), "", "")
+			elapsed := time.Since(start)
+			var snapshot configEditorCapability
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &snapshot) != nil {
+				t.Fatalf("editor returned status %d", rec.Code)
+			}
+			got := snapshot.Enumeration
+			t.Logf("%d pages, %d widgets: %d checked, %d source-proven, %d handles, selectorLimit=%t fieldLimit=%t, %s",
+				tc.pages, tc.pages*tc.widgets, got.SelectorsChecked, snapshot.SourceProven, len(snapshot.Fields),
+				got.SelectorLimit, got.FieldLimit, elapsed)
+			if got.SelectorLimit != tc.selectorLimit || got.FieldLimit != tc.fieldLimit ||
+				got.SelectorsChecked > configEditorMaxSelectors || len(snapshot.Fields) > configEditorMaxFields {
+				t.Fatalf("unexpected enumeration metadata: %+v", got)
+			}
+			if tc.readOnly {
+				if got.SelectorsChecked != configEditorMaxSelectors || len(snapshot.Fields) != 0 || snapshot.SourceProven == 0 {
+					t.Fatal("read-only sources should still distinguish the selector bound from the filesystem restriction")
+				}
+				return
+			}
+			if tc.fieldLimit && len(snapshot.Fields) != configEditorMaxFields {
+				t.Fatal("field-limit signal must correspond to a full set of handles")
+			}
+			var lastPage, lastPageWidget, footerLeft, footerRight bool
+			for _, field := range snapshot.Fields {
+				if field.Scope == configEditorFooterScope && field.Property == configEditAppendWidget {
+					footerLeft = footerLeft || field.Region == "left"
+					footerRight = footerRight || field.Region == "right"
+				}
+				lastPage = lastPage || field.Page == tc.pages-1 && field.Property == "center-vertically"
+				lastPageWidget = lastPageWidget || field.Page == tc.pages-1 && len(field.Widgets) > 0 && field.Property == "hide-header"
+			}
+			if !lastPage || !footerLeft || !footerRight {
+				t.Fatal("large early widget lists crowded out later page settings or footer add handles")
+			}
+			if lastPageWidget == tc.fieldLimit {
+				t.Fatal("later-page widget controls should be present in the complete fixture and omitted in the field-capped fixtures")
+			}
+		})
 	}
 }

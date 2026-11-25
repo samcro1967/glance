@@ -182,6 +182,11 @@ help:
 	@echo "    make test-prod-restart        Cleanly replace the production-runtime current-source test"
 	@echo "    make test-prod-status         Show isolated production-runtime container status"
 	@echo "    make test-prod-stop           Remove isolated container, image, and generated config"
+	@echo "    make test-editor-start        Build the editor test with isolated writes and proxy support"
+	@echo "    make test-editor-restart      Rebuild the isolated editor test"
+	@echo "    make test-editor-acceptance   Exercise the running isolated test editor through its HTTPS route"
+	@echo "    make test-editor-status       Show the editor test status"
+	@echo "    make test-editor-stop         Remove the editor test and generated config"
 	@echo
 	@echo "  PUBLISHED DEV-IMAGE TEST:"
 	@echo "    make test-container-start     Pull and run the published $(DEPLOY_DEV_IMAGE) artifact"
@@ -249,6 +254,7 @@ help:
 	@echo "  make frontend-check           Run frontend regression checks"
 	@echo "  make widget-loading-check     Check cold widget loading and late SSE delivery"
 	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
+	@echo "  make config-editor-coverage   Generate the configuration editor property inventory as JSON"
 	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
 	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
 	@echo "  make check                    Tests + race + build + format + whitespace + docs + lint + frontend audit"
@@ -327,6 +333,11 @@ test:
 test-yaml-parser:
 	go test -count=1 gopkg.in/yaml.v3
 
+# The inventory test also runs through test and test-race for every validation.
+.PHONY: config-editor-coverage
+config-editor-coverage:
+	@GLANCE_EDITOR_COVERAGE_PATH="$(abspath $(or $(COVERAGE_FILE),config-editor-coverage.json))" $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditorCoverageInventory$$'
+
 test-race:
 	go test -race ./...
 
@@ -404,6 +415,7 @@ lint:
 	fi
 
 validate: check frontend-check visual-check vuln
+	@$(MAKE) --no-print-directory config-editor-check
 
 validate-all: validate coverage frontend-coverage benchmark lighthouse performance-check
 
@@ -2755,6 +2767,16 @@ test-prod-stop:
 test-prod-restart:
 	@$(MAKE) --no-print-directory test-prod-start TEST_FRONTEND_DIAGNOSTICS=$(TEST_FRONTEND_DIAGNOSTICS) TEST_PROD_CONFIG_OVERRIDE=$(TEST_PROD_CONFIG_OVERRIDE) TEST_PROD_HTTPS=$(TEST_PROD_HTTPS) TEST_PROD_PROXIED=$(TEST_PROD_PROXIED) TEST_PROD_EDITOR_ISOLATION=$(TEST_PROD_EDITOR_ISOLATION)
 
+.PHONY: test-editor-start test-editor-restart test-editor-status test-editor-stop test-editor-acceptance
+test-editor-start test-editor-restart:
+	@$(MAKE) --no-print-directory $(@:test-editor-%=test-prod-%) TEST_PROD_EDITOR_ISOLATION=true TEST_PROD_PROXIED=true
+
+test-editor-status test-editor-stop:
+	@$(MAKE) --no-print-directory $(@:test-editor-%=test-prod-%)
+
+test-editor-acceptance:
+	@node testdata/visual/config-editor-browser.js --production-derived "$(TEST_PROD_CONFIG_DIR)" "$(TEST_PROD_CONTAINER)" "$(TEST_RUNTIME_CONTAINER)" "$(TEST_CONTAINER_URL)"
+
 .PHONY: test-all-stop
 
 test-all-stop:
@@ -3111,7 +3133,7 @@ frontend-audit:
 	@python3 scripts/audit_frontend.py
 
 frontend-unit:
-	@node --test testdata/visual/config-inspector-editor.test.mjs
+	@node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs
 	@echo "=== FRONTEND UNIT TESTS ==="
 	@node --test testdata/visual/search.test.mjs
 	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/reddit-auth.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs

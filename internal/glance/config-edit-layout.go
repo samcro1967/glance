@@ -1,0 +1,859 @@
+package glance
+
+import (
+	"bytes"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	configEditAddColumn       = "add-column"
+	configEditRemoveColumn    = "remove-column"
+	configEditColumnLeft      = "move-column-left"
+	configEditColumnRight     = "move-column-right"
+	configEditCreatePage      = "create-page"
+	configEditCopyPage        = "duplicate-page"
+	configEditRemovePage      = "remove-page"
+	configEditAttachPage      = "add-existing-page"
+	configEditDetachPage      = "remove-from-dashboard"
+	configEditDefinition      = "page-definition"
+	configEditDashboardScope  = "dashboard-layout"
+	configEditCreateDashboard = "create-dashboard"
+	configEditRemoveDashboard = "remove-dashboard"
+	configEditRenameDashboard = "rename-dashboard"
+	configEditCopyDashboard   = "duplicate-dashboard"
+	configEditDashboardUp     = "move-dashboard-up"
+	configEditDashboardDown   = "move-dashboard-down"
+	configEditRenamePage      = "rename-page"
+)
+
+func configEditLayoutAction(action string) bool {
+	switch action {
+	case configEditAddColumn, configEditRemoveColumn, configEditColumnLeft, configEditColumnRight,
+		configEditCreatePage, configEditCopyPage, configEditRemovePage, configEditAttachPage, configEditDetachPage,
+		configEditCreateDashboard, configEditRemoveDashboard, configEditRenameDashboard, configEditCopyDashboard,
+		configEditDashboardUp, configEditDashboardDown, configEditRenamePage:
+		return true
+	}
+	return false
+}
+
+func configEditLayoutEntryKey(key string) bool {
+	// Allow only the structural keys needed to traverse an entire page or
+	// column. Existing security-sensitive configuration cannot be copied.
+	switch key {
+	case "type", "slug", "columns", "widgets", "head-widgets", "bottom-widgets":
+		return true
+	}
+	return !configEditorProtectedKey(key)
+}
+
+func configEditLayoutText(value any) (string, bool) {
+	if form, ok := value.([]any); ok {
+		if len(form) != 3 || form[0] != "item" || form[1] != "name" {
+			return "", false
+		}
+		value = form[2]
+	}
+	title, ok := value.(string)
+	return title, ok && strings.TrimSpace(title) == title && titleToSlug(title) != "" && configEditorSafeText(title)
+}
+
+func planConfigEditLayout(d *configEditDocument, c *config, tree *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	switch selector.structure {
+	case configEditAddColumn, configEditRemoveColumn, configEditColumnLeft, configEditColumnRight:
+		return planConfigEditColumns(d, c, tree, selector, value)
+	case configEditAttachPage, configEditDetachPage:
+		return planConfigEditMembership(d, c, tree, selector.dashboard, selector.structure, selector.page, value)
+	case configEditCreateDashboard, configEditRemoveDashboard, configEditRenameDashboard, configEditCopyDashboard,
+		configEditDashboardUp, configEditDashboardDown:
+		return planConfigEditDashboard(d, c, tree, selector, value)
+	}
+	if selector.structure == configEditRenamePage {
+		return planConfigEditPageRename(d, c, tree, selector.page, value)
+	}
+	return planConfigEditPageDefinition(d, c, tree, selector, value)
+}
+
+func planConfigEditDashboard(d *configEditDocument, c *config, tree *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	path := []configEditStep{{key: "dashboards"}}
+	raw, expanded := configEditOwner(d.root, path), configEditOwner(tree, path)
+	if !directConfigEditorMapping(raw) || !directConfigEditorMapping(expanded) || raw.Style != 0 || expanded.Style != 0 ||
+		len(raw.Content) == 0 || len(raw.Content) != len(expanded.Content) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	// A new dashboard would require a corresponding grant in this policy.
+	if (selector.structure == configEditCreateDashboard || selector.structure == configEditCopyDashboard) &&
+		len(c.Auth.Access.Dashboards) != 0 {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	if selector.structure == configEditRemoveDashboard || selector.structure == configEditRenameDashboard {
+		_, restricted := c.Auth.Access.Dashboards[selector.dashboard]
+		_, guest := c.Auth.Guest.Dashboards[selector.dashboard]
+		if selector.dashboard == "Default" || restricted || guest {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+	}
+	i := slices.IndexFunc(expanded.Content, func(node *yaml.Node) bool {
+		return node.Kind == yaml.ScalarNode && node.Value == selector.dashboard
+	})
+	if i < 0 || i%2 != 0 {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	key := raw.Content[i]
+	if !sameInspectorYAMLNode(key, expanded.Content[i]) || !sameInspectorYAMLNode(raw.Content[i+1], expanded.Content[i+1]) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	if selector.structure == configEditRenameDashboard {
+		title, ok := configEditLayoutText(value)
+		if value != nil && (!ok || !configEditDashboardNameAvailable(c, title, selector)) {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		keySpan, err := d.token(key)
+		if err != nil {
+			return configEditSequencePlan{}, err
+		}
+		items := slices.Clone(expanded.Content)
+		replacement := *items[i]
+		replacement.Value, replacement.Style = title, yaml.DoubleQuotedStyle
+		items[i] = &replacement
+		return configEditSequencePlan{token: keySpan, post: []byte(strconv.Quote(title)), sequence: expanded, items: items}, nil
+	}
+	span, keySpan, err := dashboardEntryBounds(d, key, raw.Content[i+1])
+	if err != nil && selector.structure == configEditCreateDashboard {
+		// Creation can use another proven sibling as its insertion anchor.
+		// Its initial membership still comes from the selected page.
+		for j := 0; j < len(raw.Content); j += 2 {
+			if j == i || !sameInspectorYAMLNode(raw.Content[j], expanded.Content[j]) ||
+				!sameInspectorYAMLNode(raw.Content[j+1], expanded.Content[j+1]) {
+				continue
+			}
+			span, keySpan, err = dashboardEntryBounds(d, raw.Content[j], raw.Content[j+1])
+			if err == nil {
+				i = j
+				break
+			}
+		}
+	}
+	if err != nil {
+		return configEditSequencePlan{}, err
+	}
+	source := d.parsed.inspector.editFiles[span.occurrence].contents
+	plan := configEditSequencePlan{token: span, sequence: expanded, items: slices.Clone(expanded.Content)}
+	switch selector.structure {
+	case configEditRemoveDashboard:
+		if value != nil && value != true {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		plan.items = slices.Delete(plan.items, i, i+2)
+		return plan, nil
+	case configEditDashboardUp, configEditDashboardDown:
+		neighbor := i + 2
+		if selector.structure == configEditDashboardUp {
+			neighbor = i - 2
+		}
+		if neighbor < 0 || neighbor >= len(raw.Content) || value != nil && value != true {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		other, _, err := dashboardEntryBounds(d, raw.Content[neighbor], raw.Content[neighbor+1])
+		if err != nil || other.occurrence != span.occurrence ||
+			!sameInspectorYAMLNode(raw.Content[neighbor], expanded.Content[neighbor]) ||
+			!sameInspectorYAMLNode(raw.Content[neighbor+1], expanded.Content[neighbor+1]) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		if other.start < span.start {
+			span, other = other, span
+		}
+		if span.end > other.start || len(bytes.TrimSpace(source[span.end:other.start])) != 0 {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		plan.token.start, plan.token.end = span.start, other.end
+		plan.post = bytes.Clone(source[other.start:other.end])
+		plan.post = append(plan.post, source[span.end:other.start]...)
+		plan.post = append(plan.post, source[span.start:span.end]...)
+		plan.items[i], plan.items[neighbor] = plan.items[neighbor], plan.items[i]
+		plan.items[i+1], plan.items[neighbor+1] = plan.items[neighbor+1], plan.items[i+1]
+		return plan, nil
+	}
+	title, ok := configEditLayoutText(value)
+	if value == nil {
+		title = "New dashboard"
+	} else if !ok || !configEditDashboardNameAvailable(c, title, selector) {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	newKey := *expanded.Content[i]
+	newKey.Value, newKey.Style = title, yaml.DoubleQuotedStyle
+	switch selector.structure {
+	case configEditCopyDashboard:
+		plan.token.start = span.end
+		plan.post = append(bytes.Clone(source[span.start:keySpan.start]), strconv.Quote(title)...)
+		plan.post = append(plan.post, source[keySpan.end:span.end]...)
+		plan.items = slices.Insert(plan.items, i+2, &newKey, expanded.Content[i+1])
+	case configEditCreateDashboard:
+		slug := c.Pages[selector.page].Slug
+		if !configEditorSafeText(slug) {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		indent := strings.Repeat(" ", keySpan.start-span.start)
+		ending := "\n"
+		if source[span.end-2] == '\r' {
+			ending = "\r\n"
+		}
+		plan.token.start = span.end
+		plan.post = []byte(indent + strconv.Quote(title) + ":" + ending + indent + "  - " + strconv.Quote(slug) + ending)
+		member := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: slug, Style: yaml.DoubleQuotedStyle}
+		list := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{member}}
+		plan.items = slices.Insert(plan.items, i+2, &newKey, list)
+	}
+	return plan, nil
+}
+
+func dashboardEntryBounds(d *configEditDocument, key, members *yaml.Node) (configEditToken, configEditToken, error) {
+	if key.HeadComment != "" || key.FootComment != "" || members.Kind != yaml.SequenceNode || members.Style & ^yaml.FlowStyle != 0 ||
+		members.Anchor != "" || len(members.Content) == 0 {
+		return configEditToken{}, configEditToken{}, errConfigEditSource
+	}
+	start, err := d.token(key)
+	if err != nil {
+		return configEditToken{}, configEditToken{}, err
+	}
+	// The key and complete membership block must belong to this physical mapping.
+	source := d.parsed.inspector.editFiles[start.occurrence].contents
+	keyLine := d.parsed.editLines[key.Line-1].offset
+	newline := bytes.IndexByte(source[start.end:], '\n')
+	if newline < 0 || len(bytes.TrimSpace(source[keyLine:start.start])) != 0 {
+		return configEditToken{}, configEditToken{}, errConfigEditSource
+	}
+	cursor := start.end + newline + 1
+	if members.Style == yaml.FlowStyle {
+		for _, member := range members.Content {
+			if !inspectorScalarCandidate(member) || !configEditorSafeText(member.Value) {
+				return configEditToken{}, configEditToken{}, errConfigEditSource
+			}
+		}
+		var line yaml.Node
+		if yaml.Unmarshal(source[keyLine:cursor], &line) != nil || len(line.Content) != 1 ||
+			line.Content[0].Kind != yaml.MappingNode || len(line.Content[0].Content) != 2 ||
+			!sameInspectorYAMLNode(line.Content[0].Content[0], key) ||
+			!sameInspectorYAMLNode(line.Content[0].Content[1], members) {
+			return configEditToken{}, configEditToken{}, errConfigEditSource
+		}
+		return configEditToken{start.occurrence, keyLine, cursor}, start, nil
+	}
+	for _, member := range members.Content {
+		entry, ok := d.collectionEntry(member, reflect.TypeFor[string](), false)
+		if !ok || entry.occurrence != start.occurrence || entry.start < cursor ||
+			len(bytes.TrimSpace(source[cursor:entry.start])) != 0 {
+			return configEditToken{}, configEditToken{}, errConfigEditSource
+		}
+		cursor = entry.end
+	}
+	return configEditToken{start.occurrence, keyLine, cursor}, start, nil
+}
+
+func configEditDashboardNameAvailable(c *config, title string, selector configEditSelector) bool {
+	slug := titleToSlug(title)
+	if strings.EqualFold(title, "Default") || slices.Contains(reservedDashboardSlugs, slug) {
+		return false
+	}
+	for name := range c.Dashboards.Items() {
+		if titleToSlug(name) == slug && (selector.structure != configEditRenameDashboard || name != selector.dashboard) {
+			return false
+		}
+	}
+	for index := range c.Pages {
+		if c.Pages[index].Slug == slug {
+			return false
+		}
+	}
+	return true
+}
+
+func planConfigEditPageRename(d *configEditDocument, c *config, tree *yaml.Node, index int, value any) (configEditSequencePlan, error) {
+	if index < 0 || index >= len(c.Pages) {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	title, ok := configEditLayoutText(value)
+	if value == nil {
+		title = "Renamed page"
+	} else if !ok {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	path := []configEditStep{{key: "pages"}, {index: index}}
+	owner, expanded := configEditOwner(d.root, path), configEditOwner(tree, path)
+	_, name := configEditMappingValue(owner, "name")
+	_, active := configEditMappingValue(expanded, "name")
+	if !configEditScalarNode(name, c.Pages[index].Title) || !configEditScalarNode(active, c.Pages[index].Title) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	token, err := d.explicitScalar(owner, "name")
+	if err != nil {
+		return configEditSequencePlan{}, err
+	}
+	plan := configEditSequencePlan{token: token, post: []byte(strconv.Quote(title)),
+		sequence: expanded, items: slices.Clone(expanded.Content)}
+	replacement := *active
+	replacement.Style, replacement.Value = yaml.DoubleQuotedStyle, title
+	plan.items[slices.Index(plan.items, active)] = &replacement
+	_, explicit := configEditMappingValue(owner, "slug")
+	_, activeSlug := configEditMappingValue(expanded, "slug")
+	slug := c.Pages[index].Slug
+	if explicit != nil || activeSlug != nil {
+		if !configEditScalarNode(explicit, slug) || !configEditScalarNode(activeSlug, slug) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		return plan, nil
+	}
+	at, indent, ending, verified := d.mappingInsert(owner, expanded)
+	if !verified || owner.Content[1] != name || at.occurrence != token.occurrence || at.start < token.end ||
+		!configEditorSafeText(slug) || slug == "" {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	// Preserve existing membership, routes and authorization by pinning the
+	// previously inferred slug while changing the visible title.
+	source := d.parsed.inspector.editFiles[token.occurrence].contents
+	plan.post = append(plan.post, source[token.end:at.start]...)
+	plan.post = append(plan.post, indent+"slug: "+strconv.Quote(slug)+ending...)
+	plan.token.end = at.start
+	key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "slug"}
+	scalar := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, Value: slug}
+	plan.items = slices.Insert(plan.items, 2, key, scalar)
+	return plan, nil
+}
+
+func configEditColumnSizes(p *page, removed int) []string {
+	var sizes []string
+	for i, column := range p.Columns {
+		if i != removed {
+			sizes = append(sizes, column.Size)
+		}
+	}
+	return sizes
+}
+
+func configEditValidColumnSizes(width string, sizes []string) bool {
+	if len(sizes) == 0 || len(sizes) > 3 || width == "slim" && len(sizes) > 2 {
+		return false
+	}
+	full, medium := 0, 0
+	for _, size := range sizes {
+		switch size {
+		case "full":
+			full++
+		case "medium":
+			medium++
+		case "small":
+		default:
+			return false
+		}
+	}
+	return validColumnMix(len(sizes), full, medium)
+}
+
+func configEditColumnChoices(p *page) []string {
+	sizes := configEditColumnSizes(p, -1)
+	return slices.DeleteFunc([]string{"small", "medium", "full"}, func(size string) bool {
+		return !configEditValidColumnSizes(p.Width, append(sizes, size))
+	})
+}
+
+func planConfigEditColumns(d *configEditDocument, c *config, tree *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	p := &c.Pages[selector.page]
+	path := []configEditStep{{key: "pages"}, {index: selector.page}, {key: "columns"}}
+	raw, expanded := configEditWidgetSequence(d.root, path), configEditWidgetSequence(tree, path)
+	if raw == nil || expanded == nil || len(raw.Content) != len(p.Columns) || len(expanded.Content) != len(p.Columns) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	bounds := func(node *yaml.Node) (configEditToken, bool) {
+		return d.blockMappingEntry(node, true, func(string) bool { return true })
+	}
+	if selector.structure == configEditAddColumn {
+		choices := configEditColumnChoices(p)
+		size, ok := value.(string)
+		if len(choices) == 0 || value != nil && (!ok || !slices.Contains(choices, size)) {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		last := len(raw.Content) - 1
+		anchor, ok := bounds(raw.Content[last])
+		if !ok || !sameInspectorYAMLNode(raw.Content[last], expanded.Content[last]) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		return d.appendLayoutMapping(raw.Content[last], anchor, expanded, []string{"size: " + size})
+	}
+	index := selector.column
+	if index < 0 || index >= len(raw.Content) || value != nil && value != true {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	if selector.structure == configEditRemoveColumn {
+		if len(p.Columns[index].Widgets) != 0 || !configEditValidColumnSizes(p.Width, configEditColumnSizes(p, index)) {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		return d.editLayoutEntries(raw, expanded, index, -1, bounds)
+	}
+	neighbor := index + 1
+	if selector.structure == configEditColumnLeft {
+		neighbor = index - 1
+	}
+	if neighbor < 0 || neighbor >= len(raw.Content) {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	return d.editLayoutEntries(raw, expanded, index, neighbor, bounds)
+}
+
+func (d *configEditDocument) editLayoutEntries(raw, expanded *yaml.Node, index, neighbor int,
+	bounds func(*yaml.Node) (configEditToken, bool)) (configEditSequencePlan, error) {
+	first, ok := bounds(raw.Content[index])
+	if !ok || !sameInspectorYAMLNode(raw.Content[index], expanded.Content[index]) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	plan := configEditSequencePlan{token: first, sequence: expanded, items: slices.Clone(expanded.Content)}
+	if neighbor < 0 {
+		plan.items = slices.Delete(plan.items, index, index+1)
+		return plan, nil
+	}
+	second, ok := bounds(raw.Content[neighbor])
+	if !ok || first.occurrence != second.occurrence ||
+		!sameInspectorYAMLNode(raw.Content[neighbor], expanded.Content[neighbor]) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	if second.start < first.start {
+		first, second = second, first
+	}
+	if first.end != second.start {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	source := d.parsed.inspector.editFiles[first.occurrence].contents
+	plan.token = configEditToken{first.occurrence, first.start, second.end}
+	plan.post = append(bytes.Clone(source[second.start:second.end]), source[first.start:first.end]...)
+	plan.items[index], plan.items[neighbor] = plan.items[neighbor], plan.items[index]
+	return plan, nil
+}
+
+func (d *configEditDocument) appendLayoutMapping(last *yaml.Node, anchor configEditToken, sequence *yaml.Node, lines []string) (configEditSequencePlan, error) {
+	first, err := d.token(last.Content[0])
+	if err != nil {
+		return configEditSequencePlan{}, err
+	}
+	source := d.parsed.inspector.editFiles[anchor.occurrence].contents
+	prefix := source[anchor.start:first.start]
+	ending := "\n"
+	if source[anchor.end-2] == '\r' {
+		ending = "\r\n"
+	}
+	block := append(bytes.Clone(prefix), lines[0]+ending...)
+	indent := strings.Repeat(" ", len(prefix))
+	for _, line := range lines[1:] {
+		block = append(block, indent+line+ending...)
+	}
+	return appendConfigEditSequenceEntry(anchor, sequence, block)
+}
+
+func appendConfigEditSequenceEntry(anchor configEditToken, sequence *yaml.Node, block []byte) (configEditSequencePlan, error) {
+	var fragment yaml.Node
+	if yaml.Unmarshal(block, &fragment) != nil || len(fragment.Content) != 1 ||
+		fragment.Content[0].Kind != yaml.SequenceNode || len(fragment.Content[0].Content) != 1 {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	anchor.start = anchor.end
+	return configEditSequencePlan{token: anchor, post: block, sequence: sequence,
+		items: append(slices.Clone(sequence.Content), fragment.Content[0].Content[0])}, nil
+}
+
+func planConfigEditMembership(d *configEditDocument, c *config, tree *yaml.Node, dashboard, action string,
+	pageIndex int, value any) (configEditSequencePlan, error) {
+	members, found := c.Dashboards.Get(dashboard)
+	if !found || len(members) == 0 {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	path := []configEditStep{{key: "dashboards"}, {key: dashboard}}
+	raw, expanded := configEditWidgetSequence(d.root, path), configEditWidgetSequence(tree, path)
+	if raw == nil || expanded == nil || len(raw.Content) != len(members) || len(expanded.Content) != len(members) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	bounds := func(node *yaml.Node) (configEditToken, bool) {
+		return d.collectionEntry(node, reflect.TypeFor[string](), false)
+	}
+	if action == configEditDetachPage || action == configEditRemovePage {
+		slug := c.Pages[pageIndex].Slug
+		index := slices.Index(members, slug)
+		if len(members) < 2 || index < 0 || value != nil && value != true ||
+			slices.Contains(c.Auth.Access.Dashboards[dashboard].Pages, slug) ||
+			slices.Contains(c.Auth.Guest.Dashboards[dashboard], slug) {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		return d.editLayoutEntries(raw, expanded, index, -1, bounds)
+	}
+	// Adding membership without updating an explicit page allowlist would
+	// leave the new page inaccessible under this dashboard.
+	if len(c.Auth.Access.Dashboards[dashboard].Pages) != 0 {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	slug, ok := value.(string)
+	if action == configEditAttachPage {
+		index, err := strconv.Atoi(slug)
+		if value == nil {
+			index = -1
+			for i := range c.Pages {
+				if !slices.Contains(members, c.Pages[i].Slug) {
+					index = i
+					break
+				}
+			}
+		}
+		if value != nil && err != nil || index < 0 || index >= len(c.Pages) {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		slug = c.Pages[index].Slug
+	} else if !ok {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	if slug == "" || slices.Contains(members, slug) || !configEditorSafeText(slug) {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	last := len(members) - 1
+	anchor, ok := bounds(raw.Content[last])
+	if !ok || !sameInspectorYAMLNode(raw.Content[last], expanded.Content[last]) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	token, err := d.token(raw.Content[last])
+	if err != nil {
+		return configEditSequencePlan{}, err
+	}
+	source := d.parsed.inspector.editFiles[anchor.occurrence].contents
+	ending := "\n"
+	if source[anchor.end-2] == '\r' {
+		ending = "\r\n"
+	}
+	block := append(bytes.Clone(source[anchor.start:token.start]), strconv.Quote(slug)+ending...)
+	return appendConfigEditSequenceEntry(anchor, expanded, block)
+}
+
+func planConfigEditPageDefinition(d *configEditDocument, c *config, tree *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	path := []configEditStep{{key: "pages"}}
+	raw, expanded := configEditWidgetSequence(d.root, path), configEditWidgetSequence(tree, path)
+	if raw == nil || expanded == nil || len(raw.Content) != len(c.Pages) || len(expanded.Content) != len(c.Pages) ||
+		selector.page < 0 || selector.page >= len(c.Pages) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	index := selector.page
+	bounds := func(node *yaml.Node) (configEditToken, bool) {
+		return d.blockMappingEntry(node, true, configEditLayoutEntryKey)
+	}
+	if selector.structure == configEditPageUp || selector.structure == configEditPageDown {
+		neighbor := index + 1
+		if selector.structure == configEditPageUp {
+			neighbor = index - 1
+		}
+		if len(c.Dashboards.keys) != 0 || neighbor < 0 || neighbor >= len(raw.Content) || value != nil && value != true {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		return d.editLayoutEntries(raw, expanded, index, neighbor, func(node *yaml.Node) (configEditToken, bool) {
+			return d.blockMappingEntry(node, true, func(string) bool { return true })
+		})
+	}
+	if selector.structure == configEditRemovePage {
+		if len(raw.Content) <= 1 || value != nil && value != true {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		plan, err := d.editLayoutEntries(raw, expanded, index, -1, bounds)
+		if err != nil {
+			return configEditSequencePlan{}, err
+		}
+		for name, members := range c.Dashboards.Items() {
+			if !slices.Contains(members, c.Pages[index].Slug) {
+				continue
+			}
+			member, err := planConfigEditMembership(d, c, tree, name, selector.structure, index, value)
+			if err != nil || member.token.occurrence != plan.token.occurrence {
+				return configEditSequencePlan{}, errConfigEditSource
+			}
+			plan.extra = append(plan.extra, member)
+		}
+		return plan, nil
+	}
+	title, ok := configEditLayoutText(value)
+	if value == nil {
+		title = "New page"
+	} else if !ok {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	slug := titleToSlug(title)
+	if value != nil {
+		if slices.Contains(reservedPageSlugs, slug) {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		for dashboard := range c.Dashboards.Items() {
+			if dashboard != "Default" && titleToSlug(dashboard) == slug {
+				return configEditSequencePlan{}, errConfigEditOperations
+			}
+		}
+		for index := range c.Pages {
+			if c.Pages[index].Slug == slug {
+				return configEditSequencePlan{}, errConfigEditOperations
+			}
+		}
+	}
+	var membership configEditSequencePlan
+	if selector.dashboard != "" {
+		if value == nil {
+			slug = "editor-preview-page-" + strconv.Itoa(len(c.Pages))
+			members, _ := c.Dashboards.Get(selector.dashboard)
+			for slices.Contains(members, slug) {
+				slug += "-new"
+			}
+		}
+		var err error
+		membership, err = planConfigEditMembership(d, c, tree, selector.dashboard, selector.structure, index, slug)
+		if err != nil {
+			return configEditSequencePlan{}, err
+		}
+	}
+	original := raw.Content[index]
+	anchor, ok := d.blockMappingEntry(original, true, func(key string) bool {
+		return selector.structure == configEditCreatePage || configEditLayoutEntryKey(key)
+	})
+	insertBefore := false
+	if !ok && selector.structure == configEditCreatePage {
+		// The existing page can contain includes. Adding a sibling before its
+		// dash needs a verified start, independent of the page's end.
+		anchor, ok = d.blockMappingStart(original)
+		insertBefore = ok
+	}
+	if selector.structure == configEditCreatePage && membership.token.occurrence != 0 &&
+		(!ok || anchor.occurrence != membership.token.occurrence) {
+		return d.planPageInlineBeforeIncludes(raw, expanded, membership, title)
+	}
+	if !ok || !insertBefore && !sameInspectorYAMLNode(original, expanded.Content[index]) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	var plan configEditSequencePlan
+	var err error
+	if selector.structure == configEditCopyPage {
+		if !d.copyablePageWidgets(original) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		name, err := d.explicitScalar(original, "name")
+		if err != nil || name.occurrence != anchor.occurrence {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		source := d.parsed.inspector.editFiles[anchor.occurrence].contents
+		type replacement struct {
+			span configEditToken
+			text string
+		}
+		tokens := []replacement{{name, title}}
+		if _, slug := configEditMappingValue(original, "slug"); slug != nil {
+			token, err := d.explicitScalar(original, "slug")
+			if err != nil || token.occurrence != anchor.occurrence || !configEditScalarNode(slug, c.Pages[index].Slug) {
+				return configEditSequencePlan{}, errConfigEditSource
+			}
+			tokens = append(tokens, replacement{token, titleToSlug(title)})
+			if tokens[1].span.start < tokens[0].span.start {
+				tokens[0], tokens[1] = tokens[1], tokens[0]
+			}
+		}
+		block := make([]byte, 0, anchor.end-anchor.start)
+		cursor := anchor.start
+		for _, token := range tokens {
+			block = append(block, source[cursor:token.span.start]...)
+			block = append(block, strconv.Quote(token.text)...)
+			cursor = token.span.end
+		}
+		block = append(block, source[cursor:anchor.end]...)
+		plan, err = appendConfigEditSequenceEntry(anchor, expanded, block)
+		if err != nil {
+			return configEditSequencePlan{}, err
+		}
+	} else {
+		plan, err = d.appendLayoutMapping(original, anchor, expanded, []string{"name: " + strconv.Quote(title), "columns:", "  - size: full"})
+		if err != nil {
+			return configEditSequencePlan{}, err
+		}
+	}
+	last := len(plan.items) - 1
+	destination := index + 1
+	if insertBefore {
+		destination = index
+		plan.token.start, plan.token.end = anchor.start, anchor.start
+	}
+	plan.items = slices.Insert(plan.items[:last], destination, plan.items[last])
+	if membership.token.occurrence != 0 {
+		if membership.token.occurrence != plan.token.occurrence || membership.token.start == plan.token.start {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		plan.extra = append(plan.extra, membership)
+	}
+	return plan, nil
+}
+
+// An included page's bytes need not be copied or changed to create a new
+// page. When the pages key itself belongs to the dashboard membership file,
+// insert a new inline entry before its existing entries or include directives.
+func (d *configEditDocument) planPageInlineBeforeIncludes(raw, expanded *yaml.Node,
+	membership configEditSequencePlan, title string) (configEditSequencePlan, error) {
+	root := d.root
+	if root.Kind == yaml.DocumentNode {
+		root = root.Content[0]
+	}
+	key, _ := configEditMappingValue(root, "pages")
+	token, err := d.token(key)
+	if err != nil || token.occurrence != membership.token.occurrence ||
+		raw.Line <= key.Line || raw.Line > len(d.lines) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	source := d.parsed.inspector.editFiles[token.occurrence].contents
+	newline := bytes.IndexByte(source[token.end:], '\n')
+	if newline < 0 {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	tail := bytes.TrimSpace(source[token.end : token.end+newline])
+	if len(tail) == 0 || tail[0] != ':' {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	tail = bytes.TrimSpace(tail[1:])
+	if len(tail) != 0 && tail[0] != '#' {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	line := d.lines[raw.Line-1]
+	dash := raw.Column - 1
+	depth := dash - d.parsed.editLines[key.Line-1].indent
+	if depth < 0 || dash < 0 || dash >= len(line) || line[dash] != '-' ||
+		len(bytes.Trim(line[:dash], " ")) != 0 {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	point := token.end + newline + 1
+	if point == membership.token.start {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	indent, ending := strings.Repeat(" ", depth), "\n"
+	if source[point-2] == '\r' {
+		ending = "\r\n"
+	}
+	block := []byte(indent + "- name: " + strconv.Quote(title) + ending +
+		indent + "  columns:" + ending + indent + "    - size: full" + ending)
+	token.start, token.end = point, point
+	plan, err := appendConfigEditSequenceEntry(token, expanded, block)
+	if err != nil {
+		return configEditSequencePlan{}, err
+	}
+	last := len(plan.items) - 1
+	plan.items = slices.Insert(plan.items[:last], 0, plan.items[last])
+	plan.extra = []configEditSequencePlan{membership}
+	return plan, nil
+}
+
+func (d *configEditDocument) blockMappingStart(node *yaml.Node) (configEditToken, bool) {
+	if !directConfigEditorMapping(node) || node.Style != 0 || len(node.Content) == 0 ||
+		node.HeadComment != "" || node.Content[0].HeadComment != "" {
+		return configEditToken{}, false
+	}
+	first := node.Content[0]
+	token, err := d.token(first)
+	if err != nil {
+		return configEditToken{}, false
+	}
+	start := d.parsed.editLines[first.Line-1].offset
+	source := d.parsed.inspector.editFiles[token.occurrence].contents
+	newline := bytes.IndexByte(source[token.end:], '\n')
+	if newline < 0 || !bytes.Equal(bytes.TrimSpace(source[start:token.start]), []byte("-")) {
+		return configEditToken{}, false
+	}
+	return configEditToken{token.occurrence, start, token.end + newline + 1}, true
+}
+
+func (d *configEditDocument) copyablePageWidgets(page *yaml.Node) bool {
+	copyableList := func(owner *yaml.Node, key string) bool {
+		_, list := configEditMappingValue(owner, key)
+		if list == nil {
+			return true
+		}
+		if list.Kind != yaml.SequenceNode {
+			return false
+		}
+		for _, widget := range list.Content {
+			if _, ok := d.widgetEntry(widget, false); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	if !copyableList(page, "head-widgets") || !copyableList(page, "bottom-widgets") {
+		return false
+	}
+	_, columns := configEditMappingValue(page, "columns")
+	if columns == nil || columns.Kind != yaml.SequenceNode {
+		return false
+	}
+	for _, column := range columns.Content {
+		if !copyableList(column, "widgets") {
+			return false
+		}
+	}
+	return true
+}
+
+func configEditFooterPosition(c *config, list widgets) string {
+	used := make(map[int]bool, len(list))
+	for _, item := range list {
+		micro, ok := item.(microWidget)
+		if !ok {
+			return ""
+		}
+		used[micro.GetPosition()] = true
+	}
+	for position := 1; position <= c.FooterMicroWidgets.MaxPerSide; position++ {
+		if !used[position] {
+			return strconv.Itoa(position)
+		}
+	}
+	return ""
+}
+
+func planConfigEditFooterOrder(d *configEditDocument, c *config, tree *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	if len(selector.widgets) != 1 || value != nil && value != true {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	path, list := selector.widgetRegion(c)
+	index := selector.widgets[0]
+	neighbor := index + 1
+	if selector.structure == configEditMoveUp {
+		neighbor = index - 1
+	}
+	if index < 0 || index >= len(list) || neighbor < 0 || neighbor >= len(list) {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	raw, expanded := configEditWidgetSequence(d.root, path), configEditWidgetSequence(tree, path)
+	if raw == nil || expanded == nil || len(raw.Content) != len(list) || len(expanded.Content) != len(list) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	patchPosition := func(index, other int) (configEditSequencePlan, error) {
+		sourceIndex := configEditWidgetSourceIndex(list[index], expanded)
+		if sourceIndex < 0 {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		_, rawPosition := configEditMappingValue(raw.Content[sourceIndex], "position")
+		_, position := configEditMappingValue(expanded.Content[sourceIndex], "position")
+		token, err := d.explicitScalar(raw.Content[sourceIndex], "position")
+		micro, ok := list[other].(microWidget)
+		if !ok || err != nil || position == nil || rawPosition.Style != 0 || rawPosition.ShortTag() != "!!int" ||
+			!sameInspectorYAMLNode(rawPosition, position) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		replacement := strconv.Itoa(micro.GetPosition())
+		return configEditSequencePlan{token: token, post: []byte(replacement), sequence: position, scalar: replacement}, nil
+	}
+	first, err := patchPosition(index, neighbor)
+	if err != nil {
+		return configEditSequencePlan{}, err
+	}
+	second, err := patchPosition(neighbor, index)
+	if err != nil || first.token.occurrence != second.token.occurrence {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	first.extra = append(first.extra, second)
+	return first, nil
+}

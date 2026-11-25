@@ -139,7 +139,7 @@ func TestConfigInspectorMenuVisibility(t *testing.T) {
 		disable, noDashboard, noAuth bool
 		wantLinks, wantDividers      int
 	}{
-		{"authorized", "inspector-admin", false, false, false, 2, 4},
+		{"authorized", "inspector-admin", false, false, false, 3, 4},
 		{"viewer", "inspector-viewer", false, false, false, 0, 4},
 		{"disabled", "inspector-admin", true, false, false, 0, 4},
 		{"public without dashboards", "", true, true, true, 0, 0},

@@ -101,20 +101,22 @@ func validateWidgetDefaultCacheSchedule(path string, values widgetDefaultValues)
 	return nil
 }
 
+func widgetDefaultAllowedGlobally(capability widgetCapability) bool {
+	for widgetType := range widgetRegistry {
+		if widgetSupportsCapability(widgetType, capability, widgetCapabilityScopeGlobal) {
+			return true
+		}
+	}
+	return false
+}
+
 func validateWidgetDefaults(defaults widgetDefaultsConfig) error {
 	if err := validateWidgetDefaultCacheSchedule("widget-defaults.global", defaults.Global); err != nil {
 		return err
 	}
 
 	for _, capability := range defaults.Global.configuredCapabilities() {
-		supported := false
-		for widgetType := range widgetRegistry {
-			if widgetSupportsCapability(widgetType, capability, widgetCapabilityScopeGlobal) {
-				supported = true
-				break
-			}
-		}
-		if !supported {
+		if !widgetDefaultAllowedGlobally(capability) {
 			return fmt.Errorf("widget-defaults.global.%s is not globally configurable", capability)
 		}
 	}

@@ -6,13 +6,29 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
+
+func configEditEqual(left, right any) bool {
+	if a, ok := left.(json.Number); ok {
+		b, ok := right.(json.Number)
+		if !ok {
+			return false
+		}
+		l, lerr := a.Float64()
+		r, rerr := b.Float64()
+		return lerr == nil && rerr == nil && l == r
+	}
+	return left == right
+}
 
 const configEditMaxOperations = 16
 
@@ -27,6 +43,13 @@ type configEditSelector struct {
 	region       string
 	widgets      []int
 	property     string
+	parts        []configEditStep
+	scope        string
+	allowShared  bool
+	structure    string
+	collection   bool
+	dashboard    string
+	dashboardID  int
 }
 
 type configEditOperation struct {
@@ -39,6 +62,27 @@ type configEditStep struct {
 	index int
 }
 
+func (selector configEditSelector) propertyName() string {
+	var name strings.Builder
+	for _, step := range selector.parts {
+		if step.key == "" {
+			name.WriteByte('[')
+			name.WriteString(strconv.Itoa(step.index + 1))
+			name.WriteByte(']')
+		} else {
+			if name.Len() > 0 {
+				name.WriteByte('.')
+			}
+			name.WriteString(step.key)
+		}
+	}
+	if name.Len() > 0 {
+		name.WriteByte('.')
+	}
+	name.WriteString(selector.property)
+	return name.String()
+}
+
 type configEditCandidate struct {
 	inputs    *frozenConfigEditInputs
 	compiled  *compiledConfigEdit
@@ -48,77 +92,122 @@ type configEditCandidate struct {
 	persisted configEditSource
 }
 
-func (selector configEditSelector) resolve(c *config) ([]configEditStep, string, any, bool) {
-	if selector.page < 0 || selector.page >= len(c.Pages) || len(selector.widgets) > configInspectorMaxDepth {
-		return nil, "", false, false
-	}
-	page := &c.Pages[selector.page]
-	memberships := 0
-	for _, slugs := range c.Dashboards.Items() {
-		if slices.Contains(slugs, page.Slug) {
-			memberships++
+func (selector configEditSelector) resolve(c *config) ([]configEditStep, string, configEditorScalar, bool) {
+	if selector.scope == configEditorGlobalScope {
+		if len(selector.parts) == 0 || !configEditorGlobalProperty(selector.parts[0].key) {
+			return nil, "", configEditorScalar{}, false
 		}
+		if selector.parts[0].key == "widget-defaults" && !configEditorDefaultFieldAllowed(selector.parts[1:], selector.property) {
+			return nil, "", configEditorScalar{}, false
+		}
+		scalar, ok := readConfigEditorScalar(configEditorReflectOwner(reflect.ValueOf(c), selector.parts), selector.property)
+		return selector.parts, selector.property, scalar, ok
 	}
-	if memberships > 1 {
-		return nil, "", false, false
-	}
-	path := []configEditStep{{key: "pages"}, {index: selector.page}}
-	if selector.region == "" && len(selector.widgets) == 0 {
-		if selector.property == "width" {
-			width := page.Width
-			if width == "" {
-				width = "default"
+	if selector.scope != configEditorFooterScope {
+		if selector.page < 0 || selector.page >= len(c.Pages) {
+			return nil, "", configEditorScalar{}, false
+		}
+		page := &c.Pages[selector.page]
+		path := []configEditStep{{key: "pages"}, {index: selector.page}}
+		if selector.scope == configEditorColumnScope {
+			if selector.column < 0 || selector.column >= len(page.Columns) {
+				return nil, "", configEditorScalar{}, false
 			}
-			return path, "width", width, true
+			column := reflect.ValueOf(&page.Columns[selector.column])
+			scalar, ok := readConfigEditorScalar(configEditorReflectOwner(column, selector.parts), selector.property)
+			path = append(path, configEditStep{key: "columns"}, configEditStep{index: selector.column})
+			return append(path, selector.parts...), selector.property, scalar, ok
 		}
-		return path, "center-vertically", page.CenterVertically, true
-	}
-	var list widgets
-	switch selector.region {
-	case "head-widgets":
-		list = page.HeadWidgets
-	case "bottom-widgets":
-		list = page.BottomWidgets
-	case "widgets":
-		if selector.column < 0 || selector.column >= len(page.Columns) {
-			return nil, "", false, false
+		if selector.region == "" && len(selector.widgets) == 0 {
+			key := selector.property
+			if key == "" {
+				key = "center-vertically"
+			}
+			scalar, ok := readConfigEditorScalar(configEditorReflectOwner(reflect.ValueOf(page), selector.parts), key)
+			return append(path, selector.parts...), key, scalar, ok
 		}
-		list = page.Columns[selector.column].Widgets
-		path = append(path, configEditStep{key: "columns"}, configEditStep{index: selector.column})
-	default:
-		return nil, "", false, false
 	}
-	path = append(path, configEditStep{key: selector.region})
+	path, item, forcedHeader := selector.widgetLocation(c)
+	if item == nil {
+		return nil, "", configEditorScalar{}, false
+	}
+	key := selector.property
+	if key == "" {
+		key = "hide-header"
+	}
+	if forcedHeader && key == "hide-header" {
+		return nil, "", configEditorScalar{}, false
+	}
+	scalar, ok := readConfigEditorScalar(configEditorReflectOwner(reflect.ValueOf(item), selector.parts), key)
+	return append(path, selector.parts...), key, scalar, ok
+}
+
+func (selector configEditSelector) widgetLocation(c *config) ([]configEditStep, widget, bool) {
+	if len(selector.widgets) > configInspectorMaxDepth {
+		return nil, nil, false
+	}
+	path, list := selector.widgetRegion(c)
+	if path == nil {
+		return nil, nil, false
+	}
+	forcedHeader := false
 	for i, index := range selector.widgets {
 		if index < 0 || index >= len(list) {
-			return nil, "", false, false
+			return nil, nil, false
 		}
 		item := list[index]
 		path = append(path, configEditStep{index: index})
 		if i == len(selector.widgets)-1 {
-			clock, ok := item.(*clockWidget)
-			if !ok {
-				return nil, "", false, false
-			}
-			return path, "hide-header", clock.HideHeader, true
+			return path, item, forcedHeader
 		}
-		switch parent := item.(type) {
-		case *groupWidget:
-			// A group's immediate children always suppress their headers.
-			if i == len(selector.widgets)-2 {
-				return nil, "", false, false
-			}
-			list = parent.childWidgets()
-		case *stackWidget:
-			list = parent.childWidgets()
-		case *splitColumnWidget:
-			list = parent.childWidgets()
-		default:
-			return nil, "", false, false
+		if _, grouped := item.(*groupWidget); grouped && i == len(selector.widgets)-2 {
+			forcedHeader = true
 		}
+		container, ok := item.(widgetContainer)
+		if !ok {
+			return nil, nil, false
+		}
+		list = container.childWidgets()
 		path = append(path, configEditStep{key: "widgets"})
 	}
-	return nil, "", false, false
+	return nil, nil, false
+}
+
+func (selector configEditSelector) widgetRegion(c *config) ([]configEditStep, widgets) {
+	var list widgets
+	var path []configEditStep
+	if selector.scope == configEditorFooterScope {
+		path = []configEditStep{{key: "footer-micro-widgets"}}
+		switch selector.region {
+		case "left":
+			list = c.FooterMicroWidgets.Left.asWidgets()
+		case "right":
+			list = c.FooterMicroWidgets.Right.asWidgets()
+		default:
+			return nil, nil
+		}
+	} else {
+		if selector.page < 0 || selector.page >= len(c.Pages) {
+			return nil, nil
+		}
+		page := &c.Pages[selector.page]
+		path = []configEditStep{{key: "pages"}, {index: selector.page}}
+		switch selector.region {
+		case "head-widgets":
+			list = page.HeadWidgets
+		case "bottom-widgets":
+			list = page.BottomWidgets
+		case "widgets":
+			if selector.column < 0 || selector.column >= len(page.Columns) {
+				return nil, nil
+			}
+			list = page.Columns[selector.column].Widgets
+			path = append(path, configEditStep{key: "columns"}, configEditStep{index: selector.column})
+		default:
+			return nil, nil
+		}
+	}
+	return append(path, configEditStep{key: selector.region}), list
 }
 
 func configEditOwner(root *yaml.Node, path []configEditStep) *yaml.Node {
@@ -139,48 +228,166 @@ func configEditOwner(root *yaml.Node, path []configEditStep) *yaml.Node {
 	return root
 }
 
+func configEditWidgetSourceMatches(item widget, node *yaml.Node) bool {
+	if _, micro := item.(microWidget); !micro {
+		return true
+	}
+	// The micro-widget decoder sorts by position. The runtime index alone
+	// cannot prove that it matches this YAML entry.
+	base, ok := widgetBaseOf(item)
+	return ok && node != nil && base.configLine == node.Line
+}
+
+func configEditWidgetSourceIndex(item widget, sequence *yaml.Node) int {
+	if sequence == nil || sequence.Kind != yaml.SequenceNode {
+		return -1
+	}
+	index := -1
+	for i, node := range sequence.Content {
+		if configEditWidgetSourceMatches(item, node) {
+			if index >= 0 {
+				return -1
+			}
+			index = i
+		}
+	}
+	return index
+}
+
+func configEditWidgetSourcePath(item widget, tree *yaml.Node, path []configEditStep) []configEditStep {
+	if _, micro := item.(microWidget); !micro {
+		return path
+	}
+	if len(path) == 0 {
+		return nil
+	}
+	parent := path[:len(path)-1]
+	index := configEditWidgetSourceIndex(item, configEditOwner(tree, parent))
+	if index < 0 {
+		return nil
+	}
+	return append(slices.Clone(parent), configEditStep{index: index})
+}
+
 func configEditScalarNode(node *yaml.Node, want any) bool {
-	if node == nil || node.Kind != yaml.ScalarNode || node.Style != 0 || node.Anchor != "" {
+	if node == nil || node.Kind != yaml.ScalarNode || node.Style & ^(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0 || node.Anchor != "" {
 		return false
 	}
 	switch want := want.(type) {
+	case configEditTypedValue:
+		if text, ok := want.value.(string); ok {
+			if node.ShortTag() != "!!str" {
+				return false
+			}
+			raw, rawOK := configEditorText(want.kind, node.Value)
+			expect, expectOK := configEditorText(want.kind, text)
+			return rawOK && expectOK && raw == expect
+		}
+		return configEditScalarNode(node, want.value)
 	case bool:
 		var value bool
 		return node.ShortTag() == "!!bool" && node.Decode(&value) == nil && value == want
 	case string:
 		return node.ShortTag() == "!!str" && node.Value == want
-	default:
-		return false
+	case json.Number:
+		switch node.ShortTag() {
+		case "!!int":
+			var value int64
+			return node.Decode(&value) == nil && configEditEqual(json.Number(strconv.FormatInt(value, 10)), want)
+		case "!!float":
+			var value float64
+			number, err := want.Float64()
+			return err == nil && node.Decode(&value) == nil && value == number
+		}
 	}
+	return false
 }
 
-func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEdit, beforeTree *yaml.Node, selector configEditSelector) (configEditToken, *yaml.Node, any, string, error) {
-	path, field, value, ok := selector.resolve(baseline.config)
+type configEditTypedValue struct {
+	kind  string
+	value any
+}
+
+func (selector configEditSelector) dashboardCount(c *config) int {
+	if selector.dashboard != "" {
+		return 1
+	}
+	count := 0
+	if selector.scope == configEditorGlobalScope || selector.scope == configEditorFooterScope {
+		for range c.Dashboards.Items() {
+			count++
+		}
+		return count
+	}
+	slug := c.Pages[selector.page].Slug
+	for _, slugs := range c.Dashboards.Items() {
+		if slices.Contains(slugs, slug) {
+			count++
+		}
+	}
+	return count
+}
+
+func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEdit, beforeTree *yaml.Node, selector configEditSelector) (configEditProperty, error) {
+	path, field, scalar, ok := selector.resolve(baseline.config)
 	if !ok {
-		return configEditToken{}, nil, false, "", errConfigEditOperations
+		return configEditProperty{}, errConfigEditOperations
+	}
+	var widgetKind string
+	if selector.region != "" {
+		widgetPath := path[:len(path)-len(selector.parts)]
+		_, item, _ := selector.widgetLocation(baseline.config)
+		widgetPath = configEditWidgetSourcePath(item, beforeTree, widgetPath)
+		if len(widgetPath) == 0 {
+			return configEditProperty{}, errConfigEditSource
+		}
+		path = append(slices.Clone(widgetPath), selector.parts...)
+		_, kind := configEditMappingValue(configEditOwner(document.root, widgetPath), "type")
+		_, expandedKind := configEditMappingValue(configEditOwner(beforeTree, widgetPath), "type")
+		if kind == nil || expandedKind == nil || !inspectorScalarCandidate(kind) || kind.Anchor != "" ||
+			kind.Value != expandedKind.Value || kind.ShortTag() != "!!str" {
+			return configEditProperty{}, errConfigEditSource
+		}
+		widgetKind = kind.Value
 	}
 	owner := configEditOwner(document.root, path)
-	_, raw := configEditMappingValue(owner, field)
-	_, expanded := configEditMappingValue(configEditOwner(beforeTree, path), field)
-	if !configEditScalarNode(raw, value) || !configEditScalarNode(expanded, value) {
-		return configEditToken{}, nil, false, "", errConfigEditSource
+	expandedOwner := configEditOwner(beforeTree, path)
+	if owner == nil || expandedOwner == nil {
+		return configEditProperty{}, errConfigEditSource
 	}
-	if field == "hide-header" {
-		_, kind := configEditMappingValue(owner, "type")
-		if kind == nil || !inspectorScalarCandidate(kind) || kind.Anchor != "" || kind.Value != "clock" {
-			return configEditToken{}, nil, false, "", errConfigEditSource
+	_, raw := configEditMappingValue(owner, field)
+	_, expanded := configEditMappingValue(expandedOwner, field)
+	property := configEditProperty{owner: expandedOwner, node: expanded, field: field, scalar: scalar}
+	if raw == nil && expanded == nil {
+		// Defaults can contain substituted values. Only project an omitted
+		// widget value when its explicit default inputs are absent.
+		if widgetKind != "" && len(selector.parts) == 0 &&
+			!configEditorDefaultProven(document.root, beforeTree, widgetKind, field, configEditTypedValue{scalar.kind, scalar.value}) {
+			return configEditProperty{}, errConfigEditSource
 		}
+		token, indent, ending, ok := document.mappingInsert(owner, expandedOwner)
+		if !ok {
+			return configEditProperty{}, errConfigEditSource
+		}
+		property.token, property.insertion, property.lineEnding = token, indent, ending
+		return property, nil
+	}
+	want := configEditTypedValue{scalar.kind, scalar.value}
+	if !configEditScalarNode(raw, want) || !configEditScalarNode(expanded, want) {
+		return configEditProperty{}, errConfigEditSource
 	}
 	token, err := document.explicitScalar(owner, field)
 	if err != nil {
-		return configEditToken{}, nil, false, "", err
+		return configEditProperty{}, err
 	}
 	left, leftOK := document.parsed.sourceLocation(raw.Line)
 	right, rightOK := baseline.expanded.sourceLocation(expanded.Line)
 	if !leftOK || !rightOK || left != right {
-		return configEditToken{}, nil, false, "", errConfigEditSource
+		return configEditProperty{}, errConfigEditSource
 	}
-	return token, expanded, value, field, nil
+	property.token = token
+	property.removal = document.mappingRemove(owner, field, token)
+	return property, nil
 }
 
 func buildConfigEditCandidate(document *configEditDocument, operations []configEditOperation) (*configEditCandidate, error) {
@@ -199,6 +406,12 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 	if err != nil {
 		return nil, err
 	}
+	if operations[0].selector.structure != "" {
+		if len(operations) != 1 {
+			return nil, errConfigEditOperations
+		}
+		return buildConfigEditSequenceCandidate(document, inputs, baseline, beforeTree, operations[0])
+	}
 	type splice struct {
 		token   configEditToken
 		text    string
@@ -206,33 +419,55 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 	}
 	splices := make([]splice, 0, len(operations))
 	edited := make(map[*yaml.Node]any, len(operations))
+	mappings := make(configEditMappingChanges)
+	seen := make(map[*yaml.Node]map[string]bool)
 	for _, operation := range operations {
-		token, expanded, value, field, err := describeConfigEdit(document, baseline, beforeTree, operation.selector)
+		property, err := describeConfigEdit(document, baseline, beforeTree, operation.selector)
 		if err != nil {
 			return nil, err
 		}
-		if _, duplicate := edited[expanded]; duplicate {
+		if operation.selector.dashboardCount(baseline.config) > 1 && !operation.selector.allowShared {
 			return nil, errConfigEditOperations
 		}
-		var text string
-		switch requested := operation.value.(type) {
-		case bool:
-			if field == "width" {
-				return nil, errConfigEditOperations
-			}
-			text = strconv.FormatBool(requested)
-		case string:
-			if field != "width" || !slices.Contains(configEditPageWidths[:], requested) {
-				return nil, errConfigEditOperations
-			}
-			text = requested
-		default:
+		fields := seen[property.owner]
+		if fields == nil {
+			fields = make(map[string]bool)
+			seen[property.owner] = fields
+		}
+		if fields[property.field] {
 			return nil, errConfigEditOperations
 		}
-		edited[expanded] = operation.value
-		splices = append(splices, splice{token, text, value != operation.value})
+		fields[property.field] = true
+		if _, reset := operation.value.(configEditReset); reset {
+			if property.removal.occurrence == 0 || !mappings.add(property.owner, property.field, operation.value) {
+				return nil, errConfigEditOperations
+			}
+			splices = append(splices, splice{property.removal, "", true})
+			continue
+		}
+		var style yaml.Style
+		if property.node != nil {
+			style = property.node.Style
+		}
+		text, valid := property.scalar.encode(operation.value, style)
+		if !valid {
+			return nil, errConfigEditOperations
+		}
+		if property.node == nil {
+			mappings.add(property.owner, property.field, configEditTypedValue{property.scalar.kind, operation.value})
+			text = property.insertion + property.field + ": " + text + property.lineEnding
+			splices = append(splices, splice{property.token, text, true})
+			continue
+		}
+		edited[property.node] = configEditTypedValue{property.scalar.kind, operation.value}
+		splices = append(splices, splice{property.token, text, !configEditEqual(property.scalar.value, operation.value)})
 	}
-	slices.SortFunc(splices, func(a, b splice) int { return cmp.Compare(a.token.start, b.token.start) })
+	slices.SortStableFunc(splices, func(a, b splice) int {
+		if offset := cmp.Compare(a.token.start, b.token.start); offset != 0 {
+			return offset
+		}
+		return cmp.Compare(a.token.end, b.token.end)
+	})
 	source := document.parsed.inspector.editFiles[splices[0].token.occurrence]
 	cursor, changes := 0, 0
 	post := make([]byte, 0, len(source.contents))
@@ -254,17 +489,24 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 		return &configEditCandidate{inputs: inputs, target: source, baseline: baselineDigest}, nil
 	}
 	post = append(post, source.contents[cursor:]...)
-	candidate, err := inputs.compile(source.path, post)
+	candidate, err := inputs.compileWithLayout(source.path, post, len(mappings) != 0)
 	if err != nil {
 		return nil, err
 	}
 	afterTree, err := configEditSyntaxTree(candidate.expanded.Contents)
-	if err != nil || !sameConfigEditSyntax(beforeTree, afterTree, edited) {
+	if err != nil || !sameConfigEditSyntax(beforeTree, afterTree, edited, mappings) {
 		return nil, errConfigEditValidation
 	}
 	for _, operation := range operations {
+		if _, reset := operation.value.(configEditReset); reset {
+			continue
+		}
 		_, _, value, ok := operation.selector.resolve(candidate.config)
-		if !ok || value != operation.value {
+		expected := operation.value
+		if text, yes := expected.(string); yes {
+			expected, _ = configEditorText(value.kind, text)
+		}
+		if !ok || !configEditEqual(value.value, expected) {
 			return nil, errConfigEditValidation
 		}
 	}
@@ -321,19 +563,22 @@ func configEditSyntaxTree(contents []byte) (*yaml.Node, error) {
 	return document.Content[0], nil
 }
 
-func sameConfigEditSyntax(before, after *yaml.Node, edited map[*yaml.Node]any) bool {
-	if before.Kind != after.Kind || before.Style != after.Style || before.Tag != after.Tag ||
-		before.Anchor != after.Anchor || len(before.Content) != len(after.Content) {
-		return false
-	}
+func sameConfigEditSyntax(before, after *yaml.Node, edited map[*yaml.Node]any, mappings configEditMappingChanges) bool {
 	if expected, ok := edited[before]; ok {
 		return configEditScalarNode(after, expected)
 	}
-	if before.Value != after.Value {
+	if before.Kind != after.Kind || before.Style != after.Style || before.Tag != after.Tag ||
+		before.Anchor != after.Anchor {
+		return false
+	}
+	if fields := mappings[before]; len(fields) > 0 {
+		return sameConfigEditMapping(before, after, edited, mappings, fields)
+	}
+	if before.Value != after.Value || len(before.Content) != len(after.Content) {
 		return false
 	}
 	for i := range before.Content {
-		if !sameConfigEditSyntax(before.Content[i], after.Content[i], edited) {
+		if !sameConfigEditSyntax(before.Content[i], after.Content[i], edited, mappings) {
 			return false
 		}
 	}

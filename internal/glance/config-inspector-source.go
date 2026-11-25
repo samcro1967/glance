@@ -322,6 +322,7 @@ type configInspectorNode struct {
 	Label    string                   `json:"label"`
 	Kind     string                   `json:"kind"`
 	Type     string                   `json:"type,omitempty"`
+	Scope    string                   `json:"scope,omitempty"`
 	Source   *configInspectorLocation `json:"source,omitempty"`
 	Reason   string                   `json:"reason,omitempty"`
 	Fields   []configInspectorField   `json:"fields,omitempty"`
@@ -462,7 +463,14 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 		b.defaultSections(),
 		b.widgetRegion("Footer left", inspectorValue(footer, "left"), a.Config.FooterMicroWidgets.Left.asWidgets(), "micro", 0),
 		b.widgetRegion("Footer right", inspectorValue(footer, "right"), a.Config.FooterMicroWidgets.Right.asWidgets(), "micro", 0),
+		b.section("Branding", inspectorValue(root, "branding")),
 	}
+	view.Global[0].Scope = "theme"
+	view.Global[1].Scope = "theme-presets"
+	view.Global[2].Scope = "widget-defaults"
+	view.Global[3].Scope = "footer-left"
+	view.Global[4].Scope = "footer-right"
+	view.Global[5].Scope = "branding"
 	view.Diagnostics = b.diagnostics()
 	diagnostic.ProjectionEntries = configInspectorMaxNodes - b.remaining
 	if b.failure.Code != "" {
@@ -541,7 +549,7 @@ func (b *configInspectorBuilder) scalarValue(node *yaml.Node, name string) *yaml
 }
 
 func inspectorSequenceItem(node *yaml.Node, count, index int) *yaml.Node {
-	if node == nil || node.Kind != yaml.SequenceNode || len(node.Content) != count {
+	if node == nil || node.Kind != yaml.SequenceNode || len(node.Content) != count || index < 0 || index >= count {
 		return nil
 	}
 	return node.Content[index]
@@ -694,6 +702,9 @@ func (b *configInspectorBuilder) widgetRegion(label string, node *yaml.Node, ite
 		}
 		b.remaining--
 		raw := inspectorSequenceItem(node, len(items), i)
+		if kind == "micro" {
+			raw = inspectorSequenceItem(node, len(items), configEditWidgetSourceIndex(item, node))
+		}
 		entry := b.section(fmt.Sprintf("Widget %d", i+1), raw)
 		entry.Kind = kind
 		widgetType := item.GetType()

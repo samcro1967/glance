@@ -14,7 +14,7 @@ var (
 
 type bookmarkLink struct {
 	Title        string          `yaml:"title"`
-	URL          string          `yaml:"url"`
+	URL          string          `yaml:"url" editor-create-url:"true" editor-required:"true"`
 	Description  string          `yaml:"description"`
 	Icon         customIconField `yaml:"icon"`
 	SameTabRaw   *bool           `yaml:"same-tab"`

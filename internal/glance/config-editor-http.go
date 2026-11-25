@@ -20,11 +20,13 @@ const configEditorMaxRequest = 32 * 1024
 var configEditorRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 
 type configEditorSubmission struct {
-	RequestID    string `json:"requestId"`
-	BaseRevision string `json:"baseRevision"`
-	Operations   []struct {
+	RequestID     string `json:"requestId"`
+	BaseRevision  string `json:"baseRevision"`
+	ConfirmShared bool   `json:"confirmShared,omitempty"`
+	Operations    []struct {
 		Handle string `json:"handle"`
 		Value  any    `json:"value"`
+		Reset  bool   `json:"reset,omitempty"`
 	} `json:"operations"`
 }
 
@@ -114,6 +116,7 @@ func readConfigEditorSubmission(w http.ResponseWriter, request *http.Request) (c
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
 	if err := decoder.Decode(&submission); err != nil || !configEditorRequestID.MatchString(submission.RequestID) ||
 		!configEditorRequestID.MatchString(submission.BaseRevision) || len(submission.Operations) == 0 || len(submission.Operations) > configEditMaxOperations {
 		return submission, empty, false
@@ -121,7 +124,25 @@ func readConfigEditorSubmission(w http.ResponseWriter, request *http.Request) (c
 	seen := make(map[string]bool, len(submission.Operations))
 	for _, operation := range submission.Operations {
 		switch operation.Value.(type) {
-		case bool, string:
+		case bool, string, json.Number:
+			if operation.Reset {
+				return submission, empty, false
+			}
+		case []any:
+			if operation.Reset || len(operation.Value.([]any)) > 1+configEditMaxOperations*2 {
+				return submission, empty, false
+			}
+			for _, element := range operation.Value.([]any) {
+				switch element.(type) {
+				case bool, string, json.Number:
+				default:
+					return submission, empty, false
+				}
+			}
+		case nil:
+			if !operation.Reset {
+				return submission, empty, false
+			}
 		default:
 			return submission, empty, false
 		}
@@ -137,7 +158,7 @@ func uniqueConfigEditorJSON(body []byte) bool {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	var scan func(int) bool
 	scan = func(depth int) bool {
-		if depth > 4 {
+		if depth > 5 {
 			return false
 		}
 		token, err := decoder.Token()
@@ -157,7 +178,7 @@ func uniqueConfigEditorJSON(body []byte) bool {
 					return false
 				}
 				switch key {
-				case "requestId", "baseRevision", "operations", "handle", "value":
+				case "requestId", "baseRevision", "operations", "handle", "value", "reset", "confirmShared":
 				default:
 					return false
 				}
@@ -247,7 +268,12 @@ func (editor *configEditor) submit(active *application, request *http.Request, s
 		if !ok {
 			return http.StatusUnprocessableEntity, configEditorStatus{Outcome: "rejected"}
 		}
-		operations = append(operations, configEditOperation{selector, requested.Value})
+		selector.allowShared = submission.ConfirmShared
+		value := requested.Value
+		if requested.Reset {
+			value = configEditReset{}
+		}
+		operations = append(operations, configEditOperation{selector, value})
 	}
 	document, err := readConfigEditDocument(editor.path)
 	if err != nil || !configEditorDocumentMatches(context, document) || state.digest != configEditorSourceDigest(document.parsed) {

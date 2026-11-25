@@ -1225,12 +1225,12 @@ function setupConfigEditorLinks() {
     const links = document.querySelectorAll("[data-check-config-editor]");
     if (links.length === 0) return;
 
-    let expiration, generation = 0;
+    let expires = 0;
+    let checking = false;
     const rename = label => links.forEach(link => { link.textContent = label; });
     async function refresh() {
-        const current = ++generation;
-        clearTimeout(expiration);
-        rename("Inspect config");
+        if (checking || Date.now() < expires) return;
+        checking = true;
         try {
             const response = await fetch(`${pageData.baseURL}/api/config-inspector/editor/availability`, {
                 mode: "same-origin",
@@ -1238,18 +1238,29 @@ function setupConfigEditorLinks() {
                 cache: "no-store",
                 signal: AbortSignal.timeout(PAGE_CONTENT_FETCH_TIMEOUT_MS),
             });
-            if (!response.ok) return;
-            const capability = await response.json();
-            const delay = Date.parse(capability.expires) - Date.now();
-            if (current === generation && delay > 0 && capability.writable > 0) {
-                rename("Edit config");
-                expiration = setTimeout(() => rename("Inspect config"), delay);
+            if (!response.ok) {
+                rename("Inspect config");
+                return;
             }
+            const capability = await response.json();
+            expires = Date.parse(capability.expires);
+            rename(expires > Date.now() && capability.writable > 0 ? "Edit config" : "Inspect config");
         } catch {
-            // The inspector remains available when the capability check fails.
+            rename("Inspect config");
+        } finally {
+            checking = false;
         }
     }
 
+    // Expiry means the summary needs rechecking when the menu is used.
+    const dashboardSwitcher = document.querySelector(".dashboard-switcher");
+    dashboardSwitcher?.addEventListener("click", refresh);
+    dashboardSwitcher?.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") void refresh();
+    });
+    document.querySelector(".mobile-navigation-page-links-input")?.addEventListener("change", event => {
+        if (event.currentTarget.checked) void refresh();
+    });
     window.addEventListener("pageshow", event => {
         if (event.persisted) void refresh();
     });

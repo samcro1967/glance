@@ -55,12 +55,20 @@ type configEditorContext struct {
 }
 
 type configEditorCapability struct {
-	Revision         string              `json:"revision"`
-	SnapshotRevision string              `json:"snapshotRevision"`
-	CSRF             string              `json:"csrf"`
-	Expires          time.Time           `json:"expires"`
-	Fields           []configEditorField `json:"fields"`
-	SourceProven     int                 `json:"sourceProven"`
+	Revision         string                                 `json:"revision"`
+	SnapshotRevision string                                 `json:"snapshotRevision"`
+	CSRF             string                                 `json:"csrf"`
+	Expires          time.Time                              `json:"expires"`
+	Fields           []configEditorField                    `json:"fields"`
+	Enumeration      configEditorEnumeration                `json:"enumeration"`
+	SourceProven     int                                    `json:"sourceProven"`
+	Creation         map[string][]configEditorCreationField `json:"creation,omitempty"`
+}
+
+type configEditorEnumeration struct {
+	SelectorsChecked int  `json:"selectorsChecked"`
+	SelectorLimit    bool `json:"selectorLimit"`
+	FieldLimit       bool `json:"fieldLimit"`
 }
 
 type configEditorAvailability struct {
@@ -70,15 +78,25 @@ type configEditorAvailability struct {
 }
 
 type configEditorField struct {
-	Page     int      `json:"page"`
-	Region   string   `json:"region,omitempty"`
-	Column   int      `json:"column"`
-	Widgets  []int    `json:"widgets,omitempty"`
-	Property string   `json:"property"`
-	Value    any      `json:"value"`
-	Options  []string `json:"options,omitempty"`
-	Handle   string   `json:"handle"`
-	File     string   `json:"file"`
+	Page           int                         `json:"page"`
+	Dashboard      *int                        `json:"dashboard,omitempty"`
+	Region         string                      `json:"region,omitempty"`
+	Scope          string                      `json:"scope,omitempty"`
+	Column         int                         `json:"column"`
+	Widgets        []int                       `json:"widgets,omitempty"`
+	Property       string                      `json:"property"`
+	Kind           string                      `json:"kind"`
+	Group          string                      `json:"group,omitempty"`
+	Help           string                      `json:"help,omitempty"`
+	State          string                      `json:"state"`
+	CanReset       bool                        `json:"canReset,omitempty"`
+	Shared         int                         `json:"sharedDashboards,omitempty"`
+	Value          any                         `json:"value"`
+	Options        []string                    `json:"options,omitempty"`
+	Catalog        string                      `json:"catalog,omitempty"`
+	CreationFields []configEditorCreationField `json:"creationFields,omitempty"`
+	Handle         string                      `json:"handle"`
+	File           string                      `json:"file"`
 }
 
 type configEditorStatus struct {

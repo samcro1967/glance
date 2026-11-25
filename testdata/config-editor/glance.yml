@@ -14,9 +14,14 @@ auth:
   secret-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
   users:
     fixture-writer: {password: editor-fixture-password}
+    fixture-layout-writer: {password: editor-fixture-password}
     fixture-reader: {password: editor-fixture-password}
   config-inspector: {local-users: [fixture-reader]}
-  config-inspector-writers: {local-users: [fixture-writer]}
+  config-inspector-writers: {local-users: [fixture-writer, fixture-layout-writer]}
+theme:
+  light: false
+footer-micro-widgets:
+  left: [] # keep the region comment
 pages:
   - name: Editor fixture
     width: default # preserve the width comment
@@ -25,3 +30,24 @@ pages:
       - size: full
         widgets:
           $include: nested/stack.yml
+
+  - name: Second fixture
+    head-widgets:
+      - type: status-bar
+        widgets:
+          - type: clock
+    columns:
+      - size: full
+        widgets:
+          - type: clock
+          - type: bookmarks
+            title: Project bookmarks
+            groups:
+              - title: Documentation
+                links: [] # keep while editing
+
+dashboards:
+  Default:
+    - editor-fixture # first comment stays with this page
+    - second-fixture
+  Workbench: [second-fixture]

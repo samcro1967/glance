@@ -164,11 +164,11 @@ type page struct {
 	Title                  string          `yaml:"name"`
 	Icon                   customIconField `yaml:"icon"`
 	Slug                   string          `yaml:"slug"`
-	Width                  string          `yaml:"width"`
-	DesktopNavigationWidth string          `yaml:"desktop-navigation-width"`
-	ShowMobileHeader       bool            `yaml:"show-mobile-header"`
-	HideDesktopNavigation  bool            `yaml:"hide-desktop-navigation"`
-	CenterVertically       bool            `yaml:"center-vertically"`
+	Width                  string          `yaml:"width" editor-group:"Layout"`
+	DesktopNavigationWidth string          `yaml:"desktop-navigation-width" editor-group:"Navigation"`
+	ShowMobileHeader       bool            `yaml:"show-mobile-header" editor-group:"Navigation"`
+	HideDesktopNavigation  bool            `yaml:"hide-desktop-navigation" editor-group:"Navigation"`
+	CenterVertically       bool            `yaml:"center-vertically" editor-group:"Layout" editor-help:"Center content within the page."`
 	Theme                  themeProperties `yaml:"theme"`
 	HeadWidgets            widgets         `yaml:"head-widgets"`
 	BottomWidgets          widgets         `yaml:"bottom-widgets"`
@@ -2596,10 +2596,7 @@ func isConfigStateValidWithSources(
 			continue
 		}
 
-		threeMediumLayout := len(page.Columns) == 3 && medium == 3
-		mediumFullLayout := len(page.Columns) == 2 && medium == 1 && full == 1
-
-		if !threeMediumLayout && !mediumFullLayout {
+		if !validColumnMix(len(page.Columns), full, medium) {
 			return diagnostic(
 				semanticSourceLine(pageSource.columns, pageLine),
 				fmt.Errorf("%s has an invalid column layout", pageDescription),
@@ -2609,6 +2606,11 @@ func isConfigStateValidWithSources(
 	}
 
 	return nil
+}
+
+func validColumnMix(count, full, medium int) bool {
+	return medium == 0 && full >= 1 && full <= 2 ||
+		count == 3 && medium == 3 || count == 2 && medium == 1 && full == 1
 }
 
 // Read-only way to store ordered maps from a YAML structure

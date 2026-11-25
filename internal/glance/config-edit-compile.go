@@ -83,6 +83,10 @@ func freezeConfigEditInputs(document *configEditDocument) (*frozenConfigEditInpu
 // compile with an empty path reproduces the baseline. Other calls replace a
 // single captured source in memory and use the same frozen variable inputs.
 func (inputs *frozenConfigEditInputs) compile(path string, contents []byte) (*compiledConfigEdit, error) {
+	return inputs.compileWithLayout(path, contents, false)
+}
+
+func (inputs *frozenConfigEditInputs) compileWithLayout(path string, contents []byte, changedLines bool) (*compiledConfigEdit, error) {
 	if _, exists := inputs.files[path]; path != "" && !exists {
 		return nil, errConfigEditInputs
 	}
@@ -103,9 +107,15 @@ func (inputs *frozenConfigEditInputs) compile(path string, contents []byte) (*co
 		})
 	if err != nil || captured.failure.Code != "" || len(parsed.Contents) > configInspectorMaxYAMLBytes ||
 		!maps.Equal(inputs.original.Includes, parsed.Includes) ||
-		!slices.Equal(inputs.original.Sources, parsed.Sources) ||
-		!slices.Equal(inputs.original.inspectorOccurrences, parsed.inspectorOccurrences) ||
-		!slices.Equal(inputs.original.inspector.occurrences, captured.occurrences) {
+		!slices.EqualFunc(inputs.original.inspector.occurrences, captured.occurrences, func(a, b configInspectorSource) bool {
+			if changedLines {
+				// Verified line splices can move a directive's line, but must
+				// leave the include graph and directive order intact.
+				a.Directive, b.Directive = 0, 0
+			}
+			return a == b
+		}) || !changedLines && (!slices.Equal(inputs.original.Sources, parsed.Sources) ||
+		!slices.Equal(inputs.original.inspectorOccurrences, parsed.inspectorOccurrences)) {
 		return nil, errConfigEditInputs
 	}
 	expanded, err := expandConfigVariables(parsed, configVariableReads{

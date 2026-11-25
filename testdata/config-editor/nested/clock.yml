@@ -1,1 +1,3 @@
-- {type: clock, title: Fixture clock, hide-header: false} # preserve the clock comment
+- type: clock
+  title: Fixture clock
+  hide-header: false # preserve the clock comment

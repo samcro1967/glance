@@ -33,10 +33,11 @@ type configEditToken struct {
 // Source capture is opt-in. Ordinary loading and inspector projection do not
 // allocate this map or retain physical configuration bytes.
 type configEditDocument struct {
-	parsed *parsedYAMLConfig
-	root   *yaml.Node
-	spans  map[*yaml.Node]yaml.ScalarSpan
-	lines  [][]byte
+	parsed  *parsedYAMLConfig
+	root    *yaml.Node
+	spans   map[*yaml.Node]yaml.ScalarSpan
+	lines   [][]byte
+	entries map[*yaml.Node]configEditToken
 }
 
 func readConfigEditDocument(path string) (*configEditDocument, error) {
@@ -107,6 +108,158 @@ func (d *configEditDocument) token(node *yaml.Node) (configEditToken, error) {
 		return configEditToken{}, errConfigEditSource
 	}
 	return configEditToken{occurrence, physical, physicalEnd}, nil
+}
+
+// A complete block entry is bounded by its first and last scanner tokens.
+// Verify each intervening line against one physical source occurrence, then
+// parse just that slice to prove it contains exactly the selected subtree.
+// Comments with uncertain ownership and decorated or interpolated nodes are
+// excluded before offering any structural operation.
+func (d *configEditDocument) blockSequenceEntry(node *yaml.Node, allowNested bool, allowKey func(string) bool) (configEditToken, bool) {
+	first := node.Content[0]
+	startIndex := first.Line - 1
+	last, ok := d.lastStructuralToken(node, allowNested, allowKey, 0)
+	if !ok || startIndex < 0 || last.Line <= startIndex || last.Line > len(d.lines) {
+		return configEditToken{}, false
+	}
+	// Source geometry is stable for the captured document. Policy still runs
+	// for each operation, including those that can copy or remove content.
+	if token, found := d.entries[node]; found {
+		return token, true
+	}
+	startToken, err := d.token(first)
+	if err != nil {
+		return configEditToken{}, false
+	}
+	start := d.parsed.editLines[startIndex].offset
+	source := d.parsed.inspector.editFiles[startToken.occurrence].contents
+	if !bytes.Equal(bytes.TrimSpace(source[start:startToken.start]), []byte("-")) {
+		return configEditToken{}, false
+	}
+
+	lastIndex := last.Line - 1
+	endColumn := configEditColumnOffset(d.lines[lastIndex], last.Column, false)
+	if endColumn < 0 {
+		return configEditToken{}, false
+	}
+	if endColumn == 0 {
+		// A block scalar can end at the start of the next line.
+		lastIndex--
+	} else {
+		tail := bytes.TrimSpace(d.lines[lastIndex][endColumn:])
+		if len(tail) != 0 && tail[0] != '#' {
+			return configEditToken{}, false
+		}
+	}
+	if lastIndex < startIndex {
+		return configEditToken{}, false
+	}
+	end := start
+	for i := startIndex; i <= lastIndex; i++ {
+		line, edit := d.lines[i], d.parsed.editLines[i]
+		if int(d.parsed.inspectorOccurrences[i]) != startToken.occurrence || end != edit.offset ||
+			edit.indent > len(line) || end+len(line)-edit.indent >= len(source) ||
+			!bytes.Equal(line[edit.indent:], source[end:end+len(line)-edit.indent]) {
+			return configEditToken{}, false
+		}
+		end += len(line) - edit.indent
+		if source[end] != '\n' {
+			return configEditToken{}, false
+		}
+		end++
+	}
+	var entry yaml.Node
+	if yaml.Unmarshal(source[start:end], &entry) != nil || len(entry.Content) != 1 ||
+		entry.Content[0].Kind != yaml.SequenceNode || len(entry.Content[0].Content) != 1 ||
+		!sameInspectorYAMLNode(entry.Content[0].Content[0], node) {
+		return configEditToken{}, false
+	}
+	token := configEditToken{startToken.occurrence, start, end}
+	if d.entries == nil {
+		d.entries = make(map[*yaml.Node]configEditToken)
+	}
+	d.entries[node] = token
+	return token, true
+}
+
+func (d *configEditDocument) lastStructuralToken(node *yaml.Node, allowNested bool, allowKey func(string) bool, depth int) (yaml.ScalarPosition, bool) {
+	if depth > configInspectorMaxSyntaxDepth || node.Anchor != "" || node.HeadComment != "" ||
+		node.FootComment != "" || node.Style&(yaml.TaggedStyle|yaml.FlowStyle) != 0 {
+		return yaml.ScalarPosition{}, false
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		span, ok := d.spans[node]
+		return span.End, ok && !span.Decorated && (allowNested || span.Start.Line == span.End.Line) &&
+			!strings.Contains(node.Value, "${")
+	case yaml.MappingNode:
+		if !directConfigEditorMapping(node) {
+			return yaml.ScalarPosition{}, false
+		}
+		for i := 0; i < len(node.Content); i += 2 {
+			if !allowKey(node.Content[i].Value) {
+				return yaml.ScalarPosition{}, false
+			}
+		}
+	case yaml.SequenceNode:
+	default:
+		return yaml.ScalarPosition{}, false
+	}
+	var end yaml.ScalarPosition
+	for _, child := range node.Content {
+		if !allowNested && child.Kind != yaml.ScalarNode {
+			return yaml.ScalarPosition{}, false
+		}
+		position, ok := d.lastStructuralToken(child, allowNested, allowKey, depth+1)
+		if !ok {
+			return yaml.ScalarPosition{}, false
+		}
+		end = position
+	}
+	return end, end.Line != 0
+}
+
+// An explicit empty flow list can be replaced with a block list using the
+// parser's opening delimiter position. Require the exact literal and keep
+// its original line suffix so an inline comment stays with the parent key.
+func (d *configEditDocument) emptyBlockListEntry(key, list *yaml.Node) (configEditToken, []byte, string, string, bool) {
+	if key == nil || list.Style != yaml.FlowStyle || list.Line < key.Line || list.Line > key.Line+1 {
+		return configEditToken{}, nil, "", "", false
+	}
+	token, err := d.token(key)
+	if err != nil {
+		return configEditToken{}, nil, "", "", false
+	}
+	index := list.Line - 1
+	line, edit := d.lines[index], d.parsed.editLines[index]
+	bom := index == 0 && bytes.HasPrefix(line, []byte("\xef\xbb\xbf"))
+	column := configEditColumnOffset(line, list.Column, bom)
+	if column < edit.indent || !bytes.HasPrefix(line[column:], []byte("[]")) {
+		return configEditToken{}, nil, "", "", false
+	}
+	tail := bytes.TrimSpace(line[column+2:])
+	indent := token.start - edit.offset
+	start, end := edit.offset+column-edit.indent, edit.offset+len(line)-edit.indent
+	source := d.parsed.inspector.editFiles[token.occurrence].contents
+	if int(d.parsed.inspectorOccurrences[index]) != token.occurrence || start <= token.end ||
+		end >= len(source) || source[end] != '\n' || !bytes.Equal(source[start:end], line[column:]) {
+		return configEditToken{}, nil, "", "", false
+	}
+	ending := "\n"
+	if source[end-1] == '\r' {
+		ending = "\r\n"
+	}
+	if list.Line != key.Line {
+		if len(tail) > 0 || len(bytes.TrimSpace(source[edit.offset:start])) > 0 {
+			return configEditToken{}, nil, "", "", false
+		}
+		return configEditToken{token.occurrence, edit.offset, end + 1}, nil, string(source[edit.offset:start]), ending, true
+	}
+	if (len(tail) > 0 && tail[0] != '#') || !bytes.Equal(bytes.TrimSpace(source[token.end:start]), []byte(":")) ||
+		len(bytes.Trim(source[edit.offset:token.start], " -")) != 0 {
+		return configEditToken{}, nil, "", "", false
+	}
+	return configEditToken{token.occurrence, start, end + 1}, source[start+2 : end+1], strings.Repeat(" ", indent+2), ending, true
 }
 
 // Direct mappings on an editable path cannot be shared, merged, or dynamic.

@@ -726,6 +726,8 @@ type templateData struct {
 	DashboardPath       string
 	ShowConfigInspector bool
 	CheckConfigEditor   bool
+	InspectorDashboard  int
+	InspectorPage       int
 	Docs                *docsPageData
 	Request             templateRequestData
 }
@@ -820,6 +822,20 @@ func (a *application) renderPage(
 	if a.Config.Server.ConfigInspector.Enabled {
 		data.ShowConfigInspector = a.canInspectConfig(session)
 		data.CheckConfigEditor = data.ShowConfigInspector && a.canOfferConfigEditor(r, session)
+		if data.ShowConfigInspector {
+			for i := range a.Config.Pages {
+				if &a.Config.Pages[i] == page {
+					data.InspectorPage = i
+					break
+				}
+			}
+			for i, configured := range a.dashboards {
+				if configured == dashboard {
+					data.InspectorDashboard = i
+					break
+				}
+			}
+		}
 	}
 	// Browser history is separated by signed-in identity. Anonymous browser
 	// history has a distinct scope and is never migrated into server history.

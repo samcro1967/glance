@@ -38,6 +38,24 @@
     color: var(--color-text-highlight);
 }
 
+.inspector-main [role="status"]:empty {
+    display: none;
+}
+
+.inspector-main[data-config-editor] [data-inspector-content] {
+    margin-block-start: var(--widget-gap);
+}
+
+.inspector-main [data-inspector-apply]:not(:disabled) {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    font-weight: 600;
+}
+
+.inspector-main [data-inspector-apply]:not(:disabled):hover {
+    background: var(--color-widget-background-highlight);
+}
+
 .inspector-controls {
     margin-block-end: var(--widget-gap);
     flex-wrap: wrap;
@@ -54,17 +72,172 @@
 
 .inspector-edit-bar .inspector-actions {
     flex-wrap: wrap;
+    margin-inline-start: auto;
+}
+
+.inspector-header .inspector-actions {
+    flex-wrap: wrap;
 }
 
 .inspector-edit-field {
     display: flex;
     align-items: center;
     gap: 0.45rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.inspector-settings-group select {
+    inline-size: 100%;
+}
+
+.inspector-settings-group + .inspector-settings-group,
+.inspector-source-details {
+    margin-block-start: 1rem;
+}
+
+.inspector-settings-group h4 {
+    font-weight: 600;
+    color: var(--color-text-highlight);
+}
+
+.inspector-settings-group dd {
+    min-inline-size: 0;
+}
+
+.inspector-settings-group [data-setting-kind="boolean"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    align-items: baseline;
+    column-gap: 0.75rem;
+}
+
+.inspector-impact {
+    padding-block: 0.45rem;
+    color: var(--color-primary);
+}
+
+.inspector-dialog {
+    position: fixed;
+    inset: 0;
+    inline-size: min(44rem, calc(100vw - 2rem));
+    max-block-size: calc(100dvh - 2rem);
+    margin: auto;
+    padding: clamp(1rem, 3vw, 2rem);
+    overflow: auto;
+    color: var(--color-text-highlight);
+    background: var(--color-widget-background, Canvas);
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    box-shadow: 0 0.75rem 3rem rgb(0 0 0 / 35%);
+}
+
+.inspector-dialog::backdrop {
+    background: rgb(0 0 0 / 55%);
+}
+
+.inspector-dialog > * + * {
+    margin-block-start: 0.7rem;
+}
+
+.inspector-dialog h2 {
+    font-weight: 650;
+    font-size: var(--font-size-h2, 1.25em);
+}
+
+.inspector-dialog .inspector-actions {
+    flex-wrap: wrap;
+    justify-content: end;
+}
+
+.inspector-dialog label.inspector-impact:not([hidden]) {
+    display: flex;
+    align-items: start;
+    gap: 0.65rem;
+    padding: 0.65rem;
+    border: 1px solid currentColor;
+    border-radius: var(--border-radius);
+}
+
+.inspector-dialog [data-inspector-review-submit]:not(:disabled) {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    font-weight: 650;
+}
+
+.inspector-dialog :is(input[type="search"], [data-inspector-library-list]) {
+    inline-size: 100%;
+}
+
+.inspector-review-list, .inspector-library-list {
+    display: grid;
+    gap: 0.45rem;
+    list-style: none;
+}
+
+.inspector-library-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.inspector-creation-form {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 0.75rem;
+}
+
+.inspector-creation-form label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-block: 0.5rem;
+}
+
+.inspector-review-list li {
+    display: grid;
+    gap: 0.2rem;
+    padding-block: 0.4rem;
+    border-block-end: 1px solid var(--color-widget-content-border);
 }
 
 .inspector-edit-field input {
-    flex: none;
     accent-color: var(--color-primary);
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.inspector-edit-field input:not([type="checkbox"]) {
+    inline-size: 100%;
+    padding: 0.45rem 0.65rem;
+    font: inherit;
+    color: var(--color-text-highlight);
+    background: var(--color-widget-background);
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+}
+
+.inspector-edit-property {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.inspector-edit-property > * {
+    max-inline-size: 100%;
+}
+
+.inspector-selection-actions {
+    margin-block: 0.55rem 0.85rem;
+}
+
+.inspector-main[data-config-editor] .inspector-edit-bar {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+}
+
+.inspector-main[data-config-editor] .inspector-control select {
+    inline-size: 100%;
 }
 
 .inspector-main button:disabled {
@@ -245,6 +418,10 @@
     overflow-wrap: anywhere;
 }
 
+.inspector-main [data-page-settings] {
+    justify-self: start;
+}
+
 .inspector-card small, .inspector-property small, .inspector-reference-list small {
     display: block;
 }
@@ -318,6 +495,53 @@
     }
 }
 
+/* The editor uses the tree and settings panels. The read-only inspector
+   retains its separate layout view and sizing controls. */
+.inspector-main[data-config-editor] {
+    max-inline-size: 120rem;
+}
+
+.inspector-main[data-config-editor] .inspector-panel {
+    min-block-size: 0;
+    max-block-size: none;
+}
+
+.inspector-main[data-config-editor] .inspector-panel-body {
+    overflow: visible;
+    scrollbar-gutter: auto;
+}
+
+.inspector-main[data-config-editor] .inspector-header,
+.inspector-main[data-config-editor] .inspector-edit-bar {
+    padding-block: 0.55rem;
+}
+
+.inspector-main[data-config-editor] .inspector-property dd input {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.inspector-more-settings {
+    margin-block: 0.85rem;
+}
+
+.inspector-more-settings > summary {
+    padding-block: 0.35rem;
+    color: var(--color-primary);
+}
+
+.inspector-selection-actions button,
+.inspector-collection-actions button {
+    min-inline-size: 3.2rem;
+}
+
+@media (min-width: 901px) {
+    .inspector-main[data-config-editor] .inspector-workspace {
+        grid-template-columns: minmax(18rem, 1fr) minmax(0, 2fr);
+        align-items: start;
+    }
+}
+
 @media (max-width: 900px) {
     .inspector-workspace {
         grid-template-columns: minmax(0, 1fr);
@@ -348,14 +572,85 @@
         min-block-size: 4rem;
         align-items: center;
     }
+
+    .inspector-edit-bar button, .inspector-selection-actions button, .inspector-collection-actions button {
+        min-block-size: 3.6rem;
+    }
 }
 
 @media (max-width: 480px) {
+    .inspector-settings-group [data-setting-kind="boolean"] {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 0.25rem;
+    }
+
     .inspector-columns {
         flex-direction: column;
     }
 
     .inspector-columns > * {
         inline-size: 100%;
+    }
+}
+
+.inspector-picker {
+    display: flex;
+    align-items: stretch;
+    gap: 0.35rem;
+}
+
+.inspector-picker > select {
+    flex: 1;
+    min-inline-size: 0;
+}
+
+.inspector-management {
+    position: relative;
+}
+
+.inspector-management > summary {
+    display: grid;
+    place-items: center;
+    min-inline-size: 2.8rem;
+    height: 100%;
+    padding-inline: 0.45rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    cursor: pointer;
+}
+
+.inspector-management-actions {
+    position: absolute;
+    inset-block-start: calc(100% + 0.3rem);
+    inset-inline-end: 0;
+    z-index: 4;
+    display: grid;
+    gap: 0.3rem;
+    inline-size: min(22rem, 65vw);
+    padding: 0.55rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    background: var(--color-widget-background);
+    color: var(--color-text-highlight);
+}
+
+.inspector-management-actions button {
+    text-align: start;
+    white-space: normal;
+}
+
+.inspector-main[data-config-editor] .inspector-tree-line {
+    grid-template-columns: 1rem 1rem minmax(0, 1fr) auto;
+    align-items: center;
+}
+
+.inspector-tree-add {
+    grid-column: 4;
+    grid-row: 1 / span 2;
+}
+
+@media (max-width: 900px) {
+    .inspector-management > summary, .inspector-tree-add {
+        min-block-size: 3.6rem;
     }
 }

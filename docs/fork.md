@@ -48,7 +48,7 @@ The fork's differences from upstream span both user-visible functionality and un
 
 ### Dashboard, layout, and widgets
 
-- **Configuration inspector** — Adds an opt-in administrator workspace for inspecting dashboard membership, layout, curated widget properties, and source ownership. Separately authorized writers can edit supported scalar properties in an eligible source file. Inspired by the visual dashboard editor in [Dynacat](https://github.com/Panonim/dynacat). See [Configuration inspector](configuration.md#configuration-inspector).
+- **Configuration inspector and editor** — Adds an opt-in workspace for authorized readers and writers. The editor opens from the selected dashboard page and derives supported controls from Glance's YAML configuration definitions. Writers can stage eligible settings and supported widget actions, confirm shared-page impact, and apply changes through Glance's existing validation and recovery transaction. Page-context editing and a widget type picker were inspired by [Dynacat](https://github.com/Panonim/dynacat). See [Configuration inspector](configuration.md#configuration-inspector).
 
 - **Server Stats compact header visibility** — Adds optional per-server `hide-compact-header: true` to suppress the server name and status/uptime header in the compact view while preserving CPU, RAM, and disk metrics and the expanded view. Defaults to the existing visible-header presentation. Inspired by [Dynacat issue #215](https://github.com/Mayurifag/dynacat/issues/215) from [@Mayurifag](https://github.com/Mayurifag). See [Server Stats](widgets/server-stats.md).
 
@@ -386,7 +386,7 @@ The lower-level composite workflow targets remain available as recovery primitiv
 
 `make check` runs the standard fast local pre-pull-request validation suite, including tests, race detection, build, formatting and whitespace checks, documentation contracts, correctness-oriented Go static analysis through `make lint`, and frontend architecture auditing through `make frontend-audit`, which enforces semantic theme and frontend diagnostic ownership contracts. The lint policy uses a pinned golangci-lint release and deliberately emphasizes correctness-oriented analyzers rather than style-only churn.
 
-`make validate` is the authoritative comprehensive release-gate validation and extends `make check` with deterministic browser regression testing through `make frontend-check`, visual QA contract validation through `make visual-check`, and Go vulnerability analysis through `make vuln`.
+`make validate` is the authoritative comprehensive release-gate validation and extends `make check` with deterministic browser regression testing through `make frontend-check`, visual QA contract validation through `make visual-check`, and Go vulnerability analysis through `make vuln`. It then runs `make config-editor-check` using the same browser runner with the editor fixture. Serial execution keeps the runner’s test port and cleanup isolated. `make config-editor-docker-check` separately qualifies Docker bind mounts and Caddy for environments that provide them.
 
 `make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, and Lighthouse analysis for deeper engineering analysis. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
 
@@ -430,8 +430,10 @@ the grant format. Edit the overlay and run `make test-prod-config-refresh`
 after each grant change. Removing a grant from the overlay removes it from
 the prepared configuration on refresh.
 
-For live editor acceptance, start or restart test-prod with
-`TEST_PROD_EDITOR_ISOLATION=true TEST_PROD_PROXIED=true`. Keep the test site's
+For live editor acceptance, use `make test-editor-start` or
+`make test-editor-restart`. Both enable editor isolation and proxy support
+on the production-derived test. Use `make test-editor-status` and
+`make test-editor-stop` for the same container. Keep the test site's
 HTTPS origin and explicit trusted proxy in the private overlay. Set
 `server.config-inspector.editor.recovery-directory` to
 `/app/config-editor-recovery` and give the selected local and verified OIDC
@@ -443,6 +445,38 @@ private copy of the reference's separately mounted `.env`, and read-only
 reference assets and time settings. The test container keeps the same name,
 port, and networks. The protected recovery directory and generated config
 are removed by `test-prod-stop`.
+
+To exercise the production-derived editor, run `make test-editor-acceptance`
+while the isolated instance is running. The target reuses the test editor’s
+configured HTTPS route and the existing Playwright browser. Set these values
+in the private `.env.test` file:
+
+```makefile
+TEST_EDITOR_URL = https://editor-test.example
+TEST_EDITOR_USERNAME = local-test-writer
+TEST_EDITOR_PASSWORD = private local test password
+```
+
+Use a local account with a writer grant in the isolated configuration. The
+acceptance tool signs in through the verified published loopback port and
+uses the issued session in memory. It compares the HTTPS and loopback accepted
+snapshot revisions before editing. The default live status bar page is
+`News`. Set `TEST_EDITOR_NEWS_PAGE` if your private configuration names it
+differently. The isolated instance must already be running, so the target can
+preserve the current private config and reuse the existing Caddy route.
+
+Acceptance opens the management menus and creation pickers, stages and
+discards a draft, and applies and removes a uniquely named clock micro-widget.
+It checks activated revisions, original status bar ordering, and the isolated
+configuration’s byte and permissions restoration. On a browser failure it
+retries removal only when it can prove the remaining change is the disposable
+clock insertion. It retains the isolated instance for investigation if cleanup
+cannot be verified. The emitted diagnostic report contains stage results,
+counts, timings and fixed reasons. The report contains no browser trace,
+screenshots, configuration values or session state.
+
+Portable fixture checks remain in `make validate`. Run `make test-editor-stop`
+before the fixture suite uses the shared test port.
 
 For an isolated editor test, refresh reapplies the private overlay to the
 staged root baseline under the editor lock and preserves edited include
@@ -472,6 +506,26 @@ After changes have integrated into `dev`, `test-container-start` validates the p
 The canonical source test, local production-runtime test, and published-development-image test intentionally share port 18080 and are used mutually exclusively. Together they provide source-level validation against real providers and explicit deterministic fixtures where needed, pre-commit validation against the real dashboard, and post-integration validation of the exact published development artifact.
 
 `make test-all-stop` is the aggregate cleanup target for all Makefile-managed development and test runtimes. It delegates to the existing source-test, production-runtime-test, and published-development-image stop targets rather than duplicating their cleanup logic, preserving each lifecycle's ownership semantics. The aggregate target is safe to run when one or more managed runtimes are already absent.
+
+### Phase 4 configuration editor backlog
+
+Use `make config-editor-coverage COVERAGE_FILE=/tmp/glance-editor-coverage.json`
+to compare generated property inventories. The inventory classifies schema paths,
+including those restricted by canonical validation, source ownership, or policy.
+Reflected scalar probes cover discovery and encoding. Candidate mutation tests
+compile representative edited sources. Persistence and runtime activation tests
+exercise actual writes and accepted configuration generations.
+
+- Extend ordinary property editing and creation-form completeness across
+  registered widgets and micro-widgets, including required nested configuration.
+- Design safe URL and custom icon editing with controls that preserve expression
+  and credential boundaries. Refine broad protected-property rules at each
+  field’s actual security boundary.
+- Support theme presets, missing parent mappings, arbitrary supported maps, and
+  additional collections with verified source ownership and insertion points.
+- Expand canonical mutation fixtures by shared validation rules and accepted
+  runtime outcomes. Cover valid defaults, rejected values, and protected inputs
+  together.
 
 ## Security and dependency maintenance
 
