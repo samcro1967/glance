@@ -126,6 +126,7 @@ func (g *runtimeGeneration) reload(
 	candidateConfig *config,
 	diagnostics *configRuntimeDiagnostics,
 	profilingDiagnostics *profilingRuntimeDiagnostics,
+	prepare ...func(*application),
 ) (*applicationRuntime, error) {
 	if candidateConfig.Server.Host != g.config.Server.Host ||
 		candidateConfig.Server.Port != g.config.Server.Port {
@@ -168,6 +169,9 @@ func (g *runtimeGeneration) reload(
 		}
 	}
 
+	if len(prepare) > 0 {
+		prepare[0](candidateApp)
+	}
 	candidateApp.applyWidgetReloadReusePlan(reusePlan)
 	// Prepare the candidate runtime without starting background work. The caller
 	// retires the previous runtime after accepting the generation, then starts

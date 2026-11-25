@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -48,10 +49,11 @@ type dashboard struct {
 }
 
 type application struct {
-	Version       string
-	ShortRevision string
-	CreatedAt     time.Time
-	Config        config
+	configInspector atomic.Pointer[configInspectorState]
+	Version         string
+	ShortRevision   string
+	CreatedAt       time.Time
+	Config          config
 
 	releaseStatus  releaseStatusCache
 	parsedManifest []byte
@@ -673,14 +675,15 @@ type templateRequestData struct {
 }
 
 type templateData struct {
-	App             *application
-	Page            *page
-	NavigationPages []*page
-	Dashboards      []*dashboard
-	Dashboard       *dashboard
-	DashboardPath   string
-	Docs            *docsPageData
-	Request         templateRequestData
+	App                 *application
+	Page                *page
+	NavigationPages     []*page
+	Dashboards          []*dashboard
+	Dashboard           *dashboard
+	DashboardPath       string
+	ShowConfigInspector bool
+	Docs                *docsPageData
+	Request             templateRequestData
 }
 
 func themeDisplayName(key string) string {
@@ -770,6 +773,9 @@ func (a *application) renderPage(
 		DashboardPath: dashboardPath,
 	}
 	a.populateTemplateRequestData(&data.Request, r, page)
+	if a.Config.Server.ConfigInspector.Enabled {
+		data.ShowConfigInspector = a.canInspectConfig(session)
+	}
 	// Browser history is separated by signed-in identity. Anonymous browser
 	// history has a distinct scope and is never migrated into server history.
 	data.Request.SearchHistoryScope = personalStateIdentityKey(session.AuthorizationIdentity)
@@ -1238,6 +1244,10 @@ func (a *application) VersionedAssetPath(asset string) string {
 
 func (a *application) router() http.Handler {
 	mux := http.NewServeMux()
+	if a.Config.Server.ConfigInspector.Enabled {
+		mux.HandleFunc("GET "+configInspectorPath+"/workspace", a.handleConfigInspectorWorkspace)
+		mux.HandleFunc("GET "+configInspectorPath+"/snapshot", a.handleConfigInspectorSnapshot)
+	}
 
 	mux.HandleFunc("GET /docs", a.handleDocsRequest)
 	mux.HandleFunc("GET /docs/{$}", a.handleDocsRequest)

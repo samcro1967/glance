@@ -208,6 +208,7 @@ func serveApp(configPath string) error {
 	profilingDiagnostics := newProfilingRuntimeDiagnostics()
 	initialApp.configDiagnostics = configDiagnostics
 	initialApp.profilingDiagnostics = profilingDiagnostics
+	initialApp.acceptInspectorSource(parsedConfig, nil)
 
 	initialHandler := initialApp.router()
 	server, err := newProcessServer(
@@ -259,12 +260,24 @@ func serveApp(configPath string) error {
 		reloadMu.Lock()
 		defer reloadMu.Unlock()
 
+		active := generation.runtime.app
+		if newParsed.inspectorSourceOnly {
+			state := active.configInspector.Load()
+			if state == nil || !state.candidateRejected {
+				active.acceptInspectorSource(newParsed, state)
+			} else {
+				active.rejectInspectorSource(newParsed)
+			}
+			return
+		}
+
 		configDiagnostics.recordReloadAttempt(time.Now())
 		slog.Info("Configuration changed, reloading")
 
-		candidateConfig, err := newConfigFromParsedYAML(newParsed)
+		newParsed, candidateConfig, err := compileRuntimeConfig(configPath, newParsed)
 		if err != nil {
 			configDiagnostics.recordReloadRejected(err)
+			active.rejectInspectorSource(newParsed)
 			logConfigDiagnostic(
 				slog.LevelWarn,
 				"Configuration reload rejected; keeping existing application",
@@ -275,9 +288,12 @@ func serveApp(configPath string) error {
 		logRecoverableConfigErrors(candidateConfig.recoverableErrors)
 		logConfigPropertyDiagnostics(candidateConfig.propertyDiagnostics)
 
-		previousRuntime, err := generation.reload(server, candidateConfig, configDiagnostics, profilingDiagnostics)
+		previousRuntime, err := generation.reload(server, candidateConfig, configDiagnostics, profilingDiagnostics, func(app *application) {
+			app.acceptInspectorSource(newParsed, active.configInspector.Load())
+		})
 		if err != nil {
 			configDiagnostics.recordReloadRejected(err)
+			active.rejectInspectorSource(newParsed)
 			slog.Warn(
 				"Application reload rejected; keeping existing application",
 				"error", err,
@@ -295,6 +311,9 @@ func serveApp(configPath string) error {
 		if errors.As(err, &reloadErr) {
 			configDiagnostics.recordReloadAttempt(time.Now())
 			configDiagnostics.recordReloadRejected(err)
+			if active := server.activeApplication.Load(); active != nil {
+				active.rejectInspectorSource(nil)
+			}
 			logConfigDiagnostic(
 				slog.LevelWarn,
 				"Configuration reload rejected before validation; keeping existing application",
@@ -311,6 +330,10 @@ func serveApp(configPath string) error {
 		parsedConfig,
 		onChange,
 		onErr,
+		func() bool {
+			active := server.activeApplication.Load()
+			return active != nil && active.Config.Server.ConfigInspector.Enabled
+		},
 	)
 	if watchErr == nil {
 		defer func() {

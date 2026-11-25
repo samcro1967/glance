@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" data-scheme="{{ if .Theme.Light }}light{{ else }}dark{{ end }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="{{ if .Theme.Light }}light{{ else }}dark{{ end }}">
+    <title>Configuration inspector · Glance</title>
+    <link rel="stylesheet" href="{{ .App.StaticAssetPath "css/bundle.css" }}">
+    <link rel="stylesheet" href="{{ .App.StaticAssetPath "css/config-inspector.css" }}">
+    <style>{{ .Theme.CSS }}</style>
+    <script type="module" src="{{ .App.StaticAssetPath "js/config-inspector.js" }}"></script>
+</head>
+<body>
+    <main class="content-bounds inspector-main" data-config-inspector="{{ .App.Config.Server.BaseURL }}/api/config-inspector/snapshot">
+        <header class="widget-content widget-content-frame inspector-header">
+            <div>
+                <a class="color-primary" href="{{ .App.Config.Server.BaseURL }}/">Back to dashboard</a>
+                <h1 class="size-h1 color-highlight">Configuration inspector</h1>
+            </div>
+            <div class="inspector-actions">
+                <span class="inspector-badge">Read only</span>
+                <button type="button" data-inspector-refresh>Refresh snapshot</button>
+            </div>
+        </header>
+        <p role="status" tabindex="-1" data-inspector-status>Loading configuration snapshot…</p>
+        <noscript>The configuration inspector requires JavaScript.</noscript>
+        <div data-inspector-content hidden>
+            <div class="inspector-controls">
+                <div class="inspector-control">
+                    <label for="inspector-dashboard">Dashboard</label>
+                    <select id="inspector-dashboard" data-inspector-dashboard></select>
+                </div>
+                <div class="inspector-control">
+                    <label for="inspector-page">Page</label>
+                    <select id="inspector-page" data-inspector-page></select>
+                </div>
+                <div class="inspector-control inspector-sizing">
+                    <label for="inspector-sizing">Panel widths</label>
+                    <select id="inspector-sizing" data-inspector-sizing>
+                        <option value="balanced">Balanced</option>
+                        <option value="structure">Wider structure</option>
+                        <option value="layout">Wider layout</option>
+                        <option value="properties">Wider properties</option>
+                    </select>
+                </div>
+            </div>
+            <div class="inspector-panel-switch" role="group" aria-label="Inspector panels">
+                <button type="button" aria-controls="inspector-structure-panel" aria-pressed="true" data-panel-target="structure">Structure</button>
+                <button type="button" aria-controls="inspector-layout-panel" aria-pressed="false" data-panel-target="layout">Layout</button>
+                <button type="button" aria-controls="inspector-properties-panel" aria-pressed="false" data-panel-target="properties">Properties</button>
+            </div>
+            <div class="inspector-workspace" data-inspector-workspace data-panel="structure">
+                <nav id="inspector-structure-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="structure" aria-labelledby="inspector-structure-title">
+                    <h2 class="inspector-panel-title" id="inspector-structure-title">Structure</h2>
+                    <div class="inspector-panel-body" data-inspector-outline></div>
+                </nav>
+                <section id="inspector-layout-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="layout" aria-labelledby="inspector-layout-title">
+                    <h2 class="inspector-panel-title" id="inspector-layout-title">Page layout</h2>
+                    <div class="inspector-panel-body" data-inspector-layout></div>
+                </section>
+                <section id="inspector-properties-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="properties" aria-labelledby="inspector-properties-title">
+                    <h2 class="inspector-panel-title" id="inspector-properties-title">Properties</h2>
+                    <div class="inspector-panel-body">
+                        <h3 id="inspector-selection" class="size-h2 color-highlight" tabindex="-1">Selection</h3>
+                        <div data-inspector-properties></div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </main>
+</body>
+</html>

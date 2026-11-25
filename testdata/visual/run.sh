@@ -7,6 +7,11 @@ MODE="${1:-qa}"
 shift || true
 
 case "$MODE" in
+    config-inspector|config-inspector-scale)
+        RUNNER="testdata/visual/config-inspector-browser.js"
+        RUNNER_ARGS=()
+        ACTIVITY="Configuration inspector browser check"
+        ;;
     widget-loading)
         RUNNER="testdata/visual/widget-loading-browser.js"
         RUNNER_ARGS=()
@@ -44,11 +49,12 @@ case "$MODE" in
         ;;
     *)
         echo "ERROR: unknown visual runner mode: $MODE" >&2
-        echo "Expected: frontend, frontend-coverage, guest, qa, docs, or all" >&2
+        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, qa, docs, or all" >&2
         exit 2
         ;;
 esac
 
+fixture_dir=""
 cleanup() {
     rc=$?
     trap - EXIT INT TERM
@@ -67,6 +73,9 @@ cleanup() {
     # This runner owns the temporary deterministic Glance instance and fixture
     # API it starts. Always clean them up before returning, on success or failure.
     make test-instance-stop >/dev/null 2>&1 || true
+    if [ -n "$fixture_dir" ]; then
+        rm -rf -- "$fixture_dir"
+    fi
 
     exit "$rc"
 }
@@ -84,6 +93,14 @@ if [ "$MODE" = "guest" ]; then
     make test-instance-start TEST_CONFIG=testdata/guest-access.yml
 elif [ "$MODE" = "widget-loading" ]; then
     make test-instance-start TEST_CONFIG=testdata/widget-loading.yml
+elif [ "$MODE" = "config-inspector" ]; then
+    make test-instance-start TEST_CONFIG=testdata/config-inspector.yml
+elif [ "$MODE" = "config-inspector-scale" ]; then
+    fixture_dir="$(mktemp -d /tmp/glance-inspector-scale.XXXXXX)"
+    GLANCE_INSPECTOR_SCALE_FIXTURE="$fixture_dir" make test-focused \
+        TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigInspectorScale$'
+    make test-instance-start TEST_CONFIG="$fixture_dir/glance.yml"
+    RUNNER_ARGS=(--scale)
 else
     make test-instance-start
 fi

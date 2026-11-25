@@ -18,6 +18,7 @@
   - [Config schema](#config-schema)
 - [Authentication](#authentication)
 - [Server](#server)
+- [Configuration inspector](#configuration-inspector)
 - [Analytics](#analytics)
 - [Document](#document)
 - [Branding](#branding)
@@ -524,7 +525,7 @@ OIDC should be exposed through HTTPS so authentication cookies can be handled se
 
 Client secrets and the Glance authentication secret should not be committed directly to configuration files. Glance configuration variable substitution can be used, as shown above, to provide them through the environment or another supported secret mechanism.
 
-OIDC configuration participates in normal Glance configuration reloads. Changes such as updating `allowed-users` apply to new authentication attempts without restarting Glance. Removing an identity from `allowed-users` does not revoke a Glance session that was already established; existing sessions remain valid until their normal expiration or invalidation. Rotating `secret-key` invalidates existing Glance sessions globally.
+OIDC configuration participates in normal Glance configuration reloads. Glance checks `allowed-users` at sign-in and on subsequent requests from existing OIDC sessions. After an accepted reload, an OIDC session whose identity is absent from a nonempty allowlist loses access on its next request. Older OIDC sessions without a verified email must sign in again to use a nonempty allowlist. Rotating `secret-key` invalidates existing Glance sessions globally.
 
 ### Guest dashboard access (fork feature)
 
@@ -597,7 +598,7 @@ Authorization preserves the existing dashboard routing topology. Granting access
 
 After authentication, requests for unauthorized dashboards and pages return HTTP 404 so their existence is not advertised through normal dashboard routing. Unauthenticated requests continue to use the normal authentication flow.
 
-Dashboard authorization participates in normal Glance configuration reloads. A successfully reloaded policy is used for subsequent requests from existing authenticated sessions; changing dashboard grants therefore does not require those users to sign in again. This differs from `oidc.allowed-users`, which controls admission when an OIDC authentication is established rather than continuously revoking existing sessions.
+Dashboard authorization participates in normal Glance configuration reloads. A successfully reloaded policy is used for subsequent requests from existing authenticated sessions; changing dashboard grants therefore does not require those users to sign in again. Glance also continues to enforce the separate `oidc.allowed-users` policy for OIDC sessions.
 
 These rules protect dashboard and page access through the Glance UI and normal page routes. They are not a general resource-level or multi-tenant security boundary: widgets do not have independent ACLs. Guest sessions have additional page-aware widget-content and live-update restrictions, but static assets and other underlying resources are not a general multi-tenant isolation boundary. Do not rely on dashboard authorization to protect secrets that those resources themselves expose.
 
@@ -660,6 +661,7 @@ server:
 | personal-state | object | no | disabled |
 | resource-proxy | object | no | disabled |
 | frontend-diagnostics | boolean | no | false |
+| config-inspector | object | no | [disabled](#configuration-inspector) |
 
 #### `host`
 The address which the server will listen on. Setting it to `localhost` means that only the machine that the server is running on will be able to access the dashboard. By default it will listen on all interfaces. Changing this property while Glance is running requires a manual restart; an automatic configuration reload that changes it is rejected while the existing application continues running.
@@ -780,6 +782,83 @@ To be able to point to an asset from your assets path, use the `/assets/` path l
 ```yaml
 icon: /assets/gitea-icon.png
 ```
+
+## Configuration inspector
+
+The configuration inspector is disabled by default. Enable it to give selected
+administrators a read-only view of dashboard membership, page and widget
+structure, supported properties, and include ownership. It uses the existing
+local or OIDC login. The inspector does not write configuration.
+
+```yaml
+server:
+  config-inspector:
+    enabled: true
+auth:
+  config-inspector:
+    local-users: [admin]
+    oidc-users: [admin@example.com]
+```
+
+Use `local-users` for configured local accounts and `oidc-users` for email
+addresses verified by the configured OIDC provider. OIDC email matching uses
+the same exact, case-insensitive comparison as `auth.oidc.allowed-users` and
+ignores surrounding whitespace. Sessions without a verified email cannot use
+an email grant. The global OIDC allowlist and existing dashboard and page
+access rules still apply. Only explicitly granted users who can access every
+dashboard and page can open the inspector. Guests cannot use it.
+
+For a grant pinned to a specific provider account, use the optional
+`oidc-subjects` list under `auth.config-inspector`. Each entry contains the
+exact configured `issuer` and the provider-assigned `subject` (`sub`).
+`oidc-users` and `oidc-subjects` grant access independently. An email grant
+follows the address if the provider assigns it to another account. A subject
+grant stays with the original account if its email changes. Review email
+grants when addresses are reassigned or the configured provider changes.
+
+Accepted reloads apply grant and enablement changes to subsequent requests,
+including requests from a workspace opened earlier. Disable the inspector
+in the same change if removing its last grant.
+
+Select **Inspect config** in the dashboard switcher or the mobile
+navigation menu. Select a node in **Structure** or a card in **Page layout**
+to inspect its properties. The layout displays structural placeholders for
+widgets. Use the arrow keys to move through the structure tree, Right and
+Left to expand or collapse a branch, and Enter or Space to select a node.
+On narrow screens, switch among **Structure**, **Layout**, and **Properties**
+using the panel buttons. On desktop, use **Panel widths** to give one panel
+more space.
+
+Global configuration and include relationships appear at the end of the
+structure tree. A source definition can
+appear in more than one include occurrence. The inspector labels these with
+opaque numbers and marks protected or ambiguous ownership. Values are shown
+only for supported properties with safe provenance. Credentials, variable
+references, Custom API templates and other protected values remain hidden.
+Files reached through symlinks are protected, including links to files inside
+the configuration directory and links in parent directories. Includes reached
+through a protected source remain protected. Glance still loads these files
+normally. If the platform cannot verify a rooted lookup without symlinks, the
+inspector treats the source as protected.
+
+The inspector requires complete source ownership for exposed scalar values and
+their field names. A value near an include boundary may remain hidden if its
+end cannot be established from the YAML parser's source locations. Aliases
+and structure supplied by variable expansion can also leave parts of the
+snapshot opaque.
+
+Refresh the snapshot after a manual edit. If Glance rejected the reload, the
+inspector distinguishes the last accepted snapshot from the rejected source.
+
+The inspector supports up to 262,144 expanded YAML lines and 8 MiB of expanded
+YAML, subject to the independent source and snapshot limits. Source capture
+counts each include occurrence, including repeat reads of the same file, against
+256 occurrences and 4 MiB of source bytes. Expansion can exceed that byte count
+because it adds indentation. The inspector also bounds syntax traversal at
+65,536 nodes and depth 96, and bounds projection at 1,600 pages, 1,600 dashboards,
+1,600 widget and widget-default entries, 3,200 dashboard page memberships,
+24 widget nesting levels, and 4 MiB of snapshot JSON. If a nested include crosses
+the line budget, the displayed count reflects the completed root expansion.
 
 ## Analytics
 

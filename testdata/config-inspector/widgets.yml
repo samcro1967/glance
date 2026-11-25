@@ -1,0 +1,24 @@
+- type: stack
+  title: Daily tools
+  widgets:
+    - type: clock
+      title: Local clock
+      hide-header: false
+- type: group
+  title: World clocks
+  widgets:
+    - type: clock
+      title: Office clock
+    - type: group
+      title: More clocks
+      widgets:
+        - type: clock
+          title: Remote clock
+- type: split-column
+  max-columns: 2
+  widgets:
+    - type: clock
+      title: ""
+    - type: markdown
+      title: Notes
+      source: Protected fixture content.

@@ -23,13 +23,15 @@ func readRepositoryMakefile(t *testing.T) string {
 func makeTargetRecipe(t *testing.T, makefile, target string) string {
 	t.Helper()
 
-	marker := target + ":"
+	makefile = "\n" + makefile
+	marker := "\n" + target + ":"
 	start := strings.Index(makefile, marker)
 	if start == -1 {
 		t.Fatalf("target %q not found in Makefile", target)
 	}
 
-	rest := makefile[start+len(marker):]
+	// The rule header can list prerequisites before its recipe starts.
+	_, rest, _ := strings.Cut(makefile[start+len(marker):], "\n")
 	lines := strings.Split(rest, "\n")
 	var recipe []string
 
@@ -659,6 +661,11 @@ func TestCanonicalTestConfigurationPrivacy(t *testing.T) {
 
 func TestPrepareTestProdConfig(t *testing.T) {
 	root := filepath.Join("..", "..")
+	build := exec.Command("make", "--no-print-directory", ".glance-test-prod-config-tool")
+	build.Dir = root
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build test configuration helper: %v\n%s", err, output)
+	}
 	temp := t.TempDir()
 
 	source := filepath.Join(temp, "source.yml")
@@ -781,7 +788,7 @@ server:
 		if err == nil {
 			t.Fatalf("duplicate server mappings were accepted:\n%s", output)
 		}
-		if !strings.Contains(string(output), "expected exactly one top-level server mapping; found 2") {
+		if !strings.Contains(string(output), "source: duplicate mapping key at line 3") {
 			t.Fatalf("unexpected duplicate-server error:\n%s", output)
 		}
 	})

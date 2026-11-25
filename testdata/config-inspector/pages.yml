@@ -1,0 +1,27 @@
+- name: Home
+  slug: home
+  head-widgets:
+    - type: status-bar
+      mode: wrap
+      widgets:
+        - type: clock
+          title: Local time
+  columns:
+    - size: full
+      widgets:
+        $include: widgets.yml
+- name: Tools
+  slug: tools
+  columns:
+    - size: full
+      widgets:
+        $include: widgets.yml
+    - size: small
+      widgets:
+        - type: clock
+          title: Reference time
+  bottom-widgets:
+    - type: clock
+      title: Bottom clock
+  theme:
+    density: compact

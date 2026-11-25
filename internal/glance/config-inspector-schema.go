@@ -1,0 +1,257 @@
+package glance
+
+import (
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+	"sync"
+
+	"gopkg.in/yaml.v3"
+)
+
+type configInspectorProperty struct {
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Exposure    string `json:"exposure"`
+	Replacement string `json:"replacement,omitempty"`
+}
+
+type configInspectorType struct {
+	Type       string                    `json:"type"`
+	Kind       string                    `json:"kind"`
+	Properties []configInspectorProperty `json:"properties"`
+}
+
+type configInspectorField struct {
+	Name      string                   `json:"name"`
+	State     string                   `json:"state"`
+	Value     *string                  `json:"value,omitempty"`
+	Effective *string                  `json:"effective,omitempty"`
+	Origin    string                   `json:"origin,omitempty"`
+	Source    *configInspectorLocation `json:"source,omitempty"`
+}
+
+var configInspectorWidgetFields = map[string]string{
+	"title": "label", "hide-header": "boolean", "limit": "integer", "position": "integer",
+	"collapse-after": "integer", "collapse-after-rows": "integer", "max-columns": "integer",
+	"mode": "status-mode", "speed": "status-speed", "new-tab": "boolean",
+}
+
+var configInspectorPageFields = map[string]string{
+	"name": "label", "width": "page-width", "desktop-navigation-width": "page-width",
+	"show-mobile-header": "boolean", "hide-desktop-navigation": "boolean", "center-vertically": "boolean",
+}
+
+func inspectorWidgetFieldKind(widgetType, name string) string {
+	if (name == "mode" || name == "speed") && widgetType != "status-bar" {
+		return ""
+	}
+	return configInspectorWidgetFields[name]
+}
+
+var configInspectorSchema = sync.OnceValue(func() []configInspectorType {
+	scanner := configPropertyScanner{fields: make(map[reflect.Type]map[string]configPropertyField)}
+	schema := make([]configInspectorType, 0, len(widgetRegistry)+len(microWidgetRegistry))
+	appendType := func(name, kind string, widgetType reflect.Type) {
+		descriptor := configInspectorType{Type: name, Kind: kind}
+		fields := scanner.structFields(widgetType.Elem())
+		for _, key := range slices.Sorted(maps.Keys(fields)) {
+			field := fields[key]
+			exposure := "opaque"
+			if inspectorWidgetFieldKind(name, key) != "" {
+				exposure = "allowlisted"
+			}
+			t := field.typeOf
+			for t.Kind() == reflect.Pointer {
+				t = t.Elem()
+			}
+			descriptor.Properties = append(descriptor.Properties, configInspectorProperty{
+				Name: key, Kind: t.Kind().String(), Exposure: exposure, Replacement: field.replacement,
+			})
+		}
+		schema = append(schema, descriptor)
+	}
+	for _, name := range slices.Sorted(maps.Keys(widgetRegistry)) {
+		appendType(name, "widget", reflect.TypeOf(widgetRegistry[name].constructor()))
+	}
+	for _, name := range slices.Sorted(maps.Keys(microWidgetRegistry)) {
+		appendType(name, "micro", reflect.TypeOf(microWidgetRegistry[name].constructor()))
+	}
+	return schema
+})
+
+func (b *configInspectorBuilder) configuredField(name, kind string, key, node *yaml.Node) configInspectorField {
+	field := configInspectorField{Name: name, State: "redacted", Source: b.location(node)}
+	if !b.safeScalar(key) || !b.safeScalar(node) {
+		return field
+	}
+	value := node.Value
+	valid := false
+	switch kind {
+	case "label":
+		valid = node.Tag == "!!str" && (value == "" || inspectorLabel(node, "") != "")
+	case "boolean":
+		var decoded bool
+		valid = node.Tag == "!!bool" && node.Decode(&decoded) == nil
+		value = strconv.FormatBool(decoded)
+	case "integer":
+		var decoded int
+		valid = node.Tag == "!!int" && node.Decode(&decoded) == nil
+		value = strconv.Itoa(decoded)
+	case "page-width":
+		valid = value == "" || value == "default" || value == "slim" || value == "wide"
+	case "status-mode":
+		valid = value == "" || value == "ticker" || value == "wrap"
+	case "status-speed":
+		valid = value == "" || value == "slow" || value == "normal" || value == "fast"
+	}
+	if valid {
+		field.State, field.Value = "configured", &value
+	}
+	return field
+}
+
+func (b *configInspectorBuilder) configuredFields(node *yaml.Node, allowed map[string]string) []configInspectorField {
+	var fields []configInspectorField
+	for _, name := range slices.Sorted(maps.Keys(allowed)) {
+		if key, value := inspectorKeyValue(node, name); value != nil {
+			fields = append(fields, b.configuredField(name, allowed[name], key, value))
+		}
+	}
+	return fields
+}
+
+func (b *configInspectorBuilder) widgetFields(node *yaml.Node, item widget, name, kind string) []configInspectorField {
+	var fields []configInspectorField
+	scopes := widgetDefaultsType(item)
+	defaults := b.config.WidgetDefaults
+	resolved := resolveWidgetDefaultValues(scopes, defaults)
+	base, hasBase := widgetBaseOf(item)
+	usesDefaults := kind != "micro" || microWidgetRegistry[name].applyWidgetDefaults
+	for _, descriptor := range configInspectorSchema() {
+		if descriptor.Type != name || descriptor.Kind != kind {
+			continue
+		}
+		for _, property := range descriptor.Properties {
+			key := property.Name
+			if key == "type" || key == "widgets" {
+				continue
+			}
+			fieldKind := inspectorWidgetFieldKind(name, key)
+			if rawKey, value := inspectorKeyValue(node, key); value != nil {
+				field := b.configuredField(key, fieldKind, rawKey, value)
+				inspectorClockEffectiveHeader(&field, name, kind, base)
+				fields = append(fields, field)
+				continue
+			}
+			if !hasBase || base.configuredFields[key] || inspectorValue(node, "<<") != nil {
+				if hasBase && base.configuredFields[key] {
+					fields = append(fields, configInspectorField{Name: key, State: "source ambiguous"})
+				}
+				continue
+			}
+			if usesDefaults && (key == "hide-header" || (key == "limit" && widgetSupportsCapability(scopes, widgetCapabilityLimit, widgetCapabilityScopeInstance))) {
+				if field, ok := b.inheritedWidgetField(scopes, key, fieldKind, resolved); ok {
+					inspectorClockEffectiveHeader(&field, name, kind, base)
+					fields = append(fields, field)
+				}
+			}
+		}
+		break
+	}
+	return fields
+}
+
+func inspectorClockEffectiveHeader(field *configInspectorField, widgetType, kind string, base *widgetBase) {
+	// Confirm the effective flag only when it agrees with the proven value.
+	// A difference can depend on runtime structure without proven ownership.
+	if widgetType == "clock" && kind == "widget" && field.Name == "hide-header" && field.Value != nil && base != nil {
+		value := strconv.FormatBool(base.HideHeader)
+		if value == *field.Value {
+			field.Effective = &value
+		}
+	}
+}
+
+// Identify the winning layer using the same pointers returned by the
+// existing defaults resolver. A raw scalar must independently match it
+// before it is displayed, so substituted defaults never reach the browser.
+func (b *configInspectorBuilder) inheritedWidgetField(widgetType, key, kind string, resolved widgetDefaultValues) (configInspectorField, bool) {
+	defaults := b.config.WidgetDefaults
+	typeValues := defaults.Types[widgetType]
+	winning := func(values widgetDefaultValues) bool {
+		if key == "hide-header" {
+			return resolved.HideHeader != nil && resolved.HideHeader == values.HideHeader
+		}
+		return resolved.Limit != nil && resolved.Limit == values.Limit
+	}
+	var origin string
+	var mapping *yaml.Node
+	switch {
+	case winning(typeValues):
+		origin = "Widget type default"
+		typeKey, values := inspectorKeyValue(inspectorValue(b.defaults, "types"), widgetType)
+		if b.safeScalar(typeKey) {
+			mapping = values
+		}
+	case winning(defaults.Global):
+		origin = "Global widget default"
+		mapping = inspectorValue(b.defaults, "global")
+	case winning(builtinWidgetDefaults[widgetType]):
+		return configInspectorField{Name: key, State: "inherited", Value: inspectorDefaultValue(resolved, key), Origin: "Built-in widget default"}, true
+	default:
+		return configInspectorField{}, false
+	}
+	rawKey, value := inspectorKeyValue(mapping, key)
+	field := b.configuredField(key, kind, rawKey, value)
+	expected := inspectorDefaultValue(resolved, key)
+	if field.Value == nil || *field.Value != *expected {
+		return configInspectorField{Name: key, State: "source ambiguous", Origin: origin}, true
+	}
+	field.State, field.Origin = "inherited", origin
+	return field, true
+}
+
+func inspectorDefaultValue(values widgetDefaultValues, key string) *string {
+	var value string
+	if key == "hide-header" {
+		value = strconv.FormatBool(*values.HideHeader)
+	} else {
+		value = strconv.Itoa(*values.Limit)
+	}
+	return &value
+}
+
+func (b *configInspectorBuilder) defaultSections() *configInspectorNode {
+	root := b.section("Widget defaults", b.defaults)
+	global := inspectorValue(b.defaults, "global")
+	globalSection := b.section("Global defaults", global)
+	globalSection.Fields = b.configuredFields(global, configInspectorWidgetFields)
+	root.Children = append(root.Children, globalSection)
+	types := inspectorValue(b.defaults, "types")
+	if types == nil || types.Kind != yaml.MappingNode {
+		return root
+	}
+	for i := 0; i+1 < len(types.Content); i += 2 {
+		if b.failure.Code != "" {
+			break
+		}
+		if b.remaining == 0 {
+			b.failure = configInspectorFailure{"projection-entries", configInspectorMaxNodes + 1, configInspectorMaxNodes}
+			break
+		}
+		b.remaining--
+		key, node := types.Content[i], types.Content[i+1]
+		section := b.section(fmt.Sprintf("Widget type defaults %d", i/2+1), node)
+		if b.safeScalar(key) {
+			if _, known := widgetRegistry[key.Value]; known {
+				section.Label = key.Value + " defaults"
+				section.Fields = b.configuredFields(node, configInspectorWidgetFields)
+			}
+		}
+		root.Children = append(root.Children, section)
+	}
+	return root
+}

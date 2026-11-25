@@ -1,6 +1,7 @@
 package glance
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,8 +57,25 @@ func readStartupConfig(configPath string) (*parsedYAMLConfig, *config, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return compileRuntimeConfig(configPath, parsed)
+}
+
+func compileRuntimeConfig(path string, parsed *parsedYAMLConfig) (*parsedYAMLConfig, *config, error) {
 	candidate, err := newConfigFromParsedYAML(parsed)
-	return parsed, candidate, err
+	if err != nil || !candidate.Server.ConfigInspector.Enabled || parsed.inspector != nil {
+		return parsed, candidate, err
+	}
+	// Startup and enablement begin with the ordinary load. Adopt a captured
+	// candidate only by compiling that input, and only if its bytes and
+	// source map still match. A race leaves the original load usable and the
+	// inspector unavailable, with no provenance borrowed from the new read.
+	captured, err := readInspectorIncludes(path)
+	if err == nil && bytes.Equal(parsed.Contents, captured.Contents) && slices.Equal(parsed.Sources, captured.Sources) {
+		if compiled, err := newConfigFromParsedYAML(captured); err == nil {
+			return captured, compiled, nil
+		}
+	}
+	return parsed, candidate, nil
 }
 
 func loadStartupConfig(ctx context.Context, configPath string) (*parsedYAMLConfig, *config, error) {

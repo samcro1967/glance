@@ -42,7 +42,10 @@ type config struct {
 		AssetsPath          string   `yaml:"assets-path"`
 		BaseURL             string   `yaml:"base-url"`
 		FrontendDiagnostics bool     `yaml:"frontend-diagnostics"`
-		PersonalState       struct {
+		ConfigInspector     struct {
+			Enabled bool `yaml:"enabled"`
+		} `yaml:"config-inspector"`
+		PersonalState struct {
 			Enabled bool   `yaml:"enabled"`
 			Path    string `yaml:"path"`
 		} `yaml:"personal-state"`
@@ -52,12 +55,13 @@ type config struct {
 	} `yaml:"server"`
 
 	Auth struct {
-		SecretKey string                     `yaml:"secret-key"`
-		Users     map[string]*user           `yaml:"users"`
-		OIDC      oidcConfig                 `yaml:"oidc"`
-		Groups    map[string]authGroupConfig `yaml:"groups"`
-		Access    authAccessConfig           `yaml:"access"`
-		Guest     authGuestConfig            `yaml:"guest"`
+		SecretKey       string                     `yaml:"secret-key"`
+		Users           map[string]*user           `yaml:"users"`
+		OIDC            oidcConfig                 `yaml:"oidc"`
+		Groups          map[string]authGroupConfig `yaml:"groups"`
+		Access          authAccessConfig           `yaml:"access"`
+		Guest           authGuestConfig            `yaml:"guest"`
+		ConfigInspector configInspectorGrants      `yaml:"config-inspector"`
 	} `yaml:"auth"`
 
 	Playwright redditBrowserConfig `yaml:"playwright"`
@@ -178,9 +182,12 @@ type configSourceLocation struct {
 }
 
 type parsedYAMLConfig struct {
-	Contents []byte
-	Includes map[string]struct{}
-	Sources  []configSourceLocation
+	Contents             []byte
+	Includes             map[string]struct{}
+	Sources              []configSourceLocation
+	inspector            *configInspectorSources
+	inspectorOccurrences []uint16
+	inspectorSourceOnly  bool
 }
 
 type configDiagnostic struct {
@@ -214,40 +221,42 @@ func (e *configWatcherReloadError) Unwrap() error {
 }
 
 type configSemanticSources struct {
-	analytics            int
-	analyticsProvider    int
-	analyticsEndpoint    int
-	root                 int
-	server               int
-	personalState        int
-	personalStatePath    int
-	assetsPath           int
-	auth                 int
-	authSecret           int
-	authUsers            int
-	users                map[string]int
-	authGroups           int
-	authGroup            map[string]int
-	authAccess           int
-	authAccessDashboards int
-	authAccessDashboard  map[string]int
-	authOIDC             int
-	authOIDCIssuer       int
-	authOIDCClientID     int
-	authOIDCSecret       int
-	authOIDCRedirect     int
-	dashboards           int
-	dashboard            map[string]int
-	widgetDefaults       int
-	widgetDefaultsGlobal int
-	widgetDefaultType    map[string]int
-	theme                int
-	themePresets         int
-	themePreset          map[string]int
-	footerMicroLeft      []int
-	footerMicroRight     []int
-	pages                int
-	page                 []configPageSemanticSources
+	analytics             int
+	analyticsProvider     int
+	analyticsEndpoint     int
+	root                  int
+	server                int
+	serverConfigInspector int
+	personalState         int
+	personalStatePath     int
+	assetsPath            int
+	auth                  int
+	authConfigInspector   int
+	authSecret            int
+	authUsers             int
+	users                 map[string]int
+	authGroups            int
+	authGroup             map[string]int
+	authAccess            int
+	authAccessDashboards  int
+	authAccessDashboard   map[string]int
+	authOIDC              int
+	authOIDCIssuer        int
+	authOIDCClientID      int
+	authOIDCSecret        int
+	authOIDCRedirect      int
+	dashboards            int
+	dashboard             map[string]int
+	widgetDefaults        int
+	widgetDefaultsGlobal  int
+	widgetDefaultType     map[string]int
+	theme                 int
+	themePresets          int
+	themePreset           map[string]int
+	footerMicroLeft       []int
+	footerMicroRight      []int
+	pages                 int
+	page                  []configPageSemanticSources
 }
 
 type configPageSemanticSources struct {
@@ -550,6 +559,9 @@ func newConfigFromParsedYAML(parsed *parsedYAMLConfig) (*config, error) {
 	recoverAssetsPathError(config, parsed, semanticSources)
 
 	if err = isConfigStateValidWithSources(config, parsed, semanticSources); err != nil {
+		return nil, err
+	}
+	if err = validateConfigInspector(config, parsed, semanticSources); err != nil {
 		return nil, err
 	}
 
@@ -1314,11 +1326,22 @@ func recursiveParseYAMLIncludes(mainFilePath string, includes map[string]struct{
 }
 
 func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[string]struct{}, depth int) (*parsedYAMLConfig, error) {
+	return readConfigIncludes(mainFilePath, includes, depth, nil, 0, 0)
+}
+
+func readConfigIncludes(mainFilePath string, includes map[string]struct{}, depth int, inspection *configInspectorSources, parent, directiveLine int) (*parsedYAMLConfig, error) {
 	if depth > CONFIG_INCLUDE_RECURSION_DEPTH_LIMIT {
 		return nil, fmt.Errorf("recursion depth limit of %d reached", CONFIG_INCLUDE_RECURSION_DEPTH_LIMIT)
 	}
 
-	mainFileContents, err := os.ReadFile(mainFilePath)
+	var mainFileContents []byte
+	var contained bool
+	var err error
+	if inspection == nil {
+		mainFileContents, err = os.ReadFile(mainFilePath)
+	} else {
+		mainFileContents, contained, err = inspection.read(mainFilePath, parent)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", mainFilePath, err)
 	}
@@ -1328,6 +1351,10 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 		return nil, fmt.Errorf("getting absolute path of %s: %w", mainFilePath, err)
 	}
 	mainFileDir := filepath.Dir(mainFileAbsPath)
+	occurrence := 0
+	if inspection != nil {
+		occurrence = inspection.add(mainFileAbsPath, mainFileContents, parent, directiveLine, contained)
+	}
 
 	if includes == nil {
 		includes = make(map[string]struct{})
@@ -1336,6 +1363,7 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 	lines := bytes.Split(mainFileContents, []byte("\n"))
 	expandedLines := make([][]byte, 0, len(lines))
 	sources := make([]configSourceLocation, 0, len(lines))
+	var occurrences []uint16
 
 	for lineIndex, line := range lines {
 		matches := configIncludePattern.FindSubmatch(line)
@@ -1345,6 +1373,10 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 				File: mainFileAbsPath,
 				Line: lineIndex + 1,
 			})
+			if inspection != nil && inspection.failure.Code == "" && len(occurrences) < configInspectorMaxLines {
+				// The inspector caps occurrence IDs well below uint16 capacity.
+				occurrences = append(occurrences, uint16(occurrence))
+			}
 			continue
 		}
 
@@ -1368,7 +1400,7 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 
 		includes[includeFileAbsPath] = struct{}{}
 
-		included, err := recursiveParseYAMLIncludesWithSources(includeFileAbsPath, includes, depth+1)
+		included, err := readConfigIncludes(includeFileAbsPath, includes, depth+1, inspection, occurrence, lineIndex+1)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"resolving include %s:%d: %w",
@@ -1388,12 +1420,26 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 			expandedLines = append(expandedLines, []byte(indent+string(includedLines[i])))
 			sources = append(sources, included.Sources[i])
 		}
+		if inspection != nil && inspection.failure.Code == "" && len(occurrences)+len(included.inspectorOccurrences) <= configInspectorMaxLines {
+			occurrences = append(occurrences, included.inspectorOccurrences...)
+		}
+	}
+
+	if inspection != nil && len(sources) > configInspectorMaxLines {
+		// A nested expansion may stop collection first. Report the root's
+		// complete line count for this failure once normal loading finishes.
+		if inspection.failure.Code == "" || (depth == 0 && inspection.failure.Code == "expanded-lines") {
+			inspection.failure = configInspectorFailure{"expanded-lines", len(sources), configInspectorMaxLines}
+		}
+		occurrences = nil
 	}
 
 	return &parsedYAMLConfig{
-		Contents: bytes.Join(expandedLines, []byte("\n")),
-		Includes: includes,
-		Sources:  sources,
+		Contents:             bytes.Join(expandedLines, []byte("\n")),
+		Includes:             includes,
+		Sources:              sources,
+		inspector:            inspection,
+		inspectorOccurrences: occurrences,
 	}, nil
 }
 
@@ -1402,6 +1448,7 @@ func configFilesWatcherWithSources(
 	lastParsed *parsedYAMLConfig,
 	onChange func(newParsed *parsedYAMLConfig),
 	onErr func(error),
+	observe ...func() bool,
 ) (func() error, error) {
 	mainFileAbsPath, err := filepath.Abs(mainFilePath)
 	if err != nil {
@@ -1448,7 +1495,11 @@ func configFilesWatcherWithSources(
 		callbackMu.Lock()
 		defer callbackMu.Unlock()
 
-		currentParsed, err := parseYAMLIncludesWithSources(mainFilePath)
+		read := parseYAMLIncludesWithSources
+		if len(observe) > 0 && observe[0]() {
+			read = readInspectorIncludes
+		}
+		currentParsed, err := read(mainFilePath)
 		if err != nil {
 			onErr(&configWatcherReloadError{cause: err})
 			return
@@ -1463,13 +1514,23 @@ func configFilesWatcherWithSources(
 			updateWatchedFiles(lastParsed.Includes, currentParsed.Includes)
 		}
 
-		if !bytes.Equal(lastParsed.Contents, currentParsed.Contents) {
-			lastParsed = currentParsed
+		inspection := currentParsed.inspector
+		sameContents := bytes.Equal(lastParsed.Contents, currentParsed.Contents)
+		if !sameContents && inspection != nil && inspection.failure.Code == "" {
+			sameContents = inspectorOnlyStandaloneCommentsChanged(lastParsed.Contents, currentParsed.Contents)
+		}
+		if !sameContents {
+			lastParsed = &parsedYAMLConfig{Contents: currentParsed.Contents, Includes: currentParsed.Includes}
 			onChange(currentParsed)
 			return
 		}
 
 		lastParsed.Includes = currentParsed.Includes
+		if inspection != nil {
+			lastParsed.Contents = currentParsed.Contents
+			currentParsed.inspectorSourceOnly = true
+			onChange(currentParsed)
+		}
 	}
 
 	const debounceDuration = 500 * time.Millisecond
@@ -1647,6 +1708,9 @@ func parseConfigSemanticSources(contents []byte) (*configSemanticSources, error)
 
 	if key, server := yamlMappingValue(root, "server"); server != nil {
 		sources.server = key.Line
+		if key, _ := yamlMappingValue(server, "config-inspector"); key != nil {
+			sources.serverConfigInspector = key.Line
+		}
 		if key, value := yamlMappingValue(server, "assets-path"); value != nil {
 			sources.assetsPath = key.Line
 		}
@@ -1670,6 +1734,9 @@ func parseConfigSemanticSources(contents []byte) (*configSemanticSources, error)
 
 	if key, auth := yamlMappingValue(root, "auth"); auth != nil {
 		sources.auth = key.Line
+		if key, _ := yamlMappingValue(auth, "config-inspector"); key != nil {
+			sources.authConfigInspector = key.Line
+		}
 		if key, value := yamlMappingValue(auth, "secret-key"); value != nil {
 			sources.authSecret = key.Line
 		}
@@ -2248,7 +2315,7 @@ func isConfigStateValidWithSources(
 
 		allowedUsers := make(map[string]struct{}, len(config.Auth.OIDC.AllowedUsers))
 		for _, allowedUser := range config.Auth.OIDC.AllowedUsers {
-			normalized := strings.ToLower(strings.TrimSpace(allowedUser))
+			normalized := normalizeOIDCEmail(allowedUser)
 			if normalized == "" {
 				return diagnostic(oidcLine, fmt.Errorf("OIDC allowed-users entries must not be empty"))
 			}

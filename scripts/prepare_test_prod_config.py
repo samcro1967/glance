@@ -4,8 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import json
+import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+CONFIG_TOOL = Path(__file__).resolve().parents[1] / ".glance-test-prod-config-tool"
 
 
 def parse_bool(value: str) -> bool:
@@ -13,60 +19,7 @@ def parse_bool(value: str) -> bool:
         return True
     if value == "false":
         return False
-    raise ValueError(f"expected true or false, got {value!r}")
-
-
-def server_bounds(lines: list[str]) -> tuple[int, int]:
-    indexes = [
-        index
-        for index, line in enumerate(lines)
-        if line.rstrip() == "server:" and line == line.lstrip()
-    ]
-    if len(indexes) != 1:
-        raise ValueError(
-            f"expected exactly one top-level server mapping; found {len(indexes)}"
-        )
-
-    start = indexes[0]
-    end = len(lines)
-    for index in range(start + 1, len(lines)):
-        line = lines[index]
-        if line.strip() and line == line.lstrip():
-            end = index
-            break
-
-    return start, end
-
-
-def set_server_bool(lines: list[str], key: str, enabled: bool) -> None:
-    server_index, server_end = server_bounds(lines)
-    prefix = f"  {key}:"
-    matches = [
-        index
-        for index in range(server_index + 1, server_end)
-        if lines[index].startswith(prefix)
-    ]
-    if len(matches) > 1:
-        raise ValueError(f"expected at most one server {key} setting")
-    value = "true" if enabled else "false"
-    if matches:
-        lines[matches[0]] = f"  {key}: {value}"
-    elif enabled:
-        lines.insert(server_index + 1, f"  {key}: true")
-
-
-def add_resource_proxy(lines: list[str], origins: list[str]) -> None:
-    if not origins:
-        return
-    server_index, server_end = server_bounds(lines)
-    if any(
-        lines[index].startswith("  resource-proxy:")
-        for index in range(server_index + 1, server_end)
-    ):
-        raise ValueError("production config already contains server resource-proxy")
-    block = ["  resource-proxy:", "    allowed-origins:"]
-    block.extend(f"      - {origin}" for origin in origins)
-    lines[server_index + 1:server_index + 1] = block
+    raise ValueError("expected true or false for a Makefile override")
 
 
 def prepare(
@@ -78,22 +31,31 @@ def prepare(
     proxied: bool,
     resource_proxy_origins: list[str],
 ) -> None:
-    lines = source.read_text(encoding="utf-8").splitlines()
-    server_bounds(lines)
-    set_server_bool(lines, "https", https)
-    set_server_bool(lines, "proxied", proxied)
-    set_server_bool(lines, "frontend-diagnostics", frontend_diagnostics)
-    add_resource_proxy(lines, resource_proxy_origins)
-
-    contents = "\n".join(lines) + "\n"
-    if overlay is not None:
-        overlay_contents = overlay.read_text(encoding="utf-8").strip()
-        if overlay_contents:
-            contents += "\n" + overlay_contents + "\n"
-
-    temporary = destination.with_name(destination.name + ".tmp")
-    temporary.write_text(contents, encoding="utf-8")
-    temporary.replace(destination)
+    if source.resolve() == destination.resolve():
+        raise ValueError("source and destination must be different files")
+    # Preserve byte layout and send private YAML on stdin, outside argv and logs.
+    request = {
+        "Source": source.read_bytes().decode("utf-8"),
+        "Overlay": overlay.read_bytes().decode("utf-8") if overlay is not None else "",
+        "HTTPS": https,
+        "Proxied": proxied,
+        "FrontendDiagnostics": frontend_diagnostics,
+        "ResourceProxyOrigins": resource_proxy_origins,
+    }
+    if not CONFIG_TOOL.is_file():
+        raise ValueError("run the Makefile configuration target to build the YAML helper")
+    result = subprocess.run(
+        [CONFIG_TOOL],
+        input=json.dumps(request).encode("utf-8"),
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8").strip() if result.returncode == 1 else ""
+        raise ValueError(detail or "YAML helper failed")
+    with TemporaryDirectory(prefix=".glance-prepare-", dir=destination.parent) as directory:
+        temporary = Path(directory) / destination.name
+        temporary.write_bytes(result.stdout)
+        temporary.replace(destination)
 
 
 def main() -> int:

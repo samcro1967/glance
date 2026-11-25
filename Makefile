@@ -175,7 +175,7 @@ help:
 	@echo "                                  Resource-proxy test origins are loaded from .env.test"
 	@echo "                                  Browser frontend diagnostics are enabled by default"
 	@echo "                                  TEST_PROD_EXTRA_ENV='VAR1 VAR2' forwards additional env"
-	@echo "    make test-prod-config-refresh Re-copy production config + reapply test-prod.yml"
+	@echo "    make test-prod-config-refresh Refresh includes and atomically publish the prepared test config"
 	@echo "                                  Use after changing the local overlay while running"
 	@echo "    make test-prod-restart        Cleanly replace the production-runtime current-source test"
 	@echo "    make test-prod-status         Show isolated production-runtime container status"
@@ -377,7 +377,7 @@ diff-check:
 staged-check:
 	git diff --cached --check
 
-docs-check:
+docs-check: .glance-test-prod-config-tool
 	python3 scripts/check_docs.py
 	python3 -m unittest discover -s scripts -p test_check_docs.py -v
 	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
@@ -2419,7 +2419,14 @@ test-instance-restart:
 
 .PHONY: test-prod-start test-prod-restart test-prod-config-refresh test-prod-status test-prod-stop
 
-test-prod-config-refresh:
+.glance-test-prod-config-tool: Makefile scripts/testprodconfig/main.go go.mod go.sum
+	@set -euo pipefail; \
+	temporary="$$(mktemp "$@.XXXXXX")"; \
+	trap 'rm -f "$$temporary"' EXIT; \
+	go build -o "$$temporary" ./scripts/testprodconfig; \
+	mv -f -- "$$temporary" "$@"
+
+test-prod-config-refresh: .glance-test-prod-config-tool
 	@set -euo pipefail; \
 	if ! docker inspect "$(TEST_PROD_CONTAINER)" >/dev/null 2>&1; then \
 		echo "Production-runtime test container is not running: $(TEST_PROD_CONTAINER)"; \
@@ -2440,7 +2447,20 @@ test-prod-config-refresh:
 		echo "Runtime reference does not have a usable /app/config bind mount."; \
 		exit 1; \
 	fi; \
-	cp -a "$$config_source"/. "$$config_override"/; \
+	config_source="$$(realpath -- "$$config_source")"; \
+	config_override="$$(realpath -- "$$config_override")"; \
+	case "$$config_override/" in \
+		"$$config_source/"*) echo "Test config must be isolated from the production config directory."; exit 1;; \
+	esac; \
+	case "$$config_source/" in \
+		"$$config_override/"*) echo "Test config must be isolated from the production config directory."; exit 1;; \
+	esac; \
+	shopt -s dotglob nullglob; \
+	for entry in "$$config_source"/*; do \
+		if [ "$${entry##*/}" != glance.yml ]; then \
+			cp -a -- "$$entry" "$$config_override"/; \
+		fi; \
+	done; \
 	overlay_args=(); \
 	if [ -n "$(TEST_PROD_CONFIG_APPEND_FILE)" ]; then \
 		overlay_args+=(--overlay "$(TEST_PROD_CONFIG_APPEND_FILE)"); \
@@ -2454,7 +2474,7 @@ test-prod-config-refresh:
 		"$${overlay_args[@]}"; \
 	echo "Refreshed $$config_file; running test instance will process the filesystem change."
 
-test-prod-start:
+test-prod-start: .glance-test-prod-config-tool
 	@set -euo pipefail; \
 	if [ "$(TEST_FRONTEND_DIAGNOSTICS)" != "false" ] && [ "$(TEST_FRONTEND_DIAGNOSTICS)" != "true" ]; then \
 		echo "TEST_FRONTEND_DIAGNOSTICS must be true or false."; \

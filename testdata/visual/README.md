@@ -18,6 +18,11 @@ The visual QA configuration mirrors the eight widget categories in `docs/widgets
 
 `make visual-check` validates structural contracts without opening a browser.
 
+`bash testdata/visual/run.sh config-inspector` checks the native inspector with
+the Makefile-managed runtime and a separate synthetic fixture. Set
+`GLANCE_INSPECTOR_SCREENSHOTS` to a directory outside the repository to capture
+the desktop dark and narrow light views.
+
 `make visual-screenshots` captures all canonical QA pages into `testdata/visual/screenshots/`. These files are intentionally ignored by Git. Use `VISUAL_DASHBOARD=<name>` or `VISUAL_PAGE=<slug>` to refresh only one dashboard or canonical page without deleting unrelated captures, for example `make visual-screenshots DASHBOARD=themes` or `make visual-screenshots PAGE=theme-components`.
 
 `make visual-docs` stages every managed browser documentation capture by default. Use `VISUAL_DASHBOARD=<name>` or `VISUAL_PAGE=<slug>` for a targeted refresh. The staging pre-check permits newly registered browser-managed images to be absent from `docs/images` so they can be captured and reviewed before promotion; static-managed images, manifest ownership, Markdown references, and unmanaged files remain strict.

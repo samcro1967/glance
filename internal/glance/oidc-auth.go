@@ -314,6 +314,24 @@ func (a *application) handleOIDCLoginRequest(w http.ResponseWriter, r *http.Requ
 	http.Redirect(w, r, authorizationURL, http.StatusSeeOther)
 }
 
+func normalizeOIDCEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+// matchesOIDCEmail matches a verified session identity against an explicit list.
+func matchesOIDCEmail(identity string, users []string) bool {
+	normalized := normalizeOIDCEmail(identity)
+	if normalized == "" {
+		return false
+	}
+	for _, user := range users {
+		if normalized == normalizeOIDCEmail(user) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *application) handleOIDCCallbackRequest(w http.ResponseWriter, r *http.Request) {
 	if a.oidc == nil {
 		http.NotFound(w, r)
@@ -429,9 +447,7 @@ func (a *application) handleOIDCCallbackRequest(w http.ResponseWriter, r *http.R
 		}
 
 		if identityClaims.EmailVerified {
-			normalizedEmail = strings.ToLower(
-				strings.TrimSpace(identityClaims.Email),
-			)
+			normalizedEmail = normalizeOIDCEmail(identityClaims.Email)
 		}
 	}
 
@@ -470,14 +486,7 @@ func (a *application) handleOIDCCallbackRequest(w http.ResponseWriter, r *http.R
 			return
 		}
 
-		allowed := false
-		for _, allowedUser := range a.Config.Auth.OIDC.AllowedUsers {
-			if normalizedEmail == strings.ToLower(strings.TrimSpace(allowedUser)) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
+		if !matchesOIDCEmail(normalizedEmail, a.Config.Auth.OIDC.AllowedUsers) {
 			slog.Warn("OIDC callback rejected", "stage", "authorization", "reason", "user_not_allowed")
 			http.Redirect(w, r, a.Config.Server.BaseURL+"/login?reason=oidc_not_authorized", http.StatusSeeOther)
 			return

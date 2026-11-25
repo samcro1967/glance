@@ -48,6 +48,8 @@ The fork's differences from upstream span both user-visible functionality and un
 
 ### Dashboard, layout, and widgets
 
+- **Configuration inspector** — Adds an opt-in, administrator-only read-only workspace for inspecting dashboard membership, layout, curated widget properties, and source ownership. Inspired by the visual dashboard editor in [Dynacat](https://github.com/Panonim/dynacat). See [Configuration inspector](configuration.md#configuration-inspector).
+
 - **Server Stats compact header visibility** — Adds optional per-server `hide-compact-header: true` to suppress the server name and status/uptime header in the compact view while preserving CPU, RAM, and disk metrics and the expanded view. Defaults to the existing visible-header presentation. Inspired by [Dynacat issue #215](https://github.com/Mayurifag/dynacat/issues/215) from [@Mayurifag](https://github.com/Mayurifag). See [Server Stats](widgets/server-stats.md).
 
 - **Horizontal Bookmarks layout** — Adds optional `style: horizontal` with wrapping links while preserving bookmark groups, icons, descriptions, configured colors, and link-target behavior. Existing list and `grid-cards` presentations remain available. See [Bookmarks](widgets/bookmarks.md).
@@ -318,6 +320,7 @@ make visual-all
 make visual-final
 make test-prod-start
 make test-prod-status
+make test-prod-config-refresh
 make test-prod-stop
 make test-container-start TEST_RUNTIME_CONTAINER=<container>
 make test-container-status
@@ -399,6 +402,52 @@ The repository also maintains a canonical visual QA system under `testdata/visua
 Documentation screenshots use the same maintained browser-validation pages instead of being maintained as unrelated hand-created images. Desktop widget documentation captures isolate the widget element; mobile widget documentation captures preserve the full 430x900 viewport and its surrounding dashboard context. Provider-backed widget screenshots use real production provider data by default when feasible and safe; deterministic fixtures remain appropriate when stable or non-public data is required. Browser-managed documentation images live in stable `docs/images/widgets`, `docs/images/pages`, and `docs/images/themes` namespaces, while instruction images that cannot be generated from the Glance test environment remain statically managed under `docs/images/instructions`. `make visual-docs` generates browser-managed documentation images into staging, `make visual-docs-promote` promotes the generated set into the documentation tree, and the visual contract verifies that every referenced documentation image exists and that no unmanaged image remains in the managed namespace. `make visual-all` captures canonical visual QA and stages browser-managed documentation images in one browser run. `make visual-final` is the normal finalization workflow: it performs that single aggregate capture, promotes the resulting staged documentation images, and verifies the final visual contract without recapturing the same screenshots through separate component targets. This keeps widget documentation, theme examples, screenshots, and the actual current UI synchronized as the presentation system evolves.
 
 Production-runtime browser validation uses the same isolated port 18080 while preserving the running production container. The `test-prod-start` target builds the current source tree into a local test image carrying the current source revision and starts it using `TEST_RUNTIME_CONTAINER` as its runtime reference. This provides pre-commit validation of current local changes against the real production environment, configuration, assets, bind mounts, Docker networks, environment, and sysctls. `TEST_FRONTEND_DIAGNOSTICS=true` creates an isolated temporary copy of the production configuration with frontend diagnostics enabled, leaving the real production configuration unchanged; this supports production-representative browser telemetry, backend HTTP timing, typed diagnostic commands, and loopback-only Go profiling before a change is committed. The `test-prod-status` target reports container and HTTP status, while `test-prod-stop` removes the isolated container, temporary local image, and standard temporary diagnostic configuration.
+
+Run `make test-prod-config-refresh` to refresh the isolated configuration while
+the test container is running. It copies includes and other configuration
+files, reapplies the private `test-prod.yml` and existing Makefile overrides,
+then atomically replaces the prepared `glance.yml`. A preparation failure
+leaves the previous root in place. Includes are copied individually, so the
+watcher can observe include changes before the prepared root is published.
+
+`test-prod.yml` is an additive overlay. Add new root keys or add properties
+inside existing block mappings, using the same indentation as the target
+mapping. A scalar, sequence, null value, or flow mapping already present in the
+source cannot be replaced or extended by the overlay. Existing Makefile
+overrides for server booleans and resource-proxy still apply first. For example,
+to enable the inspector in the test container, add the following to the
+private overlay and put the desired grants under `auth.config-inspector`.
+
+```yaml
+server:
+  config-inspector:
+    enabled: true
+```
+
+See [Configuration inspector](configuration.md#configuration-inspector) for
+the grant format. Edit the overlay and run `make test-prod-config-refresh`
+after each grant change. Removing a grant from the overlay removes it from
+the prepared configuration on refresh.
+
+Future configuration editing will use the same authenticated OIDC identity
+and grant matching under a separate writer allowlist. Writes require write
+enablement, inspector eligibility, and an explicit writer grant. The editor
+must check the current policy on every operation and again under reload
+coordination before mutation. Issuer and subject identify the OIDC actor
+internally for transaction ownership and audit attribution.
+
+The helper uses Glance's YAML parser to locate mappings and verify the
+prepared result. It preserves source comments, formatting, line endings,
+includes, and variable references outside the explicit overrides and
+additions. New entries retain their YAML spelling. The helper checks the YAML
+before Glance resolves variables and includes. It rejects duplicate keys,
+aliases and tags in the overlay, and edited mappings with ambiguous ownership,
+including merge keys, variable-driven keys, or an include that can supply keys
+at that mapping level. This includes an unindented include at the document
+root. Includes confined to an unrelated subtree remain in place. The helper
+rejects a splice if reparsing changes the meaning of an existing or added
+value. The Makefile builds the helper with the project's Go toolchain and
+reuses the binary across refreshes until its build inputs change.
 
 Performance investigation is supported by `make benchmark`, which executes the maintained Go benchmark suite with memory and allocation reporting, and by `make pprof-capture` and `make pprof-summary` for controlled Go profile collection and inspection against a diagnostics-enabled runtime. These tools complement `make frontend-check` and `make frontend-coverage`: benchmarks and profiles measure backend/runtime behavior, while frontend diagnostics provide browser and end-to-end timing evidence. They are diagnostic and regression-measurement tools rather than additional release gates unless a particular change requires their evidence.
 
