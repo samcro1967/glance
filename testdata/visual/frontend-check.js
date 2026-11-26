@@ -994,6 +994,80 @@ async function main() {
 
     console.log('PASS selected group title URL interaction');
 
+    // Inject only the server-owned status attribute. Exercise real initial
+    // group setup and live replacement, not manually toggled title classes.
+    const criticalChildID = await secondPanel.locator(':scope > .widget').getAttribute('data-widget-id');
+    if (!criticalChildID || !/^\d+$/.test(criticalChildID)) {
+      throw new Error('Group critical-state fixture has no valid child widget ID');
+    }
+    const groupPageURL = `${BASE_URL}/api/pages/layout-composition/content/`;
+    const criticalChildURL = `${BASE_URL}/api/widgets/${criticalChildID}/content/`;
+    let childCritical = true;
+    const groupStatusResponse = async route => {
+      const response = await route.fetch();
+      const html = await response.text();
+      const childTag = new RegExp(`<div class="widget [^"\\n]*" data-widget-id="${criticalChildID}"[^>]*>`);
+      if (!childTag.test(html)) {
+        throw new Error('Group critical-state fixture child missing from response');
+      }
+      const body = html.replace(childTag, tag => {
+        const normal = tag.replace(/ data-widget-status="critical"/g, '');
+        return childCritical ? normal.slice(0, -1) + ' data-widget-status="critical">' : normal;
+      });
+      await route.fulfill({ response, body });
+    };
+    const assertGroupStatus = async (critical, selected, stage) => {
+      await page.waitForFunction(({ critical, selected }) => {
+        const group = document.querySelector('.visual-fixture-group');
+        const [healthy, target] = group.querySelectorAll('[role="tab"]');
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--color-negative)';
+        target.append(probe);
+        const negative = getComputedStyle(probe).color;
+        // Resolve the normal color in the same theme and interaction state.
+        probe.style.color = selected
+          ? 'var(--theme-group-active-color, var(--color-text-highlight))'
+          : target.matches(':hover')
+            ? 'var(--theme-group-hover-color, var(--theme-control-text-color, var(--color-text-base)))'
+            : 'var(--theme-group-text-color, var(--theme-control-muted-color, var(--color-text-subdue)))';
+        const normal = getComputedStyle(probe).color;
+        probe.remove();
+        return group.classList.contains('widget-group-critical') === critical &&
+          target.classList.contains('widget-group-title-critical') === critical &&
+          !healthy.classList.contains('widget-group-title-critical') &&
+          target.getAttribute('aria-selected') === String(selected) &&
+          getComputedStyle(target).color === (critical ? negative : normal) &&
+          !target.getAnimations().some(animation => animation.transitionProperty === 'color') &&
+          getComputedStyle(healthy).color !== negative;
+      }, { critical, selected }, { timeout: 10000 });
+      console.log(`PASS group critical tab ${stage}`);
+    };
+    await page.route(groupPageURL, groupStatusResponse);
+    await page.route(criticalChildURL, groupStatusResponse);
+    try {
+      await openPage(page, '/layout-composition', coveragePath);
+      await page.mouse.move(0, 0);
+      await assertGroupStatus(true, false, 'initial hidden');
+      await secondTab.hover();
+      await assertGroupStatus(true, false, 'hovered hidden');
+      await secondTab.click();
+      await assertGroupStatus(true, true, 'selected');
+      childCritical = false;
+      await page.evaluate(id => window.__glanceTestLiveUpdate(id), criticalChildID);
+      await assertGroupStatus(false, true, 'live recovery');
+      await firstTab.click();
+      childCritical = true;
+      await page.evaluate(id => window.__glanceTestLiveUpdate(id), criticalChildID);
+      await assertGroupStatus(true, false, 'live hidden failure');
+      childCritical = false;
+      await page.evaluate(id => window.__glanceTestLiveUpdate(id), criticalChildID);
+      await assertGroupStatus(false, false, 'live hidden recovery');
+      await secondTab.click();
+    } finally {
+      await page.unroute(groupPageURL, groupStatusResponse);
+      await page.unroute(criticalChildURL, groupStatusResponse);
+    }
+
     const expandableGroup = page.locator(".visual-fixture-expandable-group");
     const expandableGroupTabs = expandableGroup.locator("[role=tab]");
     const expandableGroupPanels = expandableGroup.locator("[role=tabpanel]");
