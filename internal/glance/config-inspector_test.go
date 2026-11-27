@@ -139,7 +139,7 @@ func TestConfigInspectorMenuVisibility(t *testing.T) {
 		disable, noDashboard, noAuth bool
 		wantLinks, wantDividers      int
 	}{
-		{"authorized", "inspector-admin", false, false, false, 3, 4},
+		{"authorized", "inspector-admin", false, false, false, 2, 4},
 		{"viewer", "inspector-viewer", false, false, false, 0, 4},
 		{"disabled", "inspector-admin", true, false, false, 0, 4},
 		{"public without dashboards", "", true, true, true, 0, 0},
@@ -360,6 +360,20 @@ func TestConfigInspectorHTTPBoundary(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "/glance"+snapshot) ||
 		!strings.Contains(rec.Body.String(), "/glance/static/") || rec.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("workspace response status %d, base URL or response protection missing", rec.Code)
+	}
+	for _, check := range []struct{ query, want string }{
+		{"", "/glance/"},
+		{"?dashboard=0&page=0", "/glance/home"},
+		{"?dashboard=1&page=1", "/glance/workbench/tools"},
+		{"?dashboard=0&page=1", "/glance/"},
+		{"?dashboard=-1&page=0", "/glance/"},
+		{"?dashboard=1&page=999", "/glance/"},
+		{"?dashboard=1&page=%2F%2Fexample.org", "/glance/"},
+	} {
+		rec := request(http.MethodGet, workspace+check.query, token, "same-origin")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `href="`+check.want+`">Back to dashboard`) {
+			t.Errorf("workspace %s returned %d or missing return link to %s", check.query, rec.Code, check.want)
+		}
 	}
 	for _, check := range []struct {
 		method, route, token, site string

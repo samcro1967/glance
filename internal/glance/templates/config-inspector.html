@@ -15,7 +15,7 @@
         {{ if .Editor }}data-config-editor="{{ .App.Config.Server.BaseURL }}/api/config-inspector/editor"{{ end }}>
         <header class="widget-content widget-content-frame inspector-header">
             <div>
-                <a class="color-primary" href="{{ .App.Config.Server.BaseURL }}/">Back to dashboard</a>
+                <a class="color-primary" href="{{ .ReturnURL }}">Back to dashboard</a>
                 <h1 class="size-h1 color-highlight">{{ if .Editor }}Edit configuration{{ else }}Configuration inspector{{ end }}</h1>
             </div>
             <div class="inspector-actions">
@@ -102,7 +102,7 @@
                     <div class="inspector-panel-body" data-inspector-outline></div>
                 </nav>
                 {{ if not .Editor }}<section id="inspector-layout-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="layout" aria-labelledby="inspector-layout-title">
-                    <h2 class="inspector-panel-title" id="inspector-layout-title">Page layout</h2>
+                    <h2 class="inspector-panel-title" id="inspector-layout-title" tabindex="-1">Page layout</h2>
                     <div class="inspector-panel-body" data-inspector-layout></div>
                 </section>{{ end }}
                 <section id="inspector-properties-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="properties" aria-labelledby="inspector-properties-title">

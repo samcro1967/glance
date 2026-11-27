@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createInspectorEditor, editorFieldKey, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
+import { collectionItemName, createInspectorEditor, editorFieldKey, settingsCollections, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
 
 test('settings group by authoritative metadata or the nested property path', () => {
     const fields = [
@@ -12,6 +12,34 @@ test('settings group by authoritative metadata or the nested property path', () 
     assert.deepEqual([...settingsGroups(fields)].map(([group, rows]) => [group, rows.map(row => row.name)]), [
         ['Layout', ['center-vertically', 'width']], ['Timezones 2', ['label']], ['', ['Light']],
     ]);
+});
+
+test('collection items keep configured and default controls, nested lists, and actions together', () => {
+    const fields = [
+        { property: 'title', value: 'Tech Links' },
+        { property: 'groups[1].links[5].url', value: 'https://example.org' },
+        { property: 'groups[1].links[5].title', value: 'ChatGPT' },
+        { property: 'groups[1].links[1].same-tab', state: 'default' },
+        { property: 'groups[1].links[5].same-tab', state: 'default' },
+        { property: 'groups[1].links[5].remove-item', kind: 'action' },
+        { property: 'groups[1].links.append-collection', kind: 'add-widget' },
+        { property: 'groups[1].title', value: 'Documentation' },
+        { property: 'groups[2].links.append-collection', kind: 'add-widget' },
+    ];
+    const model = settingsCollections(fields);
+    assert.deepEqual(model.fields, [fields[0]]);
+    const groups = model.collections.get('groups');
+    const group = groups.items.get(1);
+    const links = group.collections.get('groups[1].links');
+    const item = links.items.get(5);
+    assert.equal(collectionItemName(group), 'Documentation');
+    assert.equal(collectionItemName(item), 'ChatGPT');
+    assert.equal(collectionItemName(links.items.get(1)), undefined);
+    assert.deepEqual(item.fields, [fields[1], fields[2], fields[4], fields[5]]);
+    assert.deepEqual(links.actions, [fields[6]]);
+    assert.equal(groups.items.get(2).collections.get('groups[2].links').items.size, 0);
+    assert.deepEqual(settingsGroups(item.fields, item.path + '.').get('').map(row => row.name),
+        ['url', 'title', 'same-tab', 'remove-item']);
 });
 
 const view = {
@@ -148,11 +176,16 @@ test('generated creation preserves explicit default values and omission', async 
     const required = form.children.find(child => child.tag === 'label');
     required.children[0].value = 'https://example.org/guide';
     const optional = form.children.find(child => child.tag === 'details');
+    const hideHeader = optional.children.find(child => child.tag === 'label' && child.textContent === 'hide header').children[0];
+    assert.deepEqual(hideHeader.children.map(option => [option.value, option.textContent]),
+        [['', 'Use default'], ['true', 'Enabled'], ['false', 'Disabled']]);
+    assert.equal(hideHeader.value, '');
+    hideHeader.value = 'false';
     for (const row of optional.children.filter(child => child.tag === 'div')) {
         const [label, includeLabel] = row.children;
         const input = label.children[0];
         const include = includeLabel.children[0];
-        if (['hide header', 'count', 'icon'].includes(label.textContent)) include.checked = true;
+        if (['count', 'icon'].includes(label.textContent)) include.checked = true;
         if (label.textContent === 'count') input.valueAsNumber = 0;
         if (label.textContent === 'title') {
             input.value = 'An optional title';
@@ -328,7 +361,7 @@ test('named settings creation requires a selected property and preserves explici
     assert.equal(find('library').open, true);
     const contents = form.children.find(child => child.tag === 'fieldset').children[1];
     const row = contents.children.find(child => child.tag === 'details').children[1];
-    row.children[1].children[0].checked = true;
+    row.children[0].value = 'false';
     await form.dispatch('submit');
     await find('apply').dispatch('click');
     await find('review-submit').dispatch('click');

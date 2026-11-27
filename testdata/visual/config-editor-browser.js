@@ -145,6 +145,17 @@ async function writer(browser, directory, mobile) {
                 : page.getByRole("button", { name: "Switch dashboard", exact: true }).press("Enter"),
         ]);
         assert.ok((await refreshedCapability.json()).writable > 0);
+        const menu = mobile ? page.locator('.mobile-navigation-actions')
+            : page.locator('.dashboard-switcher-menu').filter({ visible: true });
+        assert.equal(await menu.getByRole('link', { name: 'Edit config', exact: true }).count(), 1);
+        const returnPage = await context.newPage();
+        try {
+            assert.equal((await returnPage.goto(base + workspace + '?dashboard=1&page=1')).status(), 200);
+            await returnPage.getByRole('link', { name: 'Back to dashboard', exact: true }).click();
+            await returnPage.waitForURL(base + '/workbench/second-fixture');
+        } finally {
+            await returnPage.close();
+        }
         assert.equal((await page.goto(base + workspace)).status(), 200);
         const center = page.getByRole('checkbox', { name: 'Center vertically', exact: true });
         const width = page.getByRole('combobox', { name: 'Width', exact: true });
@@ -207,11 +218,14 @@ async function writer(browser, directory, mobile) {
         assert.equal(await pagePicker.inputValue(), pageOption);
         await openProperties(page, mobile);
         await screenshot(page, mobile ? 'editor-mobile.png' : 'editor-desktop.png');
-        assert.equal(await apply.isDisabled(), true);
+        const actionBar = page.locator('[data-inspector-edit-bar]');
+        assert.equal(await actionBar.isVisible(), !mobile);
+        assert.equal(await actionBar.locator('[data-inspector-apply]').isDisabled(), true);
         const initialCenter = await center.isChecked();
         assert.equal(await width.inputValue(), 'default');
         assert.deepEqual(await width.locator('option').allTextContents(), ['Default', 'Slim', 'Wide']);
         await center.setChecked(!initialCenter);
+        await actionBar.waitFor({ state: 'visible' });
         assert.match(await message.innerText(), /1 change staged/);
         if (!mobile) {
             await Promise.all([
@@ -360,6 +374,12 @@ async function propertyLifecycle(browser, directory) {
         await (await treeAdd(page, 'Daily clocks, stack', 'Add widget')).click();
         const library = page.getByRole('dialog', { name: 'Widget library' });
         const search = library.getByRole('searchbox', { name: 'Search widgets' });
+        await page.setViewportSize({ width: 320, height: 740 });
+        const libraryList = library.locator('.inspector-library-list');
+        assert.equal(await libraryList.evaluate(list => getComputedStyle(list).gridTemplateColumns.split(' ').length), 2);
+        await library.getByRole('button', { name: 'Environment', exact: true }).waitFor();
+        await screenshot(page, 'widget-library-narrow.png');
+        await page.setViewportSize({ width: 1366, height: 900 });
         await search.fill('no such widget');
         await library.getByText('No matching widgets.').waitFor();
         await search.fill('clock');
@@ -479,7 +499,11 @@ async function microWidgetLifecycle(browser, directory) {
         await library.getByLabel('url (required)', { exact: true }).fill('https://example.org/guide');
         await library.getByText('Optional settings', { exact: true }).tap();
         await library.getByLabel('icon', { exact: true }).fill('auto-invert di:glance.png');
-        await library.getByLabel('Set same tab', { exact: true }).check();
+        const sameTab = library.getByRole('combobox', { name: 'same tab', exact: true });
+        assert.equal(await sameTab.inputValue(), '');
+        await sameTab.selectOption('true');
+        await sameTab.selectOption('');
+        await sameTab.selectOption('false');
         await library.getByRole('button', { name: 'Stage creation', exact: true }).tap();
         await apply();
         assert.equal(await fs.readFile(root, 'utf8'), before.replace(
@@ -527,21 +551,33 @@ async function configurationStructure(browser, directory) {
         const widgets = page.getByRole('dialog', { name: 'Widget library' });
         await widgets.getByRole('searchbox').fill('clock');
         await widgets.getByRole('button', { name: 'Clock', exact: true }).click();
+        await widgets.getByRole('button', { name: 'Back to types', exact: true }).click();
+        await widgets.getByText('Search widgets', { exact: true }).waitFor();
+        await widgets.getByRole('searchbox', { name: 'Search widgets', exact: true }).waitFor();
+        await widgets.getByRole('button', { name: 'Clock', exact: true }).click();
         await widgets.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await page.locator('[data-inspector-edit-status]').getByText(
+            'Add widget staged. Apply or discard it to make other edits.').waitFor();
         await page.getByRole('button', { name: 'Discard', exact: true }).click();
         assert.equal(await fs.readFile(root, 'utf8'), initial);
-        await page.getByRole('button', { name: 'Groups 1 · Links · Add item', exact: true }).click();
-        const creation = page.getByRole('dialog', { name: 'Groups 1 · Links · Add item' });
+        await page.getByRole('region', { name: 'Links', exact: true }).getByRole('button', { name: 'Add link', exact: true }).click();
+        const creation = page.getByRole('dialog', { name: 'Add link' });
         const stage = creation.getByRole('button', { name: 'Stage creation' });
         await stage.click();
         await creation.getByLabel('url (required)', { exact: true }).fill('https://example.org/guide');
+        await creation.getByText('Optional settings', { exact: true }).click();
+        await creation.getByLabel('title', { exact: true }).fill('ChatGPT');
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
             await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, 'desktop-structured-creation.png') });
         }
         await stage.click();
+        await review.click();
+        const linkReview = page.getByRole('dialog', { name: 'Review changes' });
+        await linkReview.getByText('ChatGPT', { exact: true }).waitFor();
+        await linkReview.getByRole('button', { name: 'Back to settings', exact: true }).click();
         await apply();
         const created = initial.replace('links: [] # keep while editing',
-            'links:  # keep while editing\n                  - url: "https://example.org/guide"');
+            'links:  # keep while editing\n                  - title: "ChatGPT"\n                    url: "https://example.org/guide"');
         assert.equal(await fs.readFile(root, 'utf8'), created);
 
         await selectItem(page, 'Second fixture');
@@ -590,6 +626,10 @@ async function configurationStructure(browser, directory) {
         await apply();
         await selectEditorContext(page, pages, { label: 'Editor fixture' });
         await (await openManagement(page, 'page')).getByRole('button', { name: 'Remove from dashboard', exact: true }).click();
+        await review.click();
+        const membershipReview = page.getByRole('dialog', { name: 'Review changes' });
+        await membershipReview.getByText('Remove Editor fixture from Operations. The page definition will be kept.', { exact: true }).waitFor();
+        await membershipReview.getByRole('button', { name: 'Back to settings', exact: true }).click();
         await apply();
         // A second writer cleans up after the first writer's receipt limit.
         await signIn(context, 'fixture-writer');
@@ -643,6 +683,99 @@ async function configurationStructure(browser, directory) {
     }
 }
 
+async function collectionWorkspace(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    for (const mobile of [false, true]) {
+        const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+            hasTouch: mobile, ignoreHTTPSErrors: true });
+        try {
+            await signIn(context, 'fixture-writer');
+            const page = await context.newPage();
+            await page.goto(base + workspace);
+            await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
+            await selectItem(page, 'Project bookmarks, bookmarks', ['Second fixture', 'Column 1 · full']);
+            const links = page.getByRole('region', { name: 'Links', exact: true });
+            const item = links.locator('details').filter({ has: page.locator('summary').filter({ hasText: /^ChatGPT$/ }) });
+            const summary = links.getByText('ChatGPT', { exact: true });
+            const sameTab = item.getByLabel('Same tab', { exact: true });
+            await summary.click();
+            for (const name of ['Title', 'URL', 'Icon', 'Description', 'Hide arrow', 'Same tab']) {
+                await item.getByLabel(name, { exact: true }).waitFor();
+            }
+            assert.equal(await item.getByLabel('Title', { exact: true }).inputValue(), 'ChatGPT');
+            assert.deepEqual(await item.locator('dt').allTextContents(),
+                ['Title', 'URL', 'Icon', 'Description', 'Hide arrow', 'Same tab']);
+            const sameTabRow = item.locator('.inspector-property').filter({
+                has: page.getByLabel('Same tab', { exact: true }),
+            });
+            assert.equal(await sameTabRow.getByText('Use default', { exact: true }).isVisible(), true);
+            assert.equal(await page.getByText(/Groups \d+ · Links \d+/).count(), 0);
+            await screenshot(page, mobile ? 'mobile-bookmark-item.png' : 'desktop-bookmark-item.png');
+            const url = item.getByRole('textbox', { name: 'URL', exact: true });
+            await item.getByRole('button', { name: 'Use default for URL' }).click();
+            const keepOverride = item.getByRole('button', { name: 'Keep override for URL' });
+            assert.equal(await keepOverride.evaluate(button => document.activeElement === button), true);
+            await url.fill('https://example.org/alternate');
+            await url.press('Tab');
+            await item.getByRole('button', { name: 'Use default for URL' }).waitFor();
+            await page.getByRole('button', { name: 'Discard', exact: true }).click();
+            if (!mobile) {
+                await page.setViewportSize({ width: 1440, height: 650 });
+                const more = page.getByText(/^Show all settings \(/);
+                await more.click();
+                await page.evaluate(async () => {
+                    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                });
+                const positions = await page.evaluate(() => {
+                    const bar = document.querySelector('[data-inspector-edit-bar]').getBoundingClientRect();
+                    const tree = document.querySelector('#inspector-structure-panel').getBoundingClientRect();
+                    return { scrollY, barBottom: bar.bottom, treeTop: tree.top, treeBottom: tree.bottom, height: innerHeight };
+                });
+                assert.ok(positions.scrollY > 0 && positions.treeTop >= positions.barBottom &&
+                    positions.treeBottom <= positions.height + 1, JSON.stringify(positions));
+                await more.click();
+                await page.setViewportSize({ width: 1440, height: 900 });
+            }
+            await sameTab.check();
+            assert.equal(await sameTabRow.getByText('Enabled', { exact: true }).isVisible(), true);
+            const review = page.getByRole('button', { name: 'Review & apply', exact: true });
+            const apply = async () => {
+                const [response] = await Promise.all([
+                    page.waitForResponse(response => response.url() === base + transactions && response.request().method() === 'POST'),
+                    submitReview(page, review),
+                ]);
+                assert.equal((await response.json()).outcome, 'activated');
+                await page.getByText('Changes applied.', { exact: true }).waitFor();
+            };
+            if (mobile) {
+                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+                const bounds = await review.boundingBox();
+                assert.ok(bounds?.y >= 0 && bounds.y + bounds.height <= 844);
+                await page.getByRole('button', { name: 'Back to configuration tree', exact: true }).click();
+                assert.equal(await page.getByRole('tree', { name: 'Configuration structure' }).isVisible(), true);
+                await page.getByRole('button', { name: 'Discard', exact: true }).click();
+            } else {
+                await apply();
+                await sameTab.waitFor();
+                assert.equal(await sameTab.isChecked(), true);
+                await page.waitForFunction(() => document.activeElement?.textContent === 'ChatGPT');
+                assert.equal(await fs.readFile(root, 'utf8'), original.replace('- title: "ChatGPT"\n',
+                    '- title: "ChatGPT"\n                    same-tab: true\n'));
+                await item.getByRole('button', { name: 'Use default for Same tab', exact: true }).click();
+                await apply();
+                await sameTab.waitFor();
+                assert.equal(await sameTab.isChecked(), false);
+            }
+            assert.equal(await fs.readFile(root, 'utf8'), original);
+        } finally {
+            await context.close();
+        }
+    }
+    console.log('Named bookmark settings stay together on desktop and mobile, with selection and YAML preserved.');
+}
+
 async function main() {
     if (process.argv[2] === '--production-derived') {
         await require('./config-editor-acceptance.js').run({ chromium, signIn, openManagement, submitReview });
@@ -692,6 +825,7 @@ async function main() {
         await pageOrder(browser, directory);
         await microWidgetLifecycle(browser, directory);
         await configurationStructure(browser, directory);
+        await collectionWorkspace(browser, directory);
         const reader = await browser.newContext({ ignoreHTTPSErrors: true });
         try {
             await signIn(reader, 'fixture-reader');

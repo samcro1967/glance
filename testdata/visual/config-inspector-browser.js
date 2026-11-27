@@ -85,7 +85,7 @@ async function inspect(browser, viewport, light, output) {
         await checkVisibleMenu(menu);
         assert.equal(await entry.filter({ visible: true }).count(), 1);
         await menu.getByRole('link', { name: 'Inspect config', exact: true }).click();
-        await page.waitForURL(base + workspace);
+        await page.waitForURL(base + workspace + '?dashboard=0&page=0');
         await page.getByRole('status').filter({ hasText: 'Read-only snapshot of the accepted configuration.' }).waitFor();
         assert.equal(await page.locator('html').getAttribute('data-scheme'), light ? 'light' : 'dark');
         await page.getByLabel('Dashboard', { exact: true }).selectOption({ label: 'Workbench' });
@@ -142,9 +142,23 @@ async function inspect(browser, viewport, light, output) {
             }
         }
         await tree.getByRole('treeitem', { name: 'Include relationships', exact: true }).click();
-        if (mobile) await page.getByRole('button', { name: 'Layout', exact: true }).tap();
+        if (mobile) {
+            const includes = page.getByRole('button', { name: 'Includes', exact: true });
+            assert.equal(await includes.getAttribute('aria-pressed'), 'true');
+            assert.equal(await page.locator('#inspector-layout-title').evaluate(node => node === document.activeElement), true);
+        }
         assert.match(await layout.innerText(), /Definition/);
         assert.doesNotMatch(await layout.innerText(), /(?:^|\s)\/[^\s]/);
+        for (const [name, panel, content] of [
+            ['Configuration diagnostics', 'Diagnostics', /No configuration diagnostics\./],
+            ['Widget types and properties', 'Widget reference', /Widget type/],
+        ]) {
+            if (mobile) await page.getByRole('button', { name: 'Structure', exact: true }).tap();
+            await tree.getByRole('treeitem', { name, exact: true }).click();
+            if (mobile) assert.equal(await page.getByRole('button', { name: panel, exact: true }).getAttribute('aria-pressed'), 'true');
+            assert.match(await layout.innerText(), content);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        }
         if (mobile) await page.getByRole('button', { name: 'Structure', exact: true }).tap();
         await tree.getByRole('treeitem', { name: 'Footer left', exact: true }).click();
         if (mobile) await page.getByRole('button', { name: 'Layout', exact: true }).tap();
@@ -187,6 +201,10 @@ async function inspect(browser, viewport, light, output) {
         assert.equal(await tree.count(), 0);
         assert.equal(await layout.locator('[data-layout-key]').count(), 0);
         assert.deepEqual(errors, []);
+        await page.unroute('**' + snapshot);
+        await page.goto(base + workspace + '?dashboard=1&page=1');
+        await page.getByRole('link', { name: 'Back to dashboard', exact: true }).click();
+        await page.waitForURL(base + '/workbench/tools');
     } finally {
         await context.close();
     }

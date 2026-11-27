@@ -5,11 +5,11 @@ export function isStructuralField(field) {
     return ['action', 'add-widget', 'add-item', 'move-column'].includes(field?.kind);
 }
 
-export function settingsGroups(fields) {
+export function settingsGroups(fields, parentPath = '') {
     const groups = new Map();
     for (const field of fields) {
-        const path = field.property.split('.');
-        if (field.scope === 'global' && path.length > 1) {
+        const path = field.property.slice(parentPath.length).split('.');
+        if (!parentPath && field.scope === 'global' && path.length > 1) {
             path.shift();
             if (field.property.startsWith('theme.presets.')) path.shift();
         }
@@ -20,6 +20,49 @@ export function settingsGroups(fields) {
         groups.get(group).push({ field, name });
     }
     return groups;
+}
+
+// Keep the canonical property path for controls and use its indexed segments
+// only to organise the form. Every field and action belongs to one item or list.
+export function settingsCollections(fields) {
+    const root = { fields: [], collections: new Map() };
+    const collectionAt = (parent, path, name) => {
+        if (!parent.collections.has(path)) {
+            parent.collections.set(path, { name, actions: [], items: new Map() });
+        }
+        return parent.collections.get(path);
+    };
+    for (const field of fields) {
+        const segments = field.property.split('.');
+        const name = segments.pop();
+        let parent = root;
+        let path = '';
+        for (const segment of segments) {
+            const prefix = path ? path + '.' : '';
+            path = prefix + segment;
+            const indexed = /^(.+)\[(\d+)\]$/.exec(segment);
+            if (!indexed) continue;
+            const [, collectionName, index] = indexed;
+            const collection = collectionAt(parent, prefix + collectionName, collectionName);
+            if (!collection.items.has(Number(index))) {
+                collection.items.set(Number(index), { path, fields: [], collections: new Map() });
+            }
+            parent = collection.items.get(Number(index));
+        }
+        if (segments.length && isStructuralField(field) && ['append-collection', 'reset-collection'].includes(name)) {
+            collectionAt(parent, path, segments.at(-1)).actions.push(field);
+        } else {
+            parent.fields.push(field);
+        }
+    }
+    return root;
+}
+
+export function collectionItemName(item) {
+    for (const key of ['title', 'name', 'label', 'timezone', 'value']) {
+        const field = item.fields.find(field => field.property === item.path + '.' + key);
+        if (typeof field?.value === 'string' && field.value.trim()) return field.value.trim();
+    }
 }
 
 // The inspector projection retains all page/column/widget indexes and flattens
@@ -143,6 +186,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         limits.textContent = limits.hidden ? '' :
             'Editing options are incomplete because this configuration context reached an editor enumeration limit. Shown controls are available. Other controls may not have been checked.';
         bar.hidden = !loading && !editable && !pending && !blocked && !message;
+        bar.dataset.idle = String(!draft.size && !loading && !busy && !pending && !blocked && !message);
         apply.hidden = discard.hidden = !editable;
         check.hidden = !pending || Boolean(blocked);
         apply.disabled = discard.disabled = loading || busy || !draft.size;
@@ -155,9 +199,13 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 ((stagedAction || input.dataset.editorAction === 'true' || draft.size === maxOperations) &&
                     draft.size > 0 && !draft.has(input.dataset.editorHandle));
         }
-        status.textContent = loading ? 'Loading editing controls…' : message || (draft.size
-            ? draft.size + (draft.size === 1 ? ' change staged' : ' changes staged') + ' in one file.'
-            : '');
+        const staged = draft.values().next().value;
+        const draftStatus = !staged ? (message ? '' : 'No staged changes.')
+            : stagedAction ? staged.label + ' staged. Apply or discard it to make other edits.'
+                : draft.size === maxOperations ? draft.size + ' changes staged. Apply or discard to stage more.'
+                : draft.size + (draft.size === 1 ? ' change staged. Additional edits must be in the same file.'
+                    : ' changes staged. Additional edits must be in the same file.');
+        status.textContent = loading ? 'Loading editing controls…' : [message, editable && draftStatus].filter(Boolean).join(' ');
     }
 
     function clearCapability() {
@@ -315,14 +363,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         return fieldsByNode.get(key) ?? [];
     }
 
-    function control(key, label, property, create, context, compact = false) {
+    function control(key, label, property, create, context, compact = false, dashboardLabel) {
         const field = fields.get(key + ':' + property);
         if (!capability || loading || blocked || pending || !field) return undefined;
         const row = create('label', undefined, 'inspector-edit-field');
         const proposed = draft.get(field.handle);
         const value = proposed?.value ?? field.value;
         const kind = fieldKind(field);
-        const stage = change => draft.set(field.handle, { field, label, context: context ?? selectionLabel?.(field), ...change });
+        const stage = change => draft.set(field.handle, { field, label, context: context ?? selectionLabel?.(field), dashboardLabel, ...change });
         if (field.kind === 'add-widget') {
             const trigger = create('button');
             const showChoice = staged => {
@@ -391,11 +439,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         input.dataset.editorHandle = field.handle;
         input.dataset.editorFile = field.file;
         if (isStructuralField(field)) input.dataset.editorAction = 'true';
-        if (kind === 'boolean') {
+        const booleanState = kind === 'boolean' ? create('span') : undefined;
+        if (booleanState) {
+            const usingDefault = proposed?.reset || (!proposed && field.state === 'default');
             input.type = 'checkbox';
-            input.checked = value === true;
-            input.indeterminate = value === null;
-            row.append(input, create('span', 'Enabled'));
+            input.checked = !proposed?.reset && value === true;
+            input.indeterminate = value === null || Boolean(proposed?.reset);
+            booleanState.textContent = usingDefault ? 'Use default' : input.checked ? 'Enabled' : 'Disabled';
+            row.append(input, booleanState);
         } else if (kind === 'enum') {
             if (isStructuralField(field) || value === null) {
                 const placeholder = create('option', label);
@@ -422,6 +473,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             if (field.kind === 'add-item') input.placeholder = label;
             row.append(input);
         }
+        const reset = field.canReset ? create('button') : undefined;
+        const labelReset = () => {
+            const removing = draft.get(field.handle)?.reset;
+            reset.textContent = removing ? 'Keep override' : 'Use default';
+            reset.setAttribute('aria-label', reset.textContent + ' for ' + label);
+        };
         input.addEventListener(field.kind === 'add-item' ? 'input' : 'change', () => {
             const numeric = kind === 'integer' || kind === 'decimal';
             const next = kind === 'boolean' ? input.checked : numeric ? input.valueAsNumber : input.value;
@@ -433,22 +490,27 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             }
             if (next === field.value && field.state !== 'default') draft.delete(field.handle);
             else stage({ value: next });
+            if (booleanState) booleanState.textContent = input.checked ? 'Enabled' : 'Disabled';
+            if (reset) labelReset();
             message = '';
             update();
         });
-        if (!field.canReset) return row;
+        if (!reset) return row;
         const wrapper = create('div', undefined, 'inspector-edit-property');
-        const reset = create('button', proposed?.reset ? 'Keep override' : 'Use default');
         reset.type = 'button';
         reset.dataset.editorHandle = field.handle;
         reset.dataset.editorFile = field.file;
-        reset.setAttribute('aria-label', (proposed?.reset ? 'Keep override for ' : 'Use default for ') + label);
+        reset.dataset.editorReset = '';
+        labelReset();
         reset.addEventListener('click', () => {
-            if (proposed?.reset) draft.delete(field.handle);
+            const removing = draft.get(field.handle)?.reset;
+            if (removing) draft.delete(field.handle);
             else stage({ reset: true });
-            message = proposed?.reset ? '' : 'Override will be removed on Apply.';
+            message = removing ? '' : 'Override will be removed on Apply.';
             render();
             update();
+            [...find('content').querySelectorAll('[data-editor-reset]')]
+                .find(button => button.dataset.editorHandle === field.handle)?.focus();
         });
         wrapper.append(row, reset);
         return wrapper;
@@ -557,7 +619,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             const back = create('button', 'Back to types');
             back.type = 'button';
             back.addEventListener('click', () => {
-                librarySearch.hidden = false;
+                find('library-search-label').hidden = librarySearch.hidden = false;
                 populateLibrary();
                 librarySearch.focus();
             });
@@ -701,9 +763,16 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 continue;
             }
             const label = create('label', labelText);
-            const input = create(field.options?.length ? 'select' : 'input');
+            const optionalBoolean = field.kind === 'boolean' && !field.required;
+            const input = create(field.options?.length || optionalBoolean ? 'select' : 'input');
             input.required = field.required && field.kind !== 'boolean';
-            if (field.options?.length) {
+            if (optionalBoolean) {
+                for (const [value, text] of [['', 'Use default'], ['true', 'Enabled'], ['false', 'Disabled']]) {
+                    const option = create('option', text);
+                    option.value = value;
+                    input.append(option);
+                }
+            } else if (field.options?.length) {
                 if (!field.options.includes(field.default)) input.append(create('option'));
                 for (const value of field.options) {
                     const option = create('option', value);
@@ -720,16 +789,19 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 input.type = field.kind === 'url' ? 'url' : 'text';
                 input.maxLength = 160;
             }
-            if (input.type !== 'checkbox') input.value = field.default ?? '';
+            if (input.type !== 'checkbox') input.value = optionalBoolean ? '' : field.default ?? '';
             label.append(input);
-            let include;
+            let included;
             if (field.required) {
                 container.append(label);
                 firstRequired ??= input;
+            } else if (optionalBoolean) {
+                optional.append(label);
+                included = () => input.value !== '';
             } else {
                 const row = create('div', undefined, 'inspector-creation-option');
-                const includeLabel = create('label', 'Set');
-                include = create('input');
+                const includeLabel = create('label', 'Override', 'inspector-creation-override');
+                const include = create('input');
                 include.type = 'checkbox';
                 include.checked = false;
                 include.setAttribute('aria-label', 'Set ' + field.name.replaceAll('-', ' '));
@@ -744,8 +816,10 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 });
                 row.append(label, includeLabel);
                 optional.append(row);
+                included = () => include.checked;
             }
-            fields.push({ field, include, collect() {
+            fields.push({ field, included, collect() {
+                if (optionalBoolean) return input.value === 'true';
                 const current = input.type === 'checkbox' ? input.checked : input.value;
                 const value = input.type === 'number' ? input.valueAsNumber : current;
                 if (input.type === 'number' && !Number.isFinite(value)) {
@@ -759,8 +833,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         return { firstRequired, unavailable, collect() {
             if (unavailable) return null;
             const values = [];
-            for (const { field, include, collect } of fields) {
-                if (!field.required && !include?.checked) continue;
+            for (const { field, include, included, collect } of fields) {
+                if (!field.required && !(included ? included() : include?.checked)) continue;
                 const value = collect();
                 if (value === null) return null;
                 values.push(field.name, value);
@@ -770,9 +844,18 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function reviewValue(value) {
-        if (Array.isArray(value) && value[0] === 'item' && value[1] === 'name') return String(value[2]);
-        if (Array.isArray(value)) return value[0].replaceAll('-', ' ') +
-            (value.length > 1 ? ' with ' + (value.length - 1) / 2 + ' configured settings' : '');
+        if (Array.isArray(value)) {
+            if (value[0] === 'item') {
+                for (const key of ['title', 'name', 'url']) {
+                    const index = value.findIndex((part, i) => i % 2 === 1 && part === key);
+                    const label = index < 0 ? undefined : value[index + 1];
+                    if (typeof label === 'string' && label.trim()) return label.trim();
+                }
+            }
+            const count = (value.length - 1) / 2;
+            return value[0].replaceAll('-', ' ') + (count ? ' with ' + count +
+                (count === 1 ? ' configured setting' : ' configured settings') : '');
+        }
         if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
         return value === null || value === '' ? 'Not set' : String(value);
     }
@@ -782,7 +865,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const list = find('review-list');
         list.replaceChildren();
         const impacts = [];
-        for (const { field, label, context, value, reset } of draft.values()) {
+        for (const { field, label, context, dashboardLabel, value, reset } of draft.values()) {
             const row = create('li');
             row.append(create('strong', [context, label].filter(Boolean).join(' · ')));
             const description = reset ? 'Use default'
@@ -792,10 +875,18 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     ' → ' + reviewValue(value);
             row.append(create('span', description));
             list.append(row);
-            if (field.property.startsWith('remove-') || field.property.endsWith('.remove-item') || field.property.endsWith('.reset-collection') || field.property.endsWith('.remove-named-entry')) {
+            if (field.property === 'remove-from-dashboard') {
+                impacts.push('Remove ' + (context || 'this page') + ' from ' + (dashboardLabel || 'this dashboard') + '. The page definition will be kept.');
+            } else if (field.property === 'remove-page') {
+                impacts.push('Delete ' + (context || 'this page') + ' and its dashboard references.');
+            } else if (field.property === 'remove-dashboard') {
+                impacts.push('Remove ' + (context || 'this dashboard') + '. Its page definitions will be kept.');
+            } else if (field.property.endsWith('.reset-collection')) {
+                impacts.push('Remove the configured list and use its default.');
+            } else if (field.property.startsWith('remove-') || field.property.endsWith('.remove-item') || field.property.endsWith('.remove-named-entry')) {
                 impacts.push('Remove this item from the configuration.');
             }
-            if (field.sharedDashboards > 1) {
+            if (field.sharedDashboards > 1 && field.property !== 'remove-from-dashboard') {
                 impacts.push((context || 'This selection') + ' affects ' + field.sharedDashboards + ' dashboards.');
             }
         }

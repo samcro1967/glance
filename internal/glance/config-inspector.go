@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -180,9 +181,10 @@ func (a *application) handleConfigInspectorWorkspace(w http.ResponseWriter, r *h
 	data := struct {
 		App                         *application
 		Theme                       *themeProperties
+		ReturnURL                   string
 		Editor                      bool
 		EditorRequiresSecureRequest bool
-	}{App: a, Theme: &theme}
+	}{App: a, Theme: &theme, ReturnURL: a.configInspectorReturnURL(r)}
 	session, authenticated := a.resolveAuthenticatedSession(r, time.Now())
 	if authenticated && a.canWriteConfig(session) {
 		data.Editor = a.configEditor != nil && a.acceptsConfigEditorRequest(r, false)
@@ -195,6 +197,26 @@ func (a *application) handleConfigInspectorWorkspace(w http.ResponseWriter, r *h
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(response.Bytes())
+}
+
+func (a *application) configInspectorReturnURL(r *http.Request) string {
+	base := a.Config.Server.BaseURL
+	query := r.URL.Query()
+	dashboardIndex, dashboardErr := strconv.Atoi(query.Get("dashboard"))
+	pageIndex, pageErr := strconv.Atoi(query.Get("page"))
+	if dashboardErr != nil || pageErr != nil || dashboardIndex < 0 || dashboardIndex >= len(a.dashboards) ||
+		pageIndex < 0 || pageIndex >= len(a.Config.Pages) {
+		return base + "/"
+	}
+	dashboard := a.dashboards[dashboardIndex]
+	page := &a.Config.Pages[pageIndex]
+	if !slices.Contains(dashboard.Pages, page) {
+		return base + "/"
+	}
+	if dashboard != a.defaultDashboard {
+		base += "/" + dashboard.Slug
+	}
+	return base + "/" + page.Slug
 }
 
 func (a *application) canOfferConfigEditor(r *http.Request, session authenticatedSession) bool {

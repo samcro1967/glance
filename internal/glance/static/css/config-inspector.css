@@ -186,18 +186,40 @@
 }
 
 .inspector-creation-form label {
+    display: grid;
+    gap: 0.3rem;
+    min-inline-size: 0;
+    margin-block: 0.5rem;
+}
+
+.inspector-creation-form label :is(input:not([type="checkbox"]), select) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0.4rem 0.55rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    background: var(--color-background);
+}
+
+.inspector-creation-form label:has(> input[type="checkbox"]) {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-block: 0.5rem;
+    gap: 0.55rem;
 }
 
 .inspector-creation-option {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
+    align-items: end;
     gap: 0.6rem;
+}
+
+.inspector-creation-form .inspector-creation-override {
+    min-block-size: 2.5em;
+}
+
+.inspector-creation-form .inspector-creation-override input {
+    margin-inline-end: 0.1rem;
 }
 
 .inspector-creation-group {
@@ -259,6 +281,10 @@
     position: sticky;
     inset-block-start: 0;
     z-index: 2;
+}
+
+.inspector-main[data-config-editor] :is([data-panel-name], #inspector-selection, [data-tree-key], summary, input, select, button) {
+    scroll-margin-block-start: calc(var(--inspector-edit-bar-height, 0px) + 0.75rem);
 }
 
 .inspector-main[data-config-editor] .inspector-control select {
@@ -560,10 +586,75 @@
     min-inline-size: 3.2rem;
 }
 
+.inspector-back-to-tree {
+    display: none;
+}
+
+.inspector-collection {
+    margin-block-start: 0.85rem;
+    min-inline-size: 0;
+}
+
+.inspector-collection-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-end: 0.35rem;
+}
+
+.inspector-collection-header h4 {
+    color: var(--color-text-highlight);
+    font-weight: 600;
+}
+
+.inspector-collection-item {
+    margin-block-start: 0.35rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+}
+
+.inspector-collection-item > summary {
+    padding: 0.55rem 0.65rem;
+    color: var(--color-text-highlight);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.inspector-collection-body {
+    padding: 0 0.65rem 0.65rem;
+}
+
+@media (max-width: 900px) {
+    .inspector-main .inspector-back-to-tree {
+        display: block;
+        min-block-size: 3.6rem;
+        margin-block: 0.55rem;
+    }
+
+    .inspector-collection-item > summary {
+        min-block-size: 3.6rem;
+    }
+}
+
 @media (min-width: 901px) {
     .inspector-main[data-config-editor] .inspector-workspace {
         grid-template-columns: minmax(18rem, 1fr) minmax(0, 2fr);
         align-items: start;
+    }
+}
+
+@media (min-width: 901px) and (min-height: 650px) {
+    .inspector-main[data-config-editor] [data-panel-name="structure"] {
+        position: sticky;
+        inset-block-start: calc(var(--inspector-edit-bar-height, 0px) + var(--widget-gap));
+        max-block-size: calc(100dvh - var(--inspector-edit-bar-height, 0px) - 2 * var(--widget-gap));
+    }
+
+    .inspector-main[data-config-editor] [data-inspector-outline] {
+        overflow: auto;
+        scrollbar-gutter: stable;
     }
 }
 
@@ -604,6 +695,24 @@
 }
 
 @media (max-width: 480px) {
+    .inspector-main[data-config-editor] .inspector-edit-bar[data-idle="true"] {
+        display: none;
+    }
+
+    .inspector-library-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .inspector-creation-option {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .inspector-creation-form .inspector-creation-override {
+        justify-self: start;
+        margin-block: 0 0.6rem;
+    }
+
     .inspector-settings-group [data-setting-kind="boolean"] {
         grid-template-columns: minmax(0, 1fr);
         row-gap: 0.25rem;
@@ -672,6 +781,24 @@
 .inspector-tree-add {
     grid-column: 4;
     grid-row: 1 / span 2;
+}
+
+.inspector-tree-add[open] {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    min-inline-size: 0;
+}
+
+.inspector-tree-add[open] > summary {
+    margin-inline-start: auto;
+    inline-size: fit-content;
+    height: auto;
+}
+
+.inspector-tree-add .inspector-management-actions {
+    position: static;
+    inline-size: auto;
+    margin-block-start: 0.3rem;
 }
 
 @media (max-width: 900px) {
