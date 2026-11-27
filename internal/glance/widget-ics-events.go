@@ -11,7 +11,7 @@ var icsEventsWidgetTemplate = mustParseTemplate("ics-events.html", "widget-base.
 type icsEventsWidget struct {
 	widgetBase `yaml:",inline"`
 
-	Sources       []icsEventSource `yaml:"sources"`
+	Sources       []icsEventSource `yaml:"sources" editor-required:"true"`
 	DaysAhead     int              `yaml:"days-ahead"`
 	Limit         int              `yaml:"limit"`
 	CollapseAfter int              `yaml:"collapse-after"`

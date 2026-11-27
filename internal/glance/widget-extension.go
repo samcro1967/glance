@@ -18,7 +18,7 @@ const extensionWidgetDefaultTitle = "Extension"
 
 type extensionWidget struct {
 	widgetBase          `yaml:",inline"`
-	URL                 string               `yaml:"url"`
+	URL                 string               `yaml:"url" editor-required:"true"`
 	FallbackContentType string               `yaml:"fallback-content-type"`
 	Parameters          queryParametersField `yaml:"parameters"`
 	Headers             map[string]string    `yaml:"headers"`

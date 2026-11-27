@@ -15,7 +15,7 @@ var environmentWidgetExpandedTemplate = mustParseTemplate("environment-expanded.
 type environmentWidget struct {
 	widgetBase     `yaml:",inline"`
 	Timeout        durationField `yaml:"timeout"`
-	Location       string        `yaml:"location"`
+	Location       string        `yaml:"location" editor-semantic:"place-name" editor-required:"true"`
 	PollenAPIKey   string        `yaml:"pollen-api-key"`
 	PollenProvider string        `yaml:"pollen-provider"`
 

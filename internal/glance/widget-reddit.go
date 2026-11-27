@@ -31,7 +31,7 @@ type redditWidget struct {
 	widgetBase          `yaml:",inline"`
 	Timeout             durationField       `yaml:"timeout"`
 	Posts               forumPostList       `yaml:"-"`
-	Subreddit           string              `yaml:"subreddit"`
+	Subreddit           string              `yaml:"subreddit" editor-required:"true"`
 	Proxy               proxyOptionsField   `yaml:"proxy"`
 	Style               string              `yaml:"style"`
 	ShowThumbnails      bool                `yaml:"show-thumbnails"`

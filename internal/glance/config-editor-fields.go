@@ -22,7 +22,7 @@ const (
 
 func configEditorGlobalProperty(key string) bool {
 	switch key {
-	case "theme", "widget-defaults", "branding":
+	case "theme", "widget-defaults", "branding", "decorations", "footer-micro-widgets":
 		return true
 	}
 	return false
@@ -85,25 +85,40 @@ func configEditorValueType(t reflect.Type) reflect.Type {
 }
 
 type configEditorScalar struct {
-	kind    string
-	group   string
-	help    string
-	options []string
-	value   any
+	kind     string
+	group    string
+	help     string
+	options  []string
+	value    any
+	required bool
 }
 
 // A type being discoverable does not establish that its value is safe to
 // disclose or change. Identity and protected subtrees use separate policy.
 func configEditorScalarField(owner reflect.Type, key string, field configPropertyField) string {
-	if field.replacement != "" || field.protected || configEditorProtectedKey(key) {
-		return ""
+	if !configEditorFieldAllowed(key, field) || owner == reflect.TypeFor[page]() && key == "name" {
+		return "" // The implicit page slug is an authorization identity.
 	}
 	t := configEditorValueType(field.typeOf)
+	switch field.semantic {
+	case "navigation-url":
+		return "url"
+	case "timezone":
+		return "timezone"
+	case "cache-schedule":
+		return "cron"
+	case "decoration-icon":
+		return "decoration-icon"
+	case "theme-background-image":
+		return "asset-image"
+	}
 	switch t {
 	case reflect.TypeFor[durationField]():
 		return "duration"
 	case reflect.TypeFor[hslColorField]():
 		return "color"
+	case reflect.TypeFor[customIconField]():
+		return "icon"
 	}
 	if t.PkgPath() != "" {
 		return "" // Named configuration types may define a different YAML grammar.
@@ -117,26 +132,85 @@ func configEditorScalarField(owner reflect.Type, key string, field configPropert
 	case reflect.Float32, reflect.Float64:
 		return "decimal"
 	case reflect.String:
-		if owner == reflect.TypeFor[page]() && key == "name" {
-			return "" // The implicit page slug is an authorization identity.
-		}
 		return "text"
 	}
 	return ""
 }
 
+// Only an explicit semantic declaration can open a protected key. Unknown
+// declarations fail closed; explicit protection and aliases always win.
+func configEditorFieldAllowed(key string, field configPropertyField) bool {
+	if field.replacement != "" || field.protected {
+		return false
+	}
+	if field.semantic != "" {
+		typ := configEditorValueType(field.typeOf)
+		switch field.semantic {
+		case "navigation-url", "timezone":
+			return !configEditorHardProtectedKey(key) && typ == reflect.TypeFor[string]()
+		case "cache-schedule":
+			return key == "cache-cron" && typ == reflect.TypeFor[string]()
+		case "decoration-icon":
+			return (key == "footer-left-icon" || key == "footer-right-icon") && typ == reflect.TypeFor[string]()
+		case "theme-background-image":
+			return key == "background-image" && typ == reflect.TypeFor[string]()
+		case "place-name":
+			// The declared location is data for a fixed geocoding provider,
+			// not a filesystem location or a configurable request destination.
+			return key == "location" && typ == reflect.TypeFor[string]()
+		case "display-flag":
+			return (key == "hide-location" || key == "search") && typ == reflect.TypeFor[bool]()
+		case "settings-container":
+			// These are typed presentation properties, not HTTP headers or
+			// widget lists. Child fields still use their own policy.
+			return typ.Kind() == reflect.Struct && typ.PkgPath() == reflect.TypeFor[themeProperties]().PkgPath() &&
+				(typ == reflect.TypeFor[themeHeaderProperties]() || typ == reflect.TypeFor[themeSurfaceProperties]() || typ == reflect.TypeFor[themeWidgetHeaderProperties]())
+		case "presentation-kind":
+			return key == "type" && typ == reflect.TypeFor[string]() && len(field.choices) != 0
+		case "named-settings":
+			_, ok := configEditorNamedSettingsType(typ)
+			return ok
+		default:
+			return false
+		}
+	}
+	return !configEditorProtectedKey(key)
+}
+
+// Structural removal may use the same literal-link policy, but not an
+// expanded environment value, ambiguous scalar or unrelated server endpoint.
+func configEditorLiteralNavigationField(key string, field configPropertyField, node *yaml.Node) bool {
+	return field.semantic == "navigation-url" && configEditorFieldAllowed(key, field) &&
+		inspectorScalarCandidate(node) && node.Anchor == "" && node.ShortTag() == "!!str" && configEditorSafeNavigationURL(node.Value)
+}
+
 func configEditorProtectedKey(key string) bool {
+	if configEditorHardProtectedKey(key) || key == "link" || key == "symbol-link" {
+		return true
+	}
+	for _, part := range strings.Split(key, "-") {
+		if part == "url" || part == "endpoint" {
+			return true
+		}
+	}
+	return false
+}
+
+// These keys cannot be opened by navigation metadata. Keep identity,
+// credentials, executable configuration and other broad safety exclusions
+// separate from the URL/link-name exclusion that semantic metadata replaces.
+func configEditorHardProtectedKey(key string) bool {
 	switch key {
 	case "type", "slug", "widgets", "head-widgets", "bottom-widgets", "columns", "presets",
-		"username", "id", "method", "provider", "link", "query", "search", "server", "service",
-		"target", "symbol-link", "archive-url", "cache-cron", "storage":
+		"username", "id", "method", "provider", "query", "search", "server", "service",
+		"target", "archive-url", "cache-cron", "storage":
 		return true
 	}
 	for _, part := range strings.Split(key, "-") {
 		switch part {
-		case "secret", "token", "password", "key", "credential", "credentials", "auth", "proxy", "file",
-			"url", "endpoint", "path", "host", "insecure", "command", "template", "html", "playwright",
-			"validation", "browser", "cookie", "location", "content", "script", "permissions",
+		case "secret", "secrets", "token", "tokens", "password", "passwords", "key", "keys", "credential", "credentials", "auth", "proxy", "file",
+			"path", "host", "insecure", "command", "template", "html", "playwright",
+			"validation", "browser", "cookie", "cookies", "location", "content", "script", "permissions",
 			"user", "id", "account", "tls", "cert", "certificate":
 			return true
 		case "header", "headers":
@@ -150,6 +224,9 @@ func configEditorProtectedKey(key string) bool {
 
 // Default values share the same capability names as their YAML properties.
 func configEditorDefaultFieldAllowed(parts []configEditStep, key string) bool {
+	if key == "cache-cron" {
+		key = "cache" // The canonical defaults treat either cache schedule as one capability.
+	}
 	capability := widgetCapability(key)
 	if len(parts) == 1 && parts[0].key == "global" {
 		return widgetDefaultAllowedGlobally(capability)
@@ -161,32 +238,185 @@ func configEditorDefaultFieldAllowed(parts []configEditStep, key string) bool {
 }
 
 func configEditorOptions(owner reflect.Type, key string) []string {
-	switch owner {
-	case reflect.TypeFor[page]():
-		if key == "width" || key == "desktop-navigation-width" {
-			return configEditPageWidths[:]
+	return configEditorFields()(owner)[key].choices
+}
+
+// Named settings maps expose their configured keys through the canonical map
+// type. The caller is reached only through explicitly permitted fields.
+type configEditorNamedMap interface {
+	configEditorNamedValues(func(string, reflect.Value) bool) bool
+	configEditorNamedValue(string) reflect.Value
+}
+
+func (om *orderedYAMLMap[K, V]) configEditorNamedValues(visit func(string, reflect.Value) bool) bool {
+	if reflect.TypeFor[K]() != reflect.TypeFor[string]() || configEditorValueType(reflect.TypeFor[V]()).Kind() != reflect.Struct {
+		return true
+	}
+	count := 0
+	for key, value := range om.Items() {
+		if count >= configInspectorMaxNodes {
+			return false
 		}
-	case reflect.TypeFor[clockWidget]():
-		if key == "hour-format" {
-			return []string{"12h", "24h"}
+		count++
+		name := any(key).(string)
+		if !configEditorNamedKey(name) {
+			continue
+		}
+		v := reflect.ValueOf(value)
+		if !v.IsValid() || v.Kind() == reflect.Pointer && v.IsNil() {
+			continue
+		}
+		if !visit(name, v) {
+			return false
 		}
 	}
-	return nil
+	return true
+}
+
+func (om *orderedYAMLMap[K, V]) configEditorNamedValue(name string) reflect.Value {
+	if reflect.TypeFor[K]() != reflect.TypeFor[string]() || !configEditorNamedKey(name) {
+		return reflect.Value{}
+	}
+	value, ok := om.Get(any(name).(K))
+	if !ok {
+		return reflect.Value{}
+	}
+	v := reflect.ValueOf(value)
+	if !v.IsValid() || v.Kind() == reflect.Pointer && v.IsNil() {
+		return reflect.Value{}
+	}
+	return v
+}
+
+// Only explicitly annotated fields can use this adapter. A named Go map
+// may define a custom decoder, so only ordinary maps and the established
+// ordered-map interface qualify; arbitrary map values remain opaque.
+func configEditorNamedSettingsType(typ reflect.Type) (reflect.Type, bool) {
+	typ = configEditorValueType(typ)
+	if typ.Kind() == reflect.Map && typ.PkgPath() == "" && typ.Key() == reflect.TypeFor[string]() && typ.Elem().Kind() == reflect.Struct {
+		return typ.Elem(), true
+	}
+	if typ.Kind() == reflect.Struct {
+		if named, ok := reflect.New(typ).Interface().(configPropertyMap); ok && reflect.PointerTo(typ).Implements(reflect.TypeFor[configEditorNamedMap]()) {
+			item := configEditorValueType(named.configPropertyValueType())
+			return item, item.Kind() == reflect.Struct
+		}
+	}
+	return nil, false
+}
+
+type configEditorPlainNamedMap struct{ value reflect.Value }
+
+func (named configEditorPlainNamedMap) configEditorNamedValues(visit func(string, reflect.Value) bool) bool {
+	keys := named.value.MapKeys()
+	slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
+	for _, key := range keys[:min(len(keys), configInspectorMaxNodes)] {
+		if configEditorNamedKey(key.String()) && !visit(key.String(), named.value.MapIndex(key)) {
+			return false
+		}
+	}
+	return len(keys) <= configInspectorMaxNodes
+}
+
+func (named configEditorPlainNamedMap) configEditorNamedValue(name string) reflect.Value {
+	if !configEditorNamedKey(name) {
+		return reflect.Value{}
+	}
+	return named.value.MapIndex(reflect.ValueOf(name))
+}
+
+func configEditorNamedSettingsValue(value reflect.Value) (configEditorNamedMap, reflect.Type, bool) {
+	if !value.IsValid() {
+		return nil, nil, false
+	}
+	for value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			value = reflect.Zero(value.Type().Elem())
+		} else {
+			value = value.Elem()
+		}
+	}
+	typ, ok := configEditorNamedSettingsType(value.Type())
+	if !ok {
+		return nil, nil, false
+	}
+	if value.Kind() == reflect.Map {
+		return configEditorPlainNamedMap{value}, typ, true
+	}
+	named, ok := configEditorNamedOwner(value)
+	return named, typ, ok
+}
+
+func configEditorNamedKey(name string) bool {
+	if len(name) == 0 || len(name) > 64 || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for _, ch := range name {
+		if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func configEditorNamedOwner(owner reflect.Value) (configEditorNamedMap, bool) {
+	if !owner.IsValid() || owner.Kind() != reflect.Struct || !owner.CanInterface() {
+		return nil, false
+	}
+	if !reflect.PointerTo(owner.Type()).Implements(reflect.TypeFor[configEditorNamedMap]()) {
+		return nil, false
+	}
+	copy := reflect.New(owner.Type())
+	copy.Elem().Set(owner)
+	return copy.Interface().(configEditorNamedMap), true
+}
+
+func configEditorStructValue(value reflect.Value) reflect.Value {
+	for value.IsValid() && value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			value = reflect.Zero(value.Type().Elem())
+		} else {
+			value = value.Elem()
+		}
+	}
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return reflect.Value{}
+	}
+	return value
+}
+
+func configEditorReadField(owner reflect.Value, index []int) reflect.Value {
+	for _, step := range index {
+		owner = configEditorStructValue(owner)
+		if !owner.IsValid() {
+			return reflect.Value{}
+		}
+		owner = owner.Field(step)
+	}
+	return owner
 }
 
 func visitConfigEditorScalars(owner reflect.Value, path []configEditStep, visit func([]configEditStep, string) bool, items ...func([]configEditStep, reflect.Type) bool) bool {
 	for owner.IsValid() && owner.Kind() == reflect.Pointer {
-		owner = owner.Elem()
+		if owner.IsNil() && owner.Type().Elem().Kind() != reflect.Struct {
+			return true
+		}
+		if owner.IsNil() {
+			owner = reflect.Zero(owner.Type().Elem())
+		} else {
+			owner = owner.Elem()
+		}
 	}
 	if !owner.IsValid() || len(path) >= configInspectorMaxDepth {
 		return true
 	}
+
 	switch owner.Kind() {
 	case reflect.Struct:
 		fields := configEditorFields()(owner.Type())
 		for _, key := range slices.Sorted(maps.Keys(fields)) {
 			field := fields[key]
-			if configEditorProtectedKey(key) || field.replacement != "" || field.protected {
+			if !configEditorFieldAllowed(key, field) {
 				continue
 			}
 			if configEditorScalarField(owner.Type(), key, field) != "" {
@@ -195,8 +425,28 @@ func visitConfigEditorScalars(owner reflect.Value, path []configEditStep, visit 
 				}
 				continue
 			}
-			value, err := owner.FieldByIndexErr(field.index)
-			if err == nil && !visitConfigEditorScalars(value, append(slices.Clone(path), configEditStep{key: key}), visit, items...) {
+			value := configEditorReadField(owner, field.index)
+			if field.semantic == "named-settings" {
+				named, item, ok := configEditorNamedSettingsValue(value)
+				if !ok {
+					continue
+				}
+				parts := append(slices.Clone(path), configEditStep{key: key})
+				if len(items) > 2 && !items[2](parts, item) {
+					return false
+				}
+				if !named.configEditorNamedValues(func(name string, entry reflect.Value) bool {
+					return visitConfigEditorScalars(entry, append(slices.Clone(parts), configEditStep{key: name}), visit, items...)
+				}) {
+					return false
+				}
+				continue
+			}
+			if value.IsValid() && configEditorValueType(value.Type()).Kind() == reflect.Slice && (field.semantic != "" || len(field.choices) != 0) {
+				// Item codecs must not bypass a collection-level semantic policy.
+				continue
+			}
+			if value.IsValid() && !visitConfigEditorScalars(value, append(slices.Clone(path), configEditStep{key: key}), visit, items...) {
 				return false
 			}
 		}
@@ -214,28 +464,37 @@ func visitConfigEditorScalars(owner reflect.Value, path []configEditStep, visit 
 			}
 		}
 	case reflect.Map:
-		if owner.Type().Key() == reflect.TypeFor[string]() && owner.Type().Elem().Kind() == reflect.Struct {
-			keys := owner.MapKeys()
-			slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
-			for _, entry := range keys[:min(len(keys), configInspectorMaxNodes)] {
-				key := entry.String()
-				// Map paths are data. Do not project arbitrary key names.
-				if _, supported := widgetRegistry[key]; !supported {
-					continue
+		if owner.Type() == reflect.TypeFor[map[string]widgetDefaultValues]() {
+			// Registered defaults are optional named mappings. Reflect a zero
+			// owner for an absent key without materializing it in configuration.
+			for _, key := range slices.Sorted(maps.Keys(widgetRegistry)) {
+				value := owner.MapIndex(reflect.ValueOf(key))
+				if !value.IsValid() {
+					value = reflect.Zero(owner.Type().Elem())
 				}
-				if !visitConfigEditorScalars(owner.MapIndex(entry), append(slices.Clone(path), configEditStep{key: key}), visit, items...) {
+				if !visitConfigEditorScalars(value, append(slices.Clone(path), configEditStep{key: key}), visit, items...) {
 					return false
 				}
 			}
+			return true
 		}
+
 	}
 	return true
 }
 
 func configEditorReflectOwner(owner reflect.Value, parts []configEditStep) reflect.Value {
+	namedSettings := false
 	for _, part := range parts {
 		for owner.IsValid() && owner.Kind() == reflect.Pointer {
-			owner = owner.Elem()
+			if owner.IsNil() && owner.Type().Elem().Kind() != reflect.Struct {
+				return reflect.Value{}
+			}
+			if owner.IsNil() {
+				owner = reflect.Zero(owner.Type().Elem())
+			} else {
+				owner = owner.Elem()
+			}
 		}
 		if !owner.IsValid() {
 			return reflect.Value{}
@@ -247,32 +506,42 @@ func configEditorReflectOwner(owner reflect.Value, parts []configEditStep) refle
 			owner = owner.Index(part.index)
 			continue
 		}
-		if owner.Kind() == reflect.Map && owner.Type().Key() == reflect.TypeFor[string]() && owner.Type().Elem().Kind() == reflect.Struct {
+		if namedSettings {
+			named, _, ok := configEditorNamedSettingsValue(owner)
+			if !ok {
+				return reflect.Value{}
+			}
+			owner = named.configEditorNamedValue(part.key)
+			namedSettings = false
+			continue
+		}
+		if owner.Type() == reflect.TypeFor[map[string]widgetDefaultValues]() {
 			if _, supported := widgetRegistry[part.key]; !supported {
 				return reflect.Value{}
 			}
-			owner = owner.MapIndex(reflect.ValueOf(part.key))
+			value := owner.MapIndex(reflect.ValueOf(part.key))
+			if !value.IsValid() {
+				value = reflect.Zero(owner.Type().Elem())
+			}
+			owner = value
 			continue
 		}
-		if owner.Kind() != reflect.Struct || configEditorProtectedKey(part.key) {
+		if owner.Kind() != reflect.Struct {
 			return reflect.Value{}
 		}
 		field, found := configEditorFields()(owner.Type())[part.key]
-		if !found || field.replacement != "" || field.protected {
+		if !found || !configEditorFieldAllowed(part.key, field) {
 			return reflect.Value{}
 		}
-		next, err := owner.FieldByIndexErr(field.index)
-		if err != nil {
-			return reflect.Value{}
-		}
-		owner = next
+		namedSettings = field.semantic == "named-settings"
+		owner = configEditorReadField(owner, field.index)
 	}
 	return owner
 }
 
 func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar, bool) {
-	owner = reflect.Indirect(owner)
-	if !owner.IsValid() || owner.Kind() != reflect.Struct {
+	owner = configEditorStructValue(owner)
+	if !owner.IsValid() {
 		return configEditorScalar{}, false
 	}
 	field, ok := configEditorFields()(owner.Type())[key]
@@ -283,8 +552,8 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 	if kind == "" {
 		return configEditorScalar{}, false
 	}
-	value, err := owner.FieldByIndexErr(field.index)
-	if err != nil {
+	value := configEditorReadField(owner, field.index)
+	if !value.IsValid() {
 		return configEditorScalar{}, false
 	}
 	for value.Kind() == reflect.Pointer && !value.IsNil() {
@@ -301,6 +570,32 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 	case "color":
 		scalar.value = configEditorColorText(value.FieldByName("H").Float(), value.FieldByName("S").Float(), value.FieldByName("L").Float())
 		return scalar, true
+	case "url":
+		scalar.value = value.String()
+		return scalar, configEditorSafeNavigationURL(value.String())
+	case "timezone":
+		scalar.value = value.String()
+		return scalar, configEditorSafeTimezone(value.String())
+	case "cron":
+		scalar.value = value.String()
+		return scalar, value.String() == "" || configEditorSafeCron(value.String())
+	case "asset-image":
+		scalar.value = value.String()
+		return scalar, value.String() == "" || configEditorSafeAssetImage(value.String())
+	case "decoration-icon":
+		scalar.value = value.String()
+		return scalar, configEditorSafeDecorationIcon(value.String())
+	case "icon":
+		text := value.FieldByName("configuredText").String()
+		if !configEditorSafeIcon(text) {
+			return configEditorScalar{}, false
+		}
+		decoded := newCustomIconField(text)
+		if string(decoded.URL) != value.FieldByName("URL").String() || decoded.AutoInvert != value.FieldByName("AutoInvert").Bool() {
+			return configEditorScalar{}, false
+		}
+		scalar.value = text
+		return scalar, true
 	}
 	switch value.Kind() {
 	case reflect.Bool:
@@ -309,7 +604,10 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 		text := value.String()
 		if len(scalar.options) > 0 {
 			if text == "" {
-				text = scalar.options[0]
+				text = field.choiceDefault
+				if text == "" {
+					return scalar, true
+				}
 			}
 			if !slices.Contains(scalar.options, text) {
 				return configEditorScalar{}, false
@@ -339,6 +637,53 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 	return scalar, true
 }
 
+// Zone names are validated by the same standard-library decoder used by
+// clocks. Allow IANA names, not arbitrary filesystem paths or expressions.
+func configEditorSafeTimezone(value string) bool {
+	if value == "" {
+		return true
+	}
+	if len(value) > 160 {
+		return false
+	}
+	for _, segment := range strings.Split(value, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+		for _, ch := range segment {
+			if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-' || ch == '+') {
+				return false
+			}
+		}
+	}
+	_, err := time.LoadLocation(value)
+	return err == nil
+}
+
+// Cache schedules are data, not executable cron commands. Bound the input
+// and delegate the actual grammar (including descriptor policy) to Glance's
+// canonical parser. No scheduler is started by a fresh widget base.
+func configEditorSafeCron(text string) bool {
+	if len(text) == 0 || len(text) > 160 {
+		return false
+	}
+	for _, ch := range text {
+		if !(ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || strings.ContainsRune(" */-,?@", ch)) {
+			return false
+		}
+	}
+	var base widgetBase
+	return base.withCacheCron(text) == nil
+}
+
+func configEditorSafeAssetImage(text string) bool {
+	return len(text) <= 160 && validateThemeBackgroundImage("background-image", text) == nil
+}
+
+func configEditorSafeDecorationIcon(text string) bool {
+	return configEditorSafeIcon(text) && validateDecorationIcon(text) == nil
+}
+
 func configEditorSafeText(text string) bool {
 	return len(text) <= 160 && !strings.Contains(text, "${") && !strings.ContainsAny(text, "\x00/\\@=:\r\n\t<>")
 }
@@ -361,6 +706,20 @@ func configEditorColorText(h, s, l float64) string {
 }
 
 func configEditorText(kind, value string) (string, bool) {
+	switch kind {
+	case "url":
+		return value, configEditorSafeNavigationURL(value)
+	case "icon":
+		return value, configEditorSafeIcon(value)
+	case "timezone":
+		return value, configEditorSafeTimezone(value)
+	case "cron":
+		return value, configEditorSafeCron(value)
+	case "decoration-icon":
+		return value, configEditorSafeDecorationIcon(value)
+	case "asset-image":
+		return value, configEditorSafeAssetImage(value)
+	}
 	if !configEditorSafeText(value) {
 		return "", false
 	}
@@ -386,6 +745,9 @@ func (s configEditorScalar) encode(value any, style yaml.Style) (string, bool) {
 	case bool:
 		return strconv.FormatBool(requested), s.kind == "boolean"
 	case string:
+		if s.required && requested == "" {
+			return "", false
+		}
 		if _, valid := configEditorText(s.kind, requested); !valid {
 			return "", false
 		}
@@ -400,7 +762,14 @@ func (s configEditorScalar) encode(value any, style yaml.Style) (string, bool) {
 			return string(encoded), err == nil
 		case 0:
 			if len(s.options) > 0 {
-				return requested, true
+				// Choice metadata is not a YAML escaping rule. Preserve the
+				// old plain style only when it decodes to the exact string.
+				var node yaml.Node
+				if yaml.Unmarshal([]byte(requested), &node) == nil && len(node.Content) == 1 &&
+					node.Content[0].Kind == yaml.ScalarNode && node.Content[0].ShortTag() == "!!str" &&
+					node.Content[0].Value == requested {
+					return requested, true
+				}
 			}
 			encoded, err := json.Marshal(requested)
 			return string(encoded), err == nil

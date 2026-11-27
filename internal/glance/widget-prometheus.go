@@ -27,9 +27,9 @@ var prometheusWidgetExpandedTemplate = mustParseTemplate("prometheus-expanded.ht
 type prometheusWidget struct {
 	widgetBase `yaml:",inline"`
 
-	Server         string            `yaml:"server"`
-	Query          string            `yaml:"query"`
-	Link           string            `yaml:"link"`
+	Server         string            `yaml:"server" editor-required:"true"`
+	Query          string            `yaml:"query" editor-required:"true"`
+	Link           string            `yaml:"link" editor-semantic:"navigation-url"`
 	Range          durationField     `yaml:"range"`
 	Step           durationField     `yaml:"step"`
 	Headers        map[string]string `yaml:"headers"`

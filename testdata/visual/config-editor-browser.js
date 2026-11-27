@@ -7,11 +7,19 @@ const http = require('node:http');
 const https = require('node:https');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { stageNamedClock } = require('./config-editor-acceptance.js');
 
 const base = 'https://localhost:18443';
 const workspace = '/api/config-inspector/workspace';
 const snapshot = '/api/config-inspector/snapshot';
 const transactions = '/api/config-inspector/editor/transactions';
+const isCapabilityResponse = response => new URL(response.url()).pathname === '/api/config-inspector/editor' && response.request().method() === 'GET';
+
+// Navigation now loads the bounded active context before its controls exist.
+async function selectEditorContext(page, picker, value) {
+    await picker.selectOption(value);
+    await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
+}
 
 async function startProxy(directory) {
     const server = https.createServer({
@@ -111,7 +119,7 @@ async function writer(browser, directory, mobile) {
         const editorResponses = [];
         page.on('pageerror', error => errors.push(error.message));
         page.on('response', response => {
-            if (response.url() === base + '/api/config-inspector/editor') editorResponses.push(response.status());
+            if (isCapabilityResponse(response)) editorResponses.push(response.status());
         });
         // Shorten the first summary lifetime to exercise expiry in both menus.
         const availability = base + "/api/config-inspector/editor/availability";
@@ -184,9 +192,9 @@ async function writer(browser, directory, mobile) {
         assert.deepEqual(await pagePicker.locator('option').allTextContents(), ['Editor fixture', 'Second fixture']);
         assert.equal(await navigation.getByRole('combobox').count(), 2);
         assert.equal(await page.locator('[data-inspector-layout]').count(), 0);
-        await configuration.selectOption({ label: 'Workbench' });
+        await selectEditorContext(page, configuration, { label: 'Workbench' });
         assert.deepEqual(await pagePicker.locator('option').allTextContents(), ['Second fixture']);
-        await configuration.selectOption('global');
+        await selectEditorContext(page, configuration, 'global');
         assert.equal(await pagePicker.isVisible(), false);
         assert.equal(await navigation.getByRole('combobox').count(), 1);
         const tree = page.getByRole('tree', { name: 'Configuration structure' });
@@ -195,7 +203,7 @@ async function writer(browser, directory, mobile) {
         await selectItem(page, 'Global theme');
         await settings.getByRole('checkbox', { name: 'Light', exact: true }).waitFor();
         if (!mobile) await screenshot(page, 'editor-global.png');
-        await configuration.selectOption({ label: 'Default' });
+        await selectEditorContext(page, configuration, { label: 'Default' });
         assert.equal(await pagePicker.inputValue(), pageOption);
         await openProperties(page, mobile);
         await screenshot(page, mobile ? 'editor-mobile.png' : 'editor-desktop.png');
@@ -215,7 +223,7 @@ async function writer(browser, directory, mobile) {
             ]);
             assert.match(await message.innerText(), /1 change staged/);
         }
-        await configuration.selectOption('global');
+        await selectEditorContext(page, configuration, 'global');
         assert.equal(await pagePicker.isVisible(), false);
         await selectItem(page, 'Footer right');
         await page.getByRole('heading', { name: 'Footer right', exact: true }).waitFor();
@@ -223,7 +231,7 @@ async function writer(browser, directory, mobile) {
         assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).isDisabled(), true);
         await selectItem(page, 'Include relationships');
         await page.getByRole('heading', { name: 'Include relationships', exact: true }).waitFor();
-        await configuration.selectOption({ label: 'Default' });
+        await selectEditorContext(page, configuration, { label: 'Default' });
         await openProperties(page, mobile);
         assert.equal(await pagePicker.inputValue(), pageOption);
         assert.equal(await center.isChecked(), !initialCenter);
@@ -428,15 +436,16 @@ async function microWidgetLifecycle(browser, directory) {
             ]);
             assert.equal((await result.json()).outcome, 'activated');
         };
-        const chooseClock = async row => {
+        const chooseClock = async (row, title) => {
             await (await treeAdd(page, row, 'Add micro-widget')).tap();
             assert.equal(await library.getByRole('button', { name: 'Analog clock', exact: true }).count(), 0);
             await library.getByRole('button', { name: 'Clock', exact: true }).tap();
-            await library.getByRole('button', { name: 'Stage creation', exact: true }).tap();
+            if (title) await stageNamedClock(library, title);
+            else await library.getByRole('button', { name: 'Stage creation', exact: true }).tap();
         };
         const root = path.join(directory, 'config/glance.yml');
         const original = await fs.readFile(root, 'utf8');
-        await configuration.selectOption('global');
+        await selectEditorContext(page, configuration, 'global');
         await selectItem(page, 'Footer left');
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
             await (await treeAdd(page, 'Footer left', 'Add micro-widget')).waitFor();
@@ -452,22 +461,30 @@ async function microWidgetLifecycle(browser, directory) {
         await apply();
         assert.equal(await fs.readFile(root, 'utf8'), footer.replace('    - type: clock\n      position: 1\n', '    []\n'));
         await selectItem(page, 'Footer left');
-        await chooseClock('Footer left');
+        const beforeDiscard = await fs.readFile(root, 'utf8');
+        await chooseClock('Footer left', 'Discarded fixture clock');
         await page.getByRole('button', { name: 'Discard', exact: true }).tap();
-
         const before = await fs.readFile(root, 'utf8');
-        await configuration.selectOption({ label: 'Default' });
-        await page.getByRole('combobox', { name: 'Page', exact: true }).selectOption({ label: 'Second fixture' });
+        assert.equal(before, beforeDiscard);
+        await selectEditorContext(page, configuration, { label: 'Default' });
+        await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
         await selectItem(page, 'status-bar', ['Second fixture', 'Head widgets']);
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
             await (await treeAdd(page, 'status-bar', 'Add micro-widget')).waitFor();
             await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, 'mobile-status-bar.png') });
         }
-        await chooseClock('status-bar');
+        await (await treeAdd(page, 'status-bar', 'Add micro-widget')).tap();
+        await library.getByRole('button', { name: 'Link', exact: true }).tap();
+        await library.getByLabel('title (required)', { exact: true }).fill('Fixture link');
+        await library.getByLabel('url (required)', { exact: true }).fill('https://example.org/guide');
+        await library.getByText('Optional settings', { exact: true }).tap();
+        await library.getByLabel('icon', { exact: true }).fill('auto-invert di:glance.png');
+        await library.getByLabel('Set same tab', { exact: true }).check();
+        await library.getByRole('button', { name: 'Stage creation', exact: true }).tap();
         await apply();
         assert.equal(await fs.readFile(root, 'utf8'), before.replace(
             'type: status-bar\n        widgets:\n          - type: clock',
-            'type: status-bar\n        widgets:\n          - type: clock\n          - type: clock',
+            'type: status-bar\n        widgets:\n          - type: clock\n          - type: link\n            icon: "auto-invert di:glance.png"\n            same-tab: false\n            title: "Fixture link"\n            url: "https://example.org/guide"',
         ));
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         console.log('Mobile footer and status bar controls applied source-preserving micro-widget changes.');
@@ -502,7 +519,7 @@ async function configurationStructure(browser, directory) {
             await dialog.getByRole('button', { name: button.startsWith('Rename ') ? 'Stage rename' : 'Stage creation', exact: true }).click();
             await apply();
         };
-        await pages.selectOption({ label: 'Second fixture' });
+        await selectEditorContext(page, pages, { label: 'Second fixture' });
         await selectItem(page, 'Project bookmarks, bookmarks', ['Second fixture', 'Column 1 · full']);
         await screenshot(page, 'editor-widget.png');
         const column = await treeAdd(page, 'Column 1 · full', 'Add widget');
@@ -531,7 +548,7 @@ async function configurationStructure(browser, directory) {
         await openManagement(page, 'page');
         await screenshot(page, 'page-management.png');
         await createNamed('page', 'Add page', 'Ops notes');
-        await pages.selectOption({ label: 'Ops notes' });
+        await selectEditorContext(page, pages, { label: 'Ops notes' });
         await createNamed('page', 'Rename page', 'Operations notes');
         assert.equal(await pages.locator('option:checked').textContent(), 'Operations notes');
         assert.match(await fs.readFile(root, 'utf8'), /slug: "ops-notes"/);
@@ -545,21 +562,21 @@ async function configurationStructure(browser, directory) {
         await apply();
         await selectItem(page, 'Operations notes');
         await createNamed('page', 'Duplicate page', 'Ops notes copy');
-        await pages.selectOption({ label: 'Ops notes copy' });
+        await selectEditorContext(page, pages, { label: 'Ops notes copy' });
         await (await openManagement(page, 'page')).getByRole('button', { name: 'Delete page definition', exact: true }).click();
         await apply();
-        await pages.selectOption({ label: 'Operations notes' });
+        await selectEditorContext(page, pages, { label: 'Operations notes' });
         await (await openManagement(page, 'page')).getByRole('button', { name: 'Delete page definition', exact: true }).click();
         await apply();
         const dashboards = page.getByRole('combobox', { name: 'Configuration', exact: true });
-        await pages.selectOption({ label: 'Second fixture' });
+        await selectEditorContext(page, pages, { label: 'Second fixture' });
         await selectItem(page, 'Default');
         await createNamed('dashboard', 'Add dashboard', 'Operations');
-        await dashboards.selectOption({ label: 'Operations' });
+        await selectEditorContext(page, dashboards, { label: 'Operations' });
         await openManagement(page, 'dashboard');
         await screenshot(page, 'dashboard-management.png');
         await createNamed('dashboard', 'Duplicate dashboard', 'Temporary copy');
-        await dashboards.selectOption({ label: 'Temporary copy' });
+        await selectEditorContext(page, dashboards, { label: 'Temporary copy' });
         await createNamed('dashboard', 'Rename dashboard', 'Operations copy');
         assert.equal(await dashboards.locator('option:checked').textContent(), 'Operations copy');
         await (await openManagement(page, 'dashboard')).getByRole('button', { name: 'Move dashboard up', exact: true }).click();
@@ -567,20 +584,58 @@ async function configurationStructure(browser, directory) {
         assert.equal(await dashboards.locator('option:checked').textContent(), 'Operations copy');
         await (await openManagement(page, 'dashboard')).getByRole('button', { name: 'Remove dashboard', exact: true }).click();
         await apply();
-        await dashboards.selectOption({ label: 'Operations' });
+        await selectEditorContext(page, dashboards, { label: 'Operations' });
         await selectItem(page, 'Operations');
         await (await openManagement(page, 'page')).getByRole('combobox', { name: 'Reference existing page', exact: true }).selectOption({ label: 'Editor fixture' });
         await apply();
-        await pages.selectOption({ label: 'Editor fixture' });
+        await selectEditorContext(page, pages, { label: 'Editor fixture' });
         await (await openManagement(page, 'page')).getByRole('button', { name: 'Remove from dashboard', exact: true }).click();
         await apply();
         // A second writer cleans up after the first writer's receipt limit.
         await signIn(context, 'fixture-writer');
         await page.reload();
-        await dashboards.selectOption({ label: 'Operations' });
+        await selectEditorContext(page, dashboards, { label: 'Operations' });
         await (await openManagement(page, 'dashboard')).getByRole('button', { name: 'Remove dashboard', exact: true }).click();
         await apply();
         assert.equal(await fs.readFile(root, 'utf8'), created);
+        // Exercise a real nested generated form, not just its scalar controls.
+        await selectEditorContext(page, dashboards, { label: 'Default' });
+        await selectEditorContext(page, pages, { label: 'Second fixture' });
+        await selectItem(page, 'Column 1 · full', ['Second fixture']);
+        await (await treeAdd(page, 'Column 1 · full', 'Add widget')).click();
+        await widgets.getByRole('searchbox').fill('clock');
+        await widgets.getByRole('button', { name: 'Clock', exact: true }).click();
+        await widgets.getByText('Optional settings', { exact: true }).first().click();
+        await widgets.getByLabel('Set timezones', { exact: true }).check();
+        await widgets.getByRole('button', { name: 'Add timezones item', exact: true }).click();
+        await widgets.getByLabel('timezone (required)', { exact: true }).fill('America/Chicago');
+        await widgets.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await apply();
+        const nested = await fs.readFile(root, 'utf8');
+        const clock = '          - type: clock\n            timezones:\n              - timezone: "America/Chicago"\n';
+        assert.ok(nested.includes(clock));
+        assert.equal(nested.replace(clock, ''), created);
+        // A newly created registry container must be usable without a second
+        // transaction to supply its required child widgets, and removable
+        // as one fully source-proven ordinary definition.
+        await (await treeAdd(page, 'Head widgets', 'Add widget')).click();
+        await widgets.getByRole('searchbox').fill('status bar');
+        await widgets.getByRole('button', { name: 'Status Bar', exact: true }).click();
+        await widgets.getByRole('combobox', { name: 'Widget type (required)', exact: true }).selectOption('link');
+        await widgets.getByLabel('title (required)', { exact: true }).fill('Fixture nested link');
+        await widgets.getByLabel('url (required)', { exact: true }).fill('https://example.org/guide');
+        await widgets.locator('form > details > summary').click();
+        await widgets.getByLabel('title', { exact: true }).fill('Fixture nested bar');
+        await widgets.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await apply();
+        const strip = '      - type: status-bar\n        title: "Fixture nested bar"\n        widgets:\n          - type: link\n            title: "Fixture nested link"\n            url: "https://example.org/guide"\n';
+        const withStrip = await fs.readFile(root, 'utf8');
+        assert.ok(withStrip.includes(strip));
+        assert.equal(withStrip.replace(strip, ''), nested);
+        await selectItem(page, 'Fixture nested bar, status-bar', ['Second fixture', 'Head widgets']);
+        await layout.getByRole('button', { name: 'Remove widget', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), nested);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         console.log('Desktop dashboard and page management, column edits, and Bookmark creation preserved surrounding YAML.');
     } finally {
@@ -613,7 +668,7 @@ async function main() {
                 else assert.equal(dashboardReply.status(), 503);
                 assert.ok((await page.locator('[data-check-config-editor]').allTextContents())
                     .every(label => label === 'Inspect config'));
-                const capability = page.waitForResponse(response => response.url() === base + '/api/config-inspector/editor');
+                const capability = page.waitForResponse(response => isCapabilityResponse(response));
                 assert.equal((await page.goto(base + workspace)).status(), 200);
                 const reply = await capability;
                 if (reply.ok()) assert.equal((await reply.json()).fields.length, 0);

@@ -13,7 +13,7 @@ type microDocker struct {
 	Container              string           `yaml:"container"`
 	Summary                bool             `yaml:"summary"`
 	Name                   string           `yaml:"name"`
-	URL                    string           `yaml:"url"`
+	URL                    string           `yaml:"url" editor-semantic:"navigation-url"`
 	SameTab                bool             `yaml:"same-tab"`
 	Selected               *dockerContainer `yaml:"-"`
 	OKCount                int              `yaml:"-"`

@@ -13,8 +13,8 @@ var astrologyWidgetTemplate = mustParseTemplate("astrology.html", "widget-base.h
 type astrologyWidget struct {
 	widgetBase  `yaml:",inline"`
 	At          string            `yaml:"at"`
-	Timezone    string            `yaml:"timezone"`
-	HourFormat  string            `yaml:"hour-format"`
+	Timezone    string            `yaml:"timezone" editor-semantic:"timezone"`
+	HourFormat  string            `yaml:"hour-format" config-choices:"12h,24h" config-choice-default:"12h"`
 	Sections    []string          `yaml:"sections"`
 	ShowSunMoon bool              `yaml:"-"`
 	ShowPlanets bool              `yaml:"-"`
@@ -29,7 +29,7 @@ func (widget *astrologyWidget) initialize() error {
 	if widget.HourFormat == "" {
 		widget.HourFormat = "12h"
 	}
-	if widget.HourFormat != "12h" && widget.HourFormat != "24h" {
+	if !configChoiceAllowed(widget, "hour-format", widget.HourFormat) {
 		return errors.New("hour-format must be either 12h or 24h")
 	}
 	widget.location = time.Local

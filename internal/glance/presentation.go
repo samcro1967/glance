@@ -8,21 +8,21 @@ import (
 )
 
 type presentationTableColumn struct {
-	Type     string `yaml:"type,omitempty" json:"type,omitempty"`
+	Type     string `yaml:"type,omitempty" json:"type,omitempty" editor-semantic:"presentation-kind" config-choices:"text,number,date"`
 	Priority int    `yaml:"priority,omitempty" json:"priority,omitempty"`
 }
 
 type presentationTable struct {
 	Responsive *bool                              `yaml:"responsive,omitempty" json:"responsive"`
 	Sortable   *bool                              `yaml:"sortable,omitempty" json:"sortable"`
-	Search     *bool                              `yaml:"search,omitempty" json:"search"`
+	Search     *bool                              `yaml:"search,omitempty" json:"search" editor-semantic:"display-flag"`
 	Pagination *bool                              `yaml:"pagination,omitempty" json:"pagination"`
 	PageSize   int                                `yaml:"page-size,omitempty" json:"pageSize,omitempty"`
-	Columns    map[string]presentationTableColumn `yaml:"columns,omitempty" json:"columns,omitempty"`
+	Columns    map[string]presentationTableColumn `yaml:"columns,omitempty" json:"columns,omitempty" editor-semantic:"named-settings"`
 }
 
 type presentationChart struct {
-	Type    string   `yaml:"type" json:"type"`
+	Type    string   `yaml:"type" json:"type" editor-semantic:"presentation-kind" editor-required:"true" config-choices:"line,area,bar,pie,doughnut,sparkline,gauge"`
 	Height  int      `yaml:"height,omitempty" json:"height,omitempty"`
 	Legend  *bool    `yaml:"legend,omitempty" json:"legend"`
 	Min     *float64 `yaml:"min,omitempty" json:"min,omitempty"`
@@ -68,9 +68,7 @@ func normalizePresentationTables(tables map[string]presentationTable) error {
 			if column.Priority < 0 {
 				return fmt.Errorf("table %q column %q priority cannot be negative", name, columnName)
 			}
-			switch column.Type {
-			case "", "text", "number", "date":
-			default:
+			if column.Type != "" && !configChoiceAllowed(column, "type", column.Type) {
 				return fmt.Errorf("table %q column %q has unsupported type %q", name, columnName, column.Type)
 			}
 		}
@@ -84,9 +82,7 @@ func normalizePresentationCharts(charts map[string]presentationChart) error {
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("chart configuration name cannot be empty")
 		}
-		switch chart.Type {
-		case "line", "area", "bar", "pie", "doughnut", "sparkline", "gauge":
-		default:
+		if !configChoiceAllowed(chart, "type", chart.Type) {
 			return fmt.Errorf("chart %q has unsupported type %q", name, chart.Type)
 		}
 		if chart.Height < 0 {

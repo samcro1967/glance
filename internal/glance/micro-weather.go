@@ -7,7 +7,7 @@ var microWeatherTemplate = mustParseTemplate("footer-micro-weather.html")
 type microWeather struct {
 	weatherWidget `yaml:",inline"`
 	Position      int    `yaml:"position"`
-	URL           string `yaml:"url"`
+	URL           string `yaml:"url" editor-semantic:"navigation-url"`
 	SameTab       bool   `yaml:"same-tab"`
 }
 

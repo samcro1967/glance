@@ -433,8 +433,11 @@ func eventOverlapsWindow(start, end, windowStart, windowEnd time.Time) bool {
 	return end.After(windowStart) && start.Before(windowEnd)
 }
 
+// The generated creation form requires an explicit source. Both the URL and
+// file alternatives are protected by editor policy; existing source settings
+// remain independently editable where their field policy permits.
 type icsEventSource struct {
-	URL           string            `yaml:"url"`
+	URL           string            `yaml:"url" editor-required:"true"`
 	File          string            `yaml:"file"`
 	Title         string            `yaml:"title"`
 	Timeout       durationField     `yaml:"timeout"`

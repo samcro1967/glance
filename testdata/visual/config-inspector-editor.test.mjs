@@ -23,20 +23,21 @@ const nestedField = {
     kind: 'boolean', value: false, handle: 'clock-handle', file: 'clock-file',
 };
 
-function component(t, requests) {
+function component(t, requests, contextScope) {
     const elements = new Map();
     const reloads = [];
     let inputs = [];
-    const node = tag => {
+    const node = (tag, text) => {
         const handlers = new Map();
         return {
-            tag, dataset: {}, children: [], setAttribute() {}, focus() {},
+            tag, textContent: text, dataset: {}, children: [], setAttribute() {}, focus() {},
+            get childElementCount() { return this.children.length; },
             append(...children) { this.children.push(...children); },
             replaceChildren(...children) { this.children = children; },
             showModal() { this.open = true; },
             close() { this.open = false; },
             addEventListener(event, callback) { handlers.set(event, callback); },
-            dispatch(event) { return handlers.get(event)?.(); },
+            dispatch(event) { return handlers.get(event)?.({ preventDefault() {} }); },
             querySelectorAll() { return inputs; },
         };
     };
@@ -50,7 +51,7 @@ function component(t, requests) {
         return handler(url, options);
     });
     const editor = createInspectorEditor({
-        endpoint: '/editor', find, render() { inputs = []; },
+        endpoint: '/editor', find, contextScope, render() { inputs = []; },
         reload: async options => { reloads.push(options); }, focusSelection() {}, create: node,
     });
     t.after(() => editor.reset(true));
@@ -89,8 +90,17 @@ test('generic controls use capability kinds for configured and omitted values', 
         { property: 'opacity', kind: 'decimal', value: null, state: 'default', control: 'number', step: 'any' },
         { property: 'caption', kind: 'text', value: '', control: 'text' },
         { property: 'width', kind: 'text', value: 'wide', options: ['default', 'slim', 'wide'], control: 'select' },
+        { property: 'radius', kind: 'text', value: null, state: 'default', options: ['small', 'large'], control: 'select' },
+        { property: 'timezone', kind: 'timezone', value: 'America/Chicago', control: 'text' },
         { property: 'cache', kind: 'duration', value: null, state: 'default', control: 'text' },
+        { property: 'cache-cron', kind: 'cron', value: '@daily', control: 'text' },
+        { property: 'background-image', kind: 'asset-image', value: '/assets/background.png', control: 'text' },
+        { property: 'footer-left-icon', kind: 'decoration-icon', value: 'mdi:home', control: 'text' },
+        { property: 'footer-right-icon', kind: 'decoration-icon', value: null, state: 'default', control: 'text' },
         { property: 'color', kind: 'color', value: null, state: 'default', control: 'text' },
+        { property: 'icon', kind: 'icon', value: 'auto-invert di:plex.png', control: 'text' },
+        { property: 'title-url', kind: 'url', value: null, state: 'default', control: 'url' },
+        { property: 'link-url', kind: 'url', value: 'https://example.org/guide', control: 'url' },
     ];
     const fields = cases.map(entry => ({ ...rootField, ...entry, handle: entry.property }));
     const { editor, input } = component(t, [() => capability('snapshot', fields)]);
@@ -102,6 +112,232 @@ test('generic controls use capability kinds for configured and omitted values', 
         assert.equal(element.step, step, property);
     }
     assert.equal(input('page.0', 'toggle').indeterminate, true);
+    assert.equal(input('page.0', 'icon').value, 'auto-invert di:plex.png');
+    assert.equal(input('page.0', 'link-url').value, 'https://example.org/guide');
+    assert.equal(input('page.0', 'cache-cron').value, '@daily');
+    assert.equal(input('page.0', 'background-image').value, '/assets/background.png');
+});
+
+test('generated creation preserves explicit default values and omission', async t => {
+    const action = { ...rootField, property: 'append-widget', kind: 'add-widget', value: '', options: ['item'],
+        creationFields: [
+            { name: 'title', kind: 'text', default: '' },
+            { name: 'hide-header', kind: 'boolean', default: false },
+            { name: 'count', kind: 'integer', default: 0 },
+            { name: 'icon', kind: 'icon', default: '' },
+            { name: 'title-url', kind: 'url', default: '' },
+            { name: 'url', kind: 'url', required: true },
+        ],
+    };
+    const { editor, find } = component(t, [
+        () => capability('snapshot', [action]),
+        (_url, request) => {
+            const payload = JSON.parse(request.body);
+            assert.deepEqual(payload.operations, [{ handle: action.handle,
+                value: ['item', 'hide-header', false, 'count', 0, 'icon', '', 'url', 'https://example.org/guide'] }]);
+            return new Response(JSON.stringify({ outcome: 'activated', revision: 'accepted' }));
+        },
+    ]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const trigger = editor.control('page.0', 'Add item', 'append-widget', (tag, text) => ({
+        tag, textContent: text, dataset: {}, setAttribute() {},
+        addEventListener(_event, handler) { this.click = handler; },
+    }));
+    trigger.click();
+    const form = find('library-list').children[0];
+    const required = form.children.find(child => child.tag === 'label');
+    required.children[0].value = 'https://example.org/guide';
+    const optional = form.children.find(child => child.tag === 'details');
+    for (const row of optional.children.filter(child => child.tag === 'div')) {
+        const [label, includeLabel] = row.children;
+        const input = label.children[0];
+        const include = includeLabel.children[0];
+        if (['hide header', 'count', 'icon'].includes(label.textContent)) include.checked = true;
+        if (label.textContent === 'count') input.valueAsNumber = 0;
+        if (label.textContent === 'title') {
+            input.value = 'An optional title';
+            input.dispatch('input');
+            assert.equal(include.checked, true);
+            include.checked = false; // user chose to omit the changed value
+            include.dispatch('change');
+            assert.equal(input.value, '');
+        }
+    }
+    await form.dispatch('submit');
+    await find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+});
+
+test('nested creation uses typed pairs, omits disabled parents and removes collection rows', async t => {
+    const action = { ...rootField, property: 'append-widget', kind: 'add-widget', value: '', options: ['item'],
+        creationFields: [
+            { name: 'settings', kind: 'mapping', children: [{ name: 'enabled', kind: 'boolean', default: false }, { name: 'count', kind: 'integer', default: 0 }] },
+            { name: 'items', kind: 'collection', required: true, children: [{ name: 'url', kind: 'url', required: true }] },
+            { name: 'omit', kind: 'mapping', children: [{ name: 'text', kind: 'text', required: true }] },
+        ],
+    };
+    const { editor, find } = component(t, [
+        () => capability('snapshot', [action]),
+        (_url, request) => {
+            assert.deepEqual(JSON.parse(request.body).operations, [{ handle: action.handle, value: [
+                'item', 'settings', ['enabled', false, 'count', 0], 'items', [['url', 'https://example.org/guide']],
+            ] }]);
+            return new Response(JSON.stringify({ outcome: 'activated', revision: 'accepted' }));
+        },
+    ]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const trigger = editor.control('page.0', 'Add item', 'append-widget', (tag, text) => ({
+        tag, textContent: text, dataset: {}, setAttribute() {},
+        addEventListener(_event, handler) { this.click = handler; },
+    }));
+    trigger.click();
+    const form = find('library-list').children[0];
+    const required = form.children.find(child => child.tag === 'fieldset');
+    const [rows, add] = required.children[1].children;
+    rows.children[0].children[0].children[0].value = 'https://example.org/guide';
+    add.dispatch('click');
+    assert.equal(rows.children.length, 2);
+    rows.children[1].children.at(-1).dispatch('click');
+    assert.equal(rows.children.length, 1);
+    const optional = form.children.find(child => child.tag === 'details');
+    const [settings, omitted] = optional.children.filter(child => child.tag === 'div');
+    const include = settings.children[0].children[0];
+    const contents = settings.children[1].children[1];
+    assert.equal(contents.disabled, true);
+    include.checked = true;
+    include.dispatch('change');
+    assert.equal(contents.disabled, false);
+    for (const row of contents.children[0].children.filter(child => child.tag === 'div')) {
+        const [label, includeLabel] = row.children;
+        includeLabel.children[0].checked = true;
+        if (label.textContent === 'count') label.children[0].valueAsNumber = 0;
+    }
+    assert.equal(omitted.children[1].children[1].disabled, true);
+    await form.dispatch('submit');
+    await find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+});
+
+test('nested registry creation resolves child forms and submits typed entries', async t => {
+    const action = { ...rootField, property: 'append-widget', kind: 'add-widget', value: '', options: ['item'],
+        creationFields: [{ name: 'widgets', kind: 'widget-list', catalog: 'micro', options: ['clock', 'link'], required: true }],
+    };
+    const { editor, find } = component(t, [
+        () => new Response(JSON.stringify({revision: 'draft-revision', snapshotRevision: 'snapshot', csrf: 'csrf',
+            expires: new Date(Date.now() + 60_000).toISOString(), fields: [action], creation: {
+                'micro:clock': [], 'micro:link': [{ name: 'title', kind: 'text', required: true }, {name: 'url', kind: 'url', required: true}],
+            }})),
+        (_url, request) => {
+            assert.deepEqual(JSON.parse(request.body).operations, [{ handle: action.handle, value: [
+                'item', 'widgets', [['link', 'title', 'Guide', 'url', 'https://example.org/guide']],
+            ] }]);
+            return new Response(JSON.stringify({ outcome: 'activated', revision: 'accepted' }));
+        },
+    ]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const trigger = editor.control('page.0', 'Add item', 'append-widget', (tag, text) => ({
+        tag, textContent: text, dataset: {}, setAttribute() {},
+        addEventListener(_event, handler) { this.click = handler; },
+    }));
+    trigger.click();
+    const form = find('library-list').children[0];
+    const group = form.children.find(child => child.tag === 'fieldset');
+    const row = group.children[1].children[0].children[0];
+    const [label, settings] = row.children;
+    const type = label.children[0];
+    type.value = 'link';
+    type.dispatch('change');
+    settings.children[0].children[0].value = 'Guide';
+    settings.children[1].children[0].value = 'https://example.org/guide';
+    await form.dispatch('submit');
+    await find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+});
+
+test('scalar-list creation emits literal values, not nested mappings', async t => {
+    const action = { ...rootField, property: 'append-widget', kind: 'add-widget', value: '', options: ['item'],
+        creationFields: [
+            { name: 'labels', kind: 'scalar-list', required: true, children: [{ name: 'value', kind: 'text', required: true }] },
+            { name: 'flags', kind: 'scalar-list', required: true, children: [{ name: 'value', kind: 'boolean', required: true }] },
+            { name: 'counts', kind: 'scalar-list', children: [{ name: 'value', kind: 'integer', required: true }] },
+        ],
+    };
+    const { editor, find } = component(t, [
+        () => capability('snapshot', [action]),
+        (_url, request) => {
+            assert.deepEqual(JSON.parse(request.body).operations, [{handle: action.handle, value: [
+                'item', 'labels', ['true', 'null'], 'flags', [false], 'counts', [],
+            ]}]);
+            return new Response(JSON.stringify({outcome: 'activated', revision: 'accepted'}));
+        },
+    ]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const trigger = editor.control('page.0', 'Add item', 'append-widget', (tag, text) => ({
+        tag, textContent: text, dataset: {}, setAttribute() {},
+        addEventListener(_event, handler) { this.click = handler; },
+    }));
+    trigger.click();
+    const form = find('library-list').children[0];
+    const [labels, flags] = form.children.filter(child => child.tag === 'fieldset');
+    const [rows, add] = labels.children[1].children;
+    rows.children[0].children[0].children[0].value = 'true';
+    add.dispatch('click');
+    rows.children[1].children[0].children[0].value = 'null';
+    assert.equal(flags.children[1].children[0].children[0].children[0].children[0].checked, false);
+    const optional = form.children.find(child => child.tag === 'details');
+    const include = optional.children[1].children[0].children[0];
+    include.checked = true;
+    include.dispatch('change');
+    await form.dispatch('submit');
+    await find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+});
+
+test('registered numeric widget names map to the global default settings', () => {
+    const field = { scope: 'global', property: 'widget-defaults.types.2048.hide-header', kind: 'boolean', value: null, state: 'default' };
+    assert.equal(editorFieldKey(field, {global: [{scope: 'widget-defaults'}]}), 'global.0:widget-defaults.types.2048.hide-header');
+});
+
+test('named settings creation requires a selected property and preserves explicit false', async t => {
+    const action = { scope: 'global', property: 'theme.presets.add-named-entry', kind: 'add-widget', value: '',
+        handle: 'preset-add', file: 'page-file', options: ['item'], creationFields: [
+            {name: 'name', kind: 'text', required: true},
+            {name: 'settings', kind: 'mapping', required: true, nonEmpty: true, children: [
+                {name: 'light', kind: 'boolean', default: false},
+            ]},
+        ],
+    };
+    const { editor, find } = component(t, [
+        () => capability('snapshot', [action]),
+        (_url, request) => {
+            assert.deepEqual(JSON.parse(request.body).operations, [{handle: action.handle, value: [
+                'item', 'name', 'evening', 'settings', ['light', false],
+            ]}]);
+            return new Response(JSON.stringify({outcome: 'activated', revision: 'accepted'}));
+        },
+    ]);
+    await editor.snapshot({revision: 'snapshot', snapshot: {...view, global: [{scope: 'theme-presets'}]}});
+    const trigger = editor.control('global.0', 'Add preset', action.property, (tag, text) => ({
+        tag, textContent: text, dataset: {}, setAttribute() {},
+        addEventListener(_event, handler) { this.click = handler; },
+    }));
+    trigger.click();
+    const form = find('library-list').children[0];
+    form.children.find(child => child.tag === 'label').children[0].value = 'evening';
+    await form.dispatch('submit');
+    assert.equal(find('library').open, true);
+    const contents = form.children.find(child => child.tag === 'fieldset').children[1];
+    const row = contents.children.find(child => child.tag === 'details').children[1];
+    row.children[1].children[0].checked = true;
+    await form.dispatch('submit');
+    await find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+});
+
+test('configured presets have their own selection and settings group', () => {
+    const field = { scope: 'global', property: 'theme.presets.evening.header.radius', kind: 'text', value: 'small', options: ['small', 'large'] };
+    assert.equal(editorFieldKey(field, {global: [{scope: 'theme'}, {scope: 'theme-presets'}]}), 'global.1:theme.presets.evening.header.radius');
+    assert.deepEqual([...settingsGroups([field])].map(([group, rows]) => [group, rows.map(row => row.name)]), [['Evening · Header', ['radius']]]);
 });
 
 test('only the matching revision enables controls and discard releases the single-file draft', async t => {
@@ -243,4 +479,100 @@ test('enumeration limits persist independently from drafts and clear on a comple
     editor.reset();
     await editor.snapshot(current);
     assert.equal(find('edit-limits').hidden, true);
+});
+
+function scopedCapability(scope, fields, enumeration = {}) {
+    return new Response(JSON.stringify({ scope, revision: 'draft-revision', snapshotRevision: 'snapshot', csrf: 'csrf',
+        expires: new Date(Date.now() + 60_000).toISOString(), fields, enumeration }));
+}
+
+test('scoped navigation retains only staged handles and applies them from another context', async t => {
+    let scope = 'page:0:0';
+    const globalField = { ...rootField, scope: 'global', property: 'theme.light', handle: 'theme-handle', file: 'page-file' };
+    const snapshot = { ...view, global: [{ scope: 'theme' }] };
+    const verify = (url, options, expected, retained) => {
+        assert.equal(new URL(url, 'https://editor.example').searchParams.get('scope'), expected);
+        assert.equal(options.headers['X-Glance-Config-Retain'], retained);
+        if (retained) assert.equal(options.headers['X-Glance-Config-Base'], 'draft-revision');
+    };
+    const { editor, find, input, reloads } = component(t, [
+        (url, options) => { verify(url, options, 'page:0:0'); return scopedCapability('page:0:0', [rootField, nestedField], { fieldLimit: true }); },
+        (url, options) => { verify(url, options, 'global', 'page-handle'); return scopedCapability('global', [globalField]); },
+        (url, options) => { verify(url, options, 'page:0:0', 'page-handle,theme-handle'); return scopedCapability('page:0:0', [rootField]); },
+        (url, options) => { verify(url, options, 'global', 'page-handle,theme-handle'); return scopedCapability('global', [globalField]); },
+        (_url, options) => {
+            assert.deepEqual(JSON.parse(options.body).operations, [{ handle: 'page-handle', value: true }, { handle: 'theme-handle', value: true }]);
+            assert.equal(JSON.parse(options.body).baseRevision, 'draft-revision');
+            return new Response(JSON.stringify({ outcome: 'activated', revision: 'accepted' }));
+        },
+    ], () => scope);
+    await editor.snapshot({ revision: 'snapshot', snapshot });
+    assert.equal(editor.enumerationIncomplete(), true);
+    const center = input('page.0', 'center-vertically');
+    center.checked = true; center.dispatch('change');
+    scope = 'global';
+    const loading = editor.navigate();
+    assert.equal(find('apply').disabled, true);
+    assert.equal(input('page.0', 'center-vertically'), undefined);
+    await loading;
+    assert.equal(editor.enumerationIncomplete(), false);
+    const light = input('global.0', 'theme.light');
+    light.checked = true; light.dispatch('change');
+    scope = 'page:0:0'; await editor.navigate();
+    assert.equal(input('page.0', 'center-vertically').checked, true);
+    scope = 'global'; await editor.navigate();
+    assert.equal(input('global.0', 'theme.light').checked, true);
+    assert.match(find('edit-status').textContent, /2 changes staged/);
+    await find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+    assert.equal(reloads[0].preserveRevision, 'accepted');
+});
+
+test('rapid context switches are serialized and render only the final scope', async t => {
+    let scope = 'page:0:0', release;
+    const held = new Promise(resolve => { release = resolve; });
+    const { editor, find, input } = component(t, [
+        () => scopedCapability('page:0:0', [rootField]),
+        async () => { await held; return scopedCapability('global', []); },
+        (url, options) => {
+            assert.equal(new URL(url, 'https://editor.example').searchParams.get('scope'), 'page:0:0');
+            assert.equal(options.headers['X-Glance-Config-Base'], 'draft-revision');
+            return scopedCapability('page:0:0', [rootField]);
+        },
+    ], () => scope);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    scope = 'global'; const first = editor.navigate();
+    scope = 'page:0:0'; const second = editor.navigate();
+    assert.equal(first, second);
+    assert.equal(find('mode').textContent, 'Loading');
+    release(); await second;
+    assert.equal(find('mode').dataset.editorScope, 'page:0:0');
+    assert.ok(input('page.0', 'center-vertically'));
+});
+
+test('scope conflict clears the draft and refuses to use old handles', async t => {
+    let scope = 'page:0:0';
+    const { editor, find, input } = component(t, [
+        () => scopedCapability('page:0:0', [rootField]),
+        () => new Response(JSON.stringify({ outcome: 'conflict' }), { status: 409 }),
+    ], () => scope);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const center = input('page.0', 'center-vertically');
+    center.checked = true; center.dispatch('change');
+    scope = 'global'; await editor.navigate();
+    assert.equal(editor.blocksRefresh(), false);
+    assert.equal(find('apply').disabled, true);
+    assert.match(find('edit-status').textContent, /Staged changes were discarded/);
+    assert.equal(input('page.0', 'center-vertically'), undefined);
+});
+
+test('global decoration collections and footer capacity retain distinct editor coordinates', () => {
+    const snapshot = { ...view, global: [{ scope: 'decorations' }, { scope: 'footer-micro-widgets' }, { scope: 'footer-left' }] };
+    for (const [property, kind, value, key] of [
+        ['decorations.schedule[1].light-colors.append-collection', 'add-widget', '', 'global.0'],
+        ['decorations.schedule[1].start', 'text', '12-01', 'global.0'],
+        ['footer-micro-widgets.max-per-side', 'integer', 5, 'global.1'],
+    ]) {
+        assert.equal(editorFieldKey({ scope: 'global', property, kind, value, options: kind === 'add-widget' ? ['item'] : undefined }, snapshot), key + ':' + property);
+    }
 });

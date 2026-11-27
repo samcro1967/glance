@@ -80,7 +80,7 @@ func editorTestCookie(t *testing.T, editor *configEditor, username string, now t
 	return token
 }
 
-func configEditorTestRequest(handler http.Handler, method, path, token, csrf, body string) *httptest.ResponseRecorder {
+func configEditorTestRequest(handler http.Handler, method, path, token, csrf, body string, headers ...string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, "https://editor.example"+path, strings.NewReader(body))
 	if token != "" {
 		request.AddCookie(&http.Cookie{Name: AUTH_SESSION_COOKIE_NAME, Value: token})
@@ -89,6 +89,9 @@ func configEditorTestRequest(handler http.Handler, method, path, token, csrf, bo
 		request.Header.Set("Origin", "https://editor.example")
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-Glance-Config-CSRF", csrf)
+	}
+	for i := 0; i < len(headers); i += 2 {
+		request.Header.Add(headers[i], headers[i+1])
 	}
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -103,6 +106,25 @@ func requestTestEditorCapability(t *testing.T, handler http.Handler, token strin
 		t.Fatalf("unexpected editor capability: %d", response.Code)
 	}
 	return capability
+}
+
+// Resolve the exact direct page field, independent of capability ordering.
+// Optional parent mappings can introduce global and nested controls before it.
+func requireTestEditorPageField(t *testing.T, capability configEditorCapability, page int, property string) configEditorField {
+	t.Helper()
+	var result configEditorField
+	for _, field := range capability.Fields {
+		if field.Page == page && field.Scope == "" && field.Region == "" && len(field.Widgets) == 0 && field.Property == property {
+			if result.Handle != "" {
+				t.Fatalf("duplicate page capability for %s", property)
+			}
+			result = field
+		}
+	}
+	if result.Handle == "" {
+		t.Fatalf("missing direct page capability for %s", property)
+	}
+	return result
 }
 
 func TestConfigEditorMenuAvailabilityAndWriterOnlyConfiguration(t *testing.T) {
@@ -198,12 +220,13 @@ func TestConfigEditorHTTPPublishesOnceAndReplaysByOwner(t *testing.T) {
 		}
 	}
 	capability := requestTestEditorCapability(t, handler, writer)
-	if capability.Fields[0].Property != "center-vertically" || capability.Fields[0].Value != false || capability.SnapshotRevision == "" {
+	field := requireTestEditorPageField(t, capability, 0, "center-vertically")
+	if field.Kind != "boolean" || field.State != "configured" || field.Value != false || capability.SnapshotRevision == "" {
 		t.Fatal("capability did not describe the explicit current property")
 	}
 	const requestID = "opaque-client-request-id"
 	body := fmt.Sprintf(`{"requestId":%q,"baseRevision":%q,"operations":[{"handle":%q,"value":true}]}`,
-		requestID, capability.Revision, capability.Fields[0].Handle)
+		requestID, capability.Revision, field.Handle)
 	path := configEditorPath + "/transactions"
 	if response := configEditorTestRequest(handler, http.MethodPost, path, writer, "wrong", body); response.Code != 403 {
 		t.Fatalf("invalid CSRF token returned %d", response.Code)
@@ -264,7 +287,7 @@ func TestConfigEditorHTTPRechecksQueuedWriterGrantsAndStaleFiles(t *testing.T) {
 	handler := editor.server.handler
 	capability := requestTestEditorCapability(t, handler, writer)
 	body := fmt.Sprintf(`{"requestId":"independent-request","baseRevision":%q,"operations":[{"handle":%q,"value":true}]}`,
-		capability.Revision, capability.Fields[0].Handle)
+		capability.Revision, requireTestEditorPageField(t, capability, 0, "center-vertically").Handle)
 	path := configEditorPath + "/transactions"
 	if err := os.WriteFile(root, []byte("# new comment\n"+source), 0o600); err != nil {
 		t.Fatal(err)
@@ -330,6 +353,114 @@ func TestConfigEditorHTTPStatusWhileGenerationIsLocked(t *testing.T) {
 	}
 }
 
+func requestTestScopedCapability(t *testing.T, handler http.Handler, token, scope, base string, retain ...string) configEditorCapability {
+	t.Helper()
+	var headers []string
+	if base != "" {
+		headers = append(headers, "X-Glance-Config-Base", base)
+	}
+	if len(retain) != 0 {
+		headers = append(headers, "X-Glance-Config-Retain", strings.Join(retain, ","))
+	}
+	response := configEditorTestRequest(handler, http.MethodGet, configEditorPath+"?scope="+scope, token, "", "", headers...)
+	var capability configEditorCapability
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &capability) != nil || capability.Scope != scope {
+		t.Fatalf("scope %s returned status %d or incorrect response", scope, response.Code)
+	}
+	return capability
+}
+
+func TestConfigEditorScopedCapabilitiesRetainAndActivate(t *testing.T) {
+	editor, root, source := configEditorHTTPFixtureWithContent(t, "theme:\n  light: false # preserve theme\npages:\n  - name: First\n    center-vertically: false # first\n    width: default # keep\n    columns: [{size: full}]\n  - name: Second\n    center-vertically: false # second\n    columns: [{size: full}]\ndashboards:\n  Default: [first]\n  Office: [second]\n")
+	handler := editor.server.handler
+	now := time.Now()
+	writer := editorTestCookie(t, editor, "writer", now)
+	second := editorTestCookie(t, editor, "second", now)
+	reader := editorTestCookie(t, editor, "reader", now)
+	first := requestTestScopedCapability(t, handler, writer, "page:0:0", "")
+	field := requireTestEditorPageField(t, first, 0, "center-vertically")
+	other := requireTestEditorPageField(t, first, 0, "width")
+	for _, f := range first.Fields {
+		if f.Scope == configEditorGlobalScope || f.Scope == configEditorFooterScope || f.Page != 0 || f.Dashboard != nil && *f.Dashboard != 0 {
+			t.Fatal("page response included an unrelated context")
+		}
+	}
+	for _, tc := range []struct {
+		token, query string
+		headers      []string
+		code         int
+	}{
+		{reader, "scope=page:0:0", nil, 403},
+		{writer, "scope=page:1:0", nil, 400},
+		{writer, "scope=page:0:99", nil, 400},
+		{writer, "scope=global&scope=page:0:0", nil, 400},
+		{writer, "scope=global&unknown=x", nil, 400},
+		{writer, "scope=global", []string{"X-Glance-Config-Retain", field.Handle}, 400},
+		{writer, "scope=global", []string{"X-Glance-Config-Base", first.Revision, "X-Glance-Config-Retain", field.Handle + "," + field.Handle}, 400},
+		{second, "scope=global", []string{"X-Glance-Config-Base", first.Revision, "X-Glance-Config-Retain", field.Handle}, 409},
+	} {
+		response := configEditorTestRequest(handler, http.MethodGet, configEditorPath+"?"+tc.query, tc.token, "", "", tc.headers...)
+		if response.Code != tc.code {
+			t.Fatalf("invalid scoped request returned %d, want %d", response.Code, tc.code)
+		}
+	}
+	global := requestTestScopedCapability(t, handler, writer, "global", first.Revision, field.Handle)
+	var theme configEditorField
+	for _, f := range global.Fields {
+		if f.Scope != configEditorGlobalScope && f.Scope != configEditorFooterScope {
+			t.Fatal("global response included page fields")
+		}
+		if f.Scope == configEditorGlobalScope && f.Property == "theme.light" {
+			theme = f
+		}
+	}
+	if global.Revision != first.Revision || global.CSRF != first.CSRF || !global.Expires.Equal(first.Expires) || theme.Handle == "" || theme.File != field.File {
+		t.Fatal("scope switch changed the draft identity, expiry, or file group")
+	}
+	actor := editor.fingerprint("actor:"+string([]byte{byte(authMethodLocal)}), "writer")
+	if context := editor.contexts[actor]; len(context.handles) != len(global.Fields)+1 {
+		t.Fatal("context retained more than the active scope and draft")
+	}
+	evicted := configEditorTestRequest(handler, http.MethodGet, configEditorPath+"?scope=page:1:1", writer, "", "",
+		"X-Glance-Config-Base", first.Revision, "X-Glance-Config-Retain", other.Handle)
+	if evicted.Code != 409 {
+		t.Fatal("an evicted handle could be retained")
+	}
+	// Applying an evicted handle is rejected without consuming the draft.
+	evictedBody := fmt.Sprintf(`{"requestId":"evicted-handle-test","baseRevision":%q,"operations":[{"handle":%q,"value":"wide"}]}`, first.Revision, other.Handle)
+	if response := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", writer, first.CSRF, evictedBody); response.Code != 422 {
+		t.Fatalf("evicted handle returned %d", response.Code)
+	}
+	later := requestTestScopedCapability(t, handler, writer, "page:1:1", first.Revision, field.Handle, theme.Handle)
+	laterField := requireTestEditorPageField(t, later, 1, "center-vertically")
+	if laterField.File != field.File || later.Revision != first.Revision {
+		t.Fatal("same-file group changed across dashboards")
+	}
+	returned := requestTestScopedCapability(t, handler, writer, "page:0:0", first.Revision, field.Handle, theme.Handle, laterField.Handle)
+	if requireTestEditorPageField(t, returned, 0, "center-vertically").Handle != field.Handle {
+		t.Fatal("revisiting a field changed its staged handle")
+	}
+	body := fmt.Sprintf(`{"requestId":"scoped-activation-test","baseRevision":%q,"confirmShared":true,"operations":[{"handle":%q,"value":true},{"handle":%q,"value":true},{"handle":%q,"value":true}]}`, first.Revision, field.Handle, theme.Handle, laterField.Handle)
+	response := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", writer, first.CSRF, body)
+	var result configEditorStatus
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Outcome != "activated" {
+		t.Fatalf("scoped transaction failed: %d", response.Code)
+	}
+	active := editor.generation.runtime.app
+	if !active.Config.Pages[0].CenterVertically || !active.Config.Pages[1].CenterVertically || !active.Config.Theme.Light || result.Revision != active.configInspector.Load().Revision {
+		t.Fatal("the exact scoped candidate was not activated")
+	}
+	expected := strings.ReplaceAll(source, "center-vertically: false", "center-vertically: true")
+	expected = strings.Replace(expected, "light: false", "light: true", 1)
+	if data, err := os.ReadFile(root); err != nil || string(data) != expected {
+		t.Fatal("scoped transaction changed unrelated bytes")
+	}
+	stale := configEditorTestRequest(handler, http.MethodGet, configEditorPath+"?scope=global", writer, "", "", "X-Glance-Config-Base", first.Revision)
+	if stale.Code != 409 {
+		t.Fatal("accepted revision did not invalidate the old scope draft")
+	}
+}
+
 func TestConfigEditorCapabilityEnumerationLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name                                string
@@ -381,20 +512,53 @@ func TestConfigEditorCapabilityEnumerationLimits(t *testing.T) {
 			if tc.fieldLimit && len(snapshot.Fields) != configEditorMaxFields {
 				t.Fatal("field-limit signal must correspond to a full set of handles")
 			}
-			var lastPage, lastPageWidget, footerLeft, footerRight bool
+			var lastPageWidget, footerLeft, footerRight bool
+			pageControls := make(map[int]bool)
 			for _, field := range snapshot.Fields {
 				if field.Scope == configEditorFooterScope && field.Property == configEditAppendWidget {
 					footerLeft = footerLeft || field.Region == "left"
 					footerRight = footerRight || field.Region == "right"
 				}
-				lastPage = lastPage || field.Page == tc.pages-1 && field.Property == "center-vertically"
+				if field.Scope == "" && field.Region == "" && len(field.Widgets) == 0 && field.Property == "center-vertically" {
+					if pageControls[field.Page] || field.State != "configured" || field.Value != false {
+						t.Fatal("duplicate or incorrect direct page setting")
+					}
+					pageControls[field.Page] = true
+				}
 				lastPageWidget = lastPageWidget || field.Page == tc.pages-1 && len(field.Widgets) > 0 && field.Property == "hide-header"
 			}
-			if !lastPage || !footerLeft || !footerRight {
-				t.Fatal("large early widget lists crowded out later page settings or footer add handles")
+			if len(pageControls) != tc.pages || !footerLeft || !footerRight {
+				t.Fatalf("dense settings crowded out page or footer controls: pages=%d/%d footerLeft=%t footerRight=%t", len(pageControls), tc.pages, footerLeft, footerRight)
 			}
 			if lastPageWidget == tc.fieldLimit {
 				t.Fatal("later-page widget controls should be present in the complete fixture and omitted in the field-capped fixtures")
+			}
+			if tc.fieldLimit {
+				writer := editorTestCookie(t, editor, "writer", start)
+				scoped := requestTestScopedCapability(t, editor.server.handler, writer, fmt.Sprintf("page:0:%d", tc.pages-1), snapshot.Revision)
+				if scoped.Enumeration.FieldLimit || scoped.Enumeration.SelectorLimit {
+					t.Fatal("a page in the dense fixture still hit the aggregate limit")
+				}
+				var widget bool
+				for _, field := range scoped.Fields {
+					if field.Scope == configEditorGlobalScope || field.Scope == configEditorFooterScope || field.Page != tc.pages-1 {
+						t.Fatal("scoped scan returned an unrelated field")
+					}
+					widget = widget || len(field.Widgets) > 0 && field.Property == "hide-header"
+				}
+				if !widget {
+					t.Fatal("scoped request did not recover the missing later-page widget")
+				}
+				t.Logf("last page scope: %d selectors, %d handles", scoped.Enumeration.SelectorsChecked, len(scoped.Fields))
+				global := requestTestScopedCapability(t, editor.server.handler, writer, "global", snapshot.Revision)
+				var left, right bool
+				for _, field := range global.Fields {
+					left = left || field.Scope == configEditorFooterScope && field.Region == "left" && field.Property == configEditAppendWidget
+					right = right || field.Scope == configEditorFooterScope && field.Region == "right" && field.Property == configEditAppendWidget
+				}
+				if !left || !right || global.Enumeration.FieldLimit || global.Enumeration.SelectorLimit {
+					t.Fatal("global scope lost footer destinations or hit the aggregate limit")
+				}
 			}
 		})
 	}

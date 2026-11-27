@@ -464,6 +464,8 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 		b.widgetRegion("Footer left", inspectorValue(footer, "left"), a.Config.FooterMicroWidgets.Left.asWidgets(), "micro", 0),
 		b.widgetRegion("Footer right", inspectorValue(footer, "right"), a.Config.FooterMicroWidgets.Right.asWidgets(), "micro", 0),
 		b.section("Branding", inspectorValue(root, "branding")),
+		b.section("Decorations", inspectorValue(root, "decorations")),
+		b.section("Footer settings", footer),
 	}
 	view.Global[0].Scope = "theme"
 	view.Global[1].Scope = "theme-presets"
@@ -471,6 +473,8 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 	view.Global[3].Scope = "footer-left"
 	view.Global[4].Scope = "footer-right"
 	view.Global[5].Scope = "branding"
+	view.Global[6].Scope = "decorations"
+	view.Global[7].Scope = "footer-micro-widgets"
 	view.Diagnostics = b.diagnostics()
 	diagnostic.ProjectionEntries = configInspectorMaxNodes - b.remaining
 	if b.failure.Code != "" {

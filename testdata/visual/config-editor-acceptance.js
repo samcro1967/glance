@@ -14,6 +14,30 @@ function requireCheck(ok, reason) {
     if (!ok) throw new AcceptanceError(reason);
 }
 
+// Keep the disposable clock's title distinct from title-url. Both now
+// appear in the generated form, so a prefix label match is ambiguous.
+async function stageNamedClock(dialog, title) {
+    let step = 'open optional clock settings';
+    try {
+        await dialog.getByText('Optional settings', { exact: true }).click();
+        step = 'fill the exact clock title input';
+        await dialog.getByLabel('title', { exact: true }).fill(title);
+        step = 'verify that only the clock title is selected';
+        requireCheck(await dialog.getByRole('checkbox', { name: 'Set title', exact: true }).isChecked(),
+            'The clock title was not selected for creation.');
+        requireCheck(!await dialog.getByRole('checkbox', { name: 'Set title url', exact: true }).isChecked(),
+            'The clock title URL was unexpectedly selected for creation.');
+        step = 'stage the named clock';
+        await dialog.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await dialog.waitFor({ state: 'hidden' });
+    } catch (error) {
+        if (error instanceof AcceptanceError) throw error;
+        // Browser exceptions may contain rendered configuration data. Report
+        // the fixed operation name rather than including a raw exception.
+        throw new AcceptanceError('Could not ' + step + '.');
+    }
+}
+
 function disjoint(left, right) {
     return left !== right && !left.startsWith(right === '/' ? '/' : right + '/') && !right.startsWith(left === '/' ? '/' : left + '/');
 }
@@ -253,31 +277,50 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
     const page = await context.newPage();
     page.setDefaultTimeout(7500);
     const { editorFieldKey } = await import('../../internal/glance/static/js/config-inspector-editor.js');
-    let caps, incomplete;
+    let caps, incomplete, loadedScope, currentMeasurements;
+    const scopedResponse = response => new URL(response.url()).pathname === new URL(base + editor).pathname &&
+        response.request().method() === 'GET' && new URL(response.url()).searchParams.has('scope');
+    async function readCapabilities(reply, expected) {
+        requireCheck(reply.ok(), 'The isolated editor capability endpoint was unavailable.');
+        const requested = await reply.json();
+        requireCheck(requested.snapshotRevision === state.revision && requested.scope === expected,
+            'Capability, selected context and isolated revision disagree.');
+        requireCheck(Array.isArray(requested.fields) && requested.enumeration, 'The isolated editor did not return capability metadata.');
+        loadedScope = requested.scope;
+        caps = requested.fields;
+        incomplete = requested.enumeration.selectorLimit || requested.enumeration.fieldLimit;
+        const banner = page.locator('[data-inspector-edit-limits]');
+        await page.locator('[data-inspector-mode][data-editor-scope=' + JSON.stringify(expected) + ']').waitFor();
+        if (incomplete) await banner.waitFor({ state: 'visible' });
+        else await banner.waitFor({ state: 'hidden' });
+        const elapsed = reply.request().timing().responseEnd;
+        currentMeasurements = {
+            ...requested.enumeration, handles: caps.length, sourceProven: requested.sourceProven,
+            capabilityRequestMS: elapsed >= 0 ? Math.round(elapsed) : null,
+        };
+        return currentMeasurements;
+    }
     async function refresh() {
         state = await pairedState();
         const began = performance.now();
         const [reply, response] = await Promise.all([
-            page.waitForResponse(response => response.url() === base + editor && response.request().method() === 'GET', { timeout: 10000 }),
+            page.waitForResponse(scopedResponse, { timeout: 15000 }),
             page.goto(base + '/api/config-inspector/workspace', { timeout: 15000 }),
         ]);
         requireCheck(response?.ok() && new URL(page.url()).origin === remote.origin, 'Editor workspace could not be opened.');
-        requireCheck(reply.ok(), 'The isolated editor capability endpoint was unavailable.');
-        const requested = await reply.json();
-        requireCheck(requested.snapshotRevision === state.revision, 'Capability and isolated revisions disagree.');
-        caps = requested.fields;
-        requireCheck(caps?.length && requested.enumeration, 'The isolated editor did not return writable capabilities and enumeration metadata.');
-        incomplete = requested.enumeration.selectorLimit || requested.enumeration.fieldLimit;
-        const banner = page.locator('[data-inspector-edit-limits]');
-        await page.locator('[data-inspector-mode]').filter({ hasText: 'Editable' }).waitFor();
-        if (incomplete) await banner.waitFor({ state: 'visible' });
-        else await banner.waitFor({ state: 'hidden' });
-        const elapsed = reply.request().timing().responseEnd;
-        return {
-            ...requested.enumeration, handles: caps.length, sourceProven: requested.sourceProven,
-            capabilityRequestMS: elapsed >= 0 ? Math.round(elapsed) : null,
-            workspaceAndCapabilityMS: Math.round(performance.now() - began),
-        };
+        const measurements = await readCapabilities(reply, new URL(reply.url()).searchParams.get('scope'));
+        return { ...measurements, workspaceAndCapabilityMS: Math.round(performance.now() - began) };
+    }
+    async function changeScope(expected, select) {
+        if (loadedScope === expected) {
+            await select();
+            return currentMeasurements;
+        }
+        const [reply] = await Promise.all([
+            page.waitForResponse(response => scopedResponse(response) && new URL(response.url()).searchParams.get('scope') === expected, { timeout: 15000 }),
+            select(),
+        ]);
+        return readCapabilities(reply, expected);
     }
 
     const cfg = page.getByRole('combobox', { name: 'Configuration', exact: true });
@@ -291,9 +334,16 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
     async function selectPage(number) {
         const membership = state.snapshot.dashboards.findIndex(item => item.pages.includes(number));
         requireCheck(membership >= 0, 'The requested page has no dashboard membership.');
-        await cfg.selectOption(String(membership));
-        await pages.selectOption(String(number));
+        await changeScope('page:' + membership + ':' + number, async () => {
+            if (await cfg.inputValue() !== String(membership)) await cfg.selectOption(String(membership));
+            if (await pages.inputValue() !== String(number)) await pages.selectOption(String(number));
+        });
         return membership;
+    }
+    async function selectGlobal() {
+        return changeScope('global', async () => {
+            if (await cfg.inputValue() !== 'global') await cfg.selectOption('global');
+        });
     }
     async function reveal(key) {
         requireCheck(/^(page|global)\.\d+(\.\d+)*$/.test(key ?? ''), 'The backend capability has no valid tree coordinate.');
@@ -309,8 +359,6 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
         requireCheck(field, incomplete
             ? 'The required Add handle is missing and capability enumeration is incomplete.'
             : 'The required Add handle is unavailable under this snapshot’s source, placement or access rules.');
-        if (field.scope === 'footer') await cfg.selectOption('global');
-        else await selectPage(field.page);
         const key = keyOf(field);
         await reveal(key);
         const target = own(key);
@@ -366,6 +414,10 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
         requireCheck(response.ok() && result.outcome === 'activated' && result.revision && result.revision !== current,
             'The mutation did not activate a new isolated revision.');
         await page.locator('[data-inspector-status]').filter({ hasText: 'Changes applied.' }).waitFor();
+        await page.locator('[data-inspector-mode][data-editor-scope]:not([data-editor-scope=""])').waitFor();
+        // The browser must finish the post-activation capability refresh before
+        // we navigate to a fresh workspace for the next source proof.
+        await page.locator('[data-inspector-refresh]:enabled').waitFor();
         const accepted = await pairedState();
         requireCheck(result.revision === accepted.revision, 'The active runtime revision does not match the transaction.');
     }
@@ -375,18 +427,23 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
     const availability = await context.request.get(base + editor + '/availability', { maxRedirects: 0, timeout: 5000 });
     requireCheck(availability.ok(), 'The isolated editor availability endpoint was unavailable.');
     const summary = await availability.json();
-    requireCheck(summary.writable === measurements.handles, 'Editor availability and returned capability counts disagree.');
-    report.pass(measurements);
+    requireCheck(summary.writable > 0, 'The editor availability summary did not identify writable controls.');
+    report.pass({ ...measurements, aggregateAvailability: summary.writable });
     report.begin('global and dashboard navigation');
     const news = newsBar();
-    await cfg.selectOption('global');
+    const globalMeasurements = await selectGlobal();
     await pages.waitFor({ state: 'hidden' });
+    // Visit a later page explicitly: it must not depend on the earlier pages'
+    // handle budget. Only report counts, not configuration values or names.
+    const laterPage = state.snapshot.dashboards.flatMap(item => item.pages).reduce((last, number) => Math.max(last, number), news.number);
+    await selectPage(laterPage);
+    const laterMeasurements = currentMeasurements;
     const dashboard = await selectPage(news.number);
     await pages.waitFor({ state: 'visible' });
     const renderedPages = await pages.locator('option').evaluateAll(options => options.map(option => Number(option.value)));
     requireCheck(JSON.stringify(renderedPages) === JSON.stringify(state.snapshot.dashboards[dashboard].pages),
         'The Page menu differs from the backend dashboard membership.');
-    report.pass();
+    report.pass({ global: globalMeasurements, laterPage: laterMeasurements, selectedPage: currentMeasurements });
 
     for (const name of ['dashboard', 'page']) {
         report.begin(name + ' management menu');
@@ -425,30 +482,42 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
     }
 
     report.begin('global footer picker');
+    await selectGlobal();
     const footer = caps.find(item => item.scope === 'footer' && item.property === 'append-widget' && item.catalog === 'micro' && !item.widgets?.length);
     await closePicker(await picker(footer, true));
     report.pass({ eligibleSides: caps.filter(item => item.scope === 'footer' && item.property === 'append-widget' && !item.widgets?.length).length });
-    const widgetLocations = caps.filter(item => item.region === 'widgets' && item.property === 'append-widget' && item.catalog === 'widget');
+    const allPages = [...new Set([news.number, ...state.snapshot.dashboards.flatMap(item => item.pages)])];
     for (const [label, nested] of [['existing column picker', false], ['nested widget group picker', true]]) {
         report.begin(label);
-        const locations = widgetLocations.filter(item => Boolean(item.widgets?.length) === nested);
-        await closePicker(await picker(locations.find(item => item.page === news.number) ?? locations[0], false));
+        let location;
+        for (const number of allPages) {
+            await selectPage(number);
+            location = caps.find(item => item.region === 'widgets' && item.property === 'append-widget' && item.catalog === 'widget' && Boolean(item.widgets?.length) === nested);
+            if (location) break;
+        }
+        await closePicker(await picker(location, false));
         report.pass();
     }
 
     const title = 'Editor acceptance ' + randomUUID().slice(0, 12);
     const originalItems = JSON.stringify(signatures(news.bar));
     async function stageClock() {
-        const dialog = await picker(newsBar().field, true);
-        await dialog.getByRole('button', { name: 'Clock', exact: true }).click();
-        const option = dialog.getByText('Optional settings', { exact: true });
-        if (await option.count()) await option.click();
-        await dialog.getByLabel(/^title(?:\s|$)/i).fill(title);
-        await dialog.getByRole('button', { name: 'Stage creation', exact: true }).click();
-        await dialog.waitFor({ state: 'hidden' });
+        let dialog;
+        try {
+            await selectPage(news.number);
+            dialog = await picker(newsBar().field, true);
+            await dialog.getByRole('button', { name: 'Clock', exact: true }).click();
+        } catch (error) {
+            if (error instanceof AcceptanceError) throw error;
+            throw new AcceptanceError('Could not open the News status bar clock creation form.');
+        }
+        await stageNamedClock(dialog, title);
     }
     report.begin('draft staging and discard');
     await stageClock();
+    await selectGlobal();
+    requireCheck(await page.getByRole('button', { name: 'Discard', exact: true }).isEnabled(), 'The staged clock was lost when changing configuration contexts.');
+    await selectPage(news.number);
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
     requireCheck(changedFiles(baseline, await capture(config)).length === 0 && (await pairedState()).revision === state.revision,
         'Discard changed the isolated configuration.');
@@ -456,10 +525,10 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
 
     async function removeClock() {
         await refresh();
-        const { number, bar, field } = newsBar();
+        await selectPage(news.number);
+        const { bar, field } = newsBar();
         requireCheck(microItems(bar).filter(item => item.label === title).length === 1,
             'The activated isolated status bar does not contain one disposable clock.');
-        await selectPage(number);
         const parent = keyOf(field);
         await reveal(parent);
         if (await row(parent).getAttribute('aria-expanded') === 'false') await own(parent).locator('[data-tree-toggle]').click();
@@ -500,4 +569,4 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
     report.pass({ activated: true, originalConfigurationRestored: true });
 }
 
-module.exports = { run, checkIsolation, changedFiles, checkInsertion, configuredURL, restoreOwnedChange };
+module.exports = { run, checkIsolation, changedFiles, checkInsertion, configuredURL, restoreOwnedChange, stageNamedClock };

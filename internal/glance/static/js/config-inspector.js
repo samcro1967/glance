@@ -32,6 +32,8 @@ let requestSequence = 0;
 const editor = createInspectorEditor({
     endpoint: root.dataset.configEditor,
     find,
+    contextScope: () => dashboard.value === globalChoice ? 'global' :
+        page.value === '' ? 'dashboard:' + dashboard.value : 'page:' + dashboard.value + ':' + page.value,
     render: () => {
         layoutKey = undefined;
         renderTree();
@@ -128,6 +130,7 @@ function rebuildPage(keepSelection) {
     layout?.replaceChildren();
     renderTree();
     renderSelection();
+    editor.navigate?.();
 }
 
 function entryIdentity(entry) {

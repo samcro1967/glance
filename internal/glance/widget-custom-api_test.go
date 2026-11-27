@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -1420,6 +1421,16 @@ func TestStatusBarCustomAPICompactInitialization(t *testing.T) {
 			name: "minimal configuration accepted",
 		},
 		{
+			name:      "omitted primary request rejected",
+			configure: func(widget *customAPIWidget) { widget.CustomAPIRequest = nil },
+			wantErr:   "url is required for compact custom-api",
+		},
+		{
+			name:      "empty primary URL rejected",
+			configure: func(widget *customAPIWidget) { widget.CustomAPIRequest.URL = "" },
+			wantErr:   "url is required for compact custom-api",
+		},
+		{
 			name: "subrequests rejected",
 			configure: func(widget *customAPIWidget) {
 				widget.Subrequests = customAPISubrequests{
@@ -1488,6 +1499,62 @@ func TestStatusBarCustomAPICompactInitialization(t *testing.T) {
 
 			if err.Error() != tt.wantErr {
 				t.Fatalf("initialize() error = %q, want %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+// Missing compact requests must become widget-local configuration diagnostics,
+// including when HTTP defaults are applied before initialization. Ordinary
+// template-only Custom API widgets deliberately retain their optional URL.
+func TestConfigCustomAPIMissingRequest(t *testing.T) {
+	const defaults = "widget-defaults:\n  global:\n    timeout: 9s\n    allow-insecure: true\n    headers:\n      X-Test: fixture\n"
+	const pages = "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          - type: custom-api\n            template: Static content\n"
+	if _, err := newConfigFromYAML([]byte(defaults + pages)); err != nil {
+		t.Fatalf("ordinary template-only widget rejected: %v", err)
+	}
+	for _, fixture := range []struct {
+		name, source string
+		line         int
+	}{
+		{"footer", "footer-micro-widgets:\n  left:\n    - type: custom-api\n      position: 1\n    - type: clock\n      position: 2\n" + pages, 9},
+		{"status-bar", "pages:\n  - name: Home\n    head-widgets:\n      - type: status-bar\n        widgets:\n          - type: custom-api\n          - type: clock\n    columns:\n      - size: full\n", 12},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "glance.yml")
+			writeConfigTestFile(t, path, defaults+fixture.source)
+			parsed, err := parseYAMLIncludesWithSources(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			compiled, err := newConfigFromParsedYAML(parsed)
+			if err != nil {
+				t.Fatalf("invalid child must be recoverable: %v", err)
+			}
+			if len(compiled.recoverableErrors) != 1 || !strings.Contains(compiled.recoverableErrors[0].Error(), "url is required for compact custom-api") {
+				t.Fatalf("expected one compact URL diagnostic, got %v", compiled.recoverableErrors)
+			}
+			issues := configValidationIssues(compiled)
+			var diagnostic *configDiagnostic
+			if len(issues) != 1 || !errors.As(issues[0], &diagnostic) || diagnostic.Line != fixture.line {
+				t.Fatalf("strict validation lost the child source diagnostic: %v", issues)
+			}
+			children := compiled.FooterMicroWidgets.Left
+			if fixture.name == "status-bar" {
+				bar, ok := compiled.Pages[0].HeadWidgets[0].(*statusBarWidget)
+				if !ok {
+					t.Fatal("status bar did not survive invalid child")
+				}
+				children = bar.Widgets
+			}
+			if len(children) != 2 {
+				t.Fatalf("children = %d, want 2", len(children))
+			}
+			if _, ok := children[0].(*invalidConfiguredMicroWidget); !ok {
+				t.Fatalf("invalid child type = %T", children[0])
+			}
+			if _, ok := children[1].(*microClock); !ok {
+				t.Fatalf("valid clock sibling type = %T", children[1])
 			}
 		})
 	}

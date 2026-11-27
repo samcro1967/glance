@@ -34,8 +34,6 @@ const configEditMaxOperations = 16
 
 var errConfigEditOperations = errors.New("configuration edit operations are invalid")
 
-var configEditPageWidths = [...]string{"default", "slim", "wide"}
-
 // A selector is server-owned. Browser submissions will resolve opaque handles
 // to these positions in the accepted configuration.
 type configEditSelector struct {
@@ -95,6 +93,9 @@ type configEditCandidate struct {
 func (selector configEditSelector) resolve(c *config) ([]configEditStep, string, configEditorScalar, bool) {
 	if selector.scope == configEditorGlobalScope {
 		if len(selector.parts) == 0 || !configEditorGlobalProperty(selector.parts[0].key) {
+			return nil, "", configEditorScalar{}, false
+		}
+		if selector.parts[0].key == "footer-micro-widgets" && (len(selector.parts) != 1 || selector.property != "max-per-side") {
 			return nil, "", configEditorScalar{}, false
 		}
 		if selector.parts[0].key == "widget-defaults" && !configEditorDefaultFieldAllowed(selector.parts[1:], selector.property) {
@@ -353,6 +354,13 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 	owner := configEditOwner(document.root, path)
 	expandedOwner := configEditOwner(beforeTree, path)
 	if owner == nil || expandedOwner == nil {
+		if property, ok := document.missingMapping(path, beforeTree, field, scalar); ok {
+			return property, nil
+		}
+		return configEditProperty{}, errConfigEditSource
+	}
+	// A failed mapping lookup is not evidence of absence (e.g. a merge).
+	if !directConfigEditorMapping(owner) || !directConfigEditorMapping(expandedOwner) {
 		return configEditProperty{}, errConfigEditSource
 	}
 	_, raw := configEditMappingValue(owner, field)
@@ -365,7 +373,16 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 			!configEditorDefaultProven(document.root, beforeTree, widgetKind, field, configEditTypedValue{scalar.kind, scalar.value}) {
 			return configEditProperty{}, errConfigEditSource
 		}
+		// Initialized widgets can derive navigation URLs or icons from other
+		// inputs (including private settings). An omitted value is editable as
+		// an override, but its effective text is not safe to disclose here.
+		if scalar.kind == "url" || scalar.kind == "icon" {
+			property.scalar.value = nil
+		}
 		token, indent, ending, ok := document.mappingInsert(owner, expandedOwner)
+		if !ok {
+			token, indent, ending, ok = document.mappingInsertBefore(owner, expandedOwner)
+		}
 		if !ok {
 			return configEditProperty{}, errConfigEditSource
 		}
@@ -387,6 +404,17 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 	}
 	property.token = token
 	property.removal = document.mappingRemove(owner, field, token)
+	if property.removal.occurrence == 0 && len(owner.Content) == 2 && len(expandedOwner.Content) == 2 {
+		// A scalar reset must not implicitly remove a named entry. Derive the
+		// boundary from the same declared map semantics used for discovery.
+		minimum := 0
+		for i := 1; i < len(selector.parts); i++ {
+			if _, _, ok := configEditNamedSettingsOwner(baseline.config, selector, selector.parts[:i]); ok {
+				minimum = len(path) - len(selector.parts) + i + 1
+			}
+		}
+		document.describeBranchReset(path, beforeTree, &property, minimum)
+	}
 	return property, nil
 }
 
@@ -421,6 +449,13 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 	edited := make(map[*yaml.Node]any, len(operations))
 	mappings := make(configEditMappingChanges)
 	seen := make(map[*yaml.Node]map[string]bool)
+	type insertionGroup struct {
+		property configEditProperty
+		tree     configEditInsertedMapping
+	}
+	// Preserve the original order of insertion groups at a common offset.
+	var groups []*insertionGroup
+	grouped := make(map[*yaml.Node]map[string]*insertionGroup)
 	for _, operation := range operations {
 		property, err := describeConfigEdit(document, baseline, beforeTree, operation.selector)
 		if err != nil {
@@ -434,12 +469,20 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 			fields = make(map[string]bool)
 			seen[property.owner] = fields
 		}
-		if fields[property.field] {
+		identity := property.field
+		if len(property.missing) != 0 {
+			identity += "." + strings.Join(property.missing, ".")
+		}
+		if fields[identity] {
 			return nil, errConfigEditOperations
 		}
-		fields[property.field] = true
+		fields[identity] = true
 		if _, reset := operation.value.(configEditReset); reset {
-			if property.removal.occurrence == 0 || !mappings.add(property.owner, property.field, operation.value) {
+			owner, field := property.owner, property.field
+			if property.resetOwner != nil {
+				owner, field = property.resetOwner, property.resetField
+			}
+			if property.removal.occurrence == 0 || !mappings.add(owner, field, operation.value) {
 				return nil, errConfigEditOperations
 			}
 			splices = append(splices, splice{property.removal, "", true})
@@ -454,13 +497,40 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 			return nil, errConfigEditOperations
 		}
 		if property.node == nil {
-			mappings.add(property.owner, property.field, configEditTypedValue{property.scalar.kind, operation.value})
-			text = property.insertion + property.field + ": " + text + property.lineEnding
+			if len(property.missing) != 0 {
+				byKey := grouped[property.owner]
+				if byKey == nil {
+					byKey = make(map[string]*insertionGroup)
+					grouped[property.owner] = byKey
+				}
+				group := byKey[property.field]
+				if group == nil {
+					group = &insertionGroup{property: property, tree: make(configEditInsertedMapping)}
+					if !mappings.add(property.owner, property.field, group.tree) {
+						return nil, errConfigEditOperations
+					}
+					byKey[property.field] = group
+					groups = append(groups, group)
+				}
+				if !group.tree.insert(property.missing, configEditInsertedScalar{configEditTypedValue{property.scalar.kind, operation.value}, text}) {
+					return nil, errConfigEditOperations
+				}
+				continue
+			}
+			if !mappings.add(property.owner, property.field, configEditTypedValue{property.scalar.kind, operation.value}) {
+				return nil, errConfigEditOperations
+			}
+			text = property.insertion + configEditMappingKeyText(property.field) + ": " + text + property.lineEnding
 			splices = append(splices, splice{property.token, text, true})
 			continue
 		}
 		edited[property.node] = configEditTypedValue{property.scalar.kind, operation.value}
 		splices = append(splices, splice{property.token, text, !configEditEqual(property.scalar.value, operation.value)})
+	}
+	for _, group := range groups {
+		property := group.property
+		text := property.insertion + configEditMappingKeyText(property.field) + ":" + property.lineEnding + group.tree.text(property.insertion+"  ", property.lineEnding)
+		splices = append(splices, splice{property.token, text, true})
 	}
 	slices.SortStableFunc(splices, func(a, b splice) int {
 		if offset := cmp.Compare(a.token.start, b.token.start); offset != 0 {

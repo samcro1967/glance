@@ -193,6 +193,31 @@
     margin-block: 0.5rem;
 }
 
+.inspector-creation-option {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.inspector-creation-group {
+    min-inline-size: 0;
+    padding: 0.6rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: 0.35rem;
+    margin-block: 0.5rem;
+}
+
+.inspector-creation-contents {
+    min-inline-size: 0;
+    border: 0;
+    padding: 0;
+}
+
+.inspector-creation-contents:disabled {
+    opacity: 0.6;
+}
+
 .inspector-review-list li {
     display: grid;
     gap: 0.2rem;

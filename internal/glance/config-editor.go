@@ -51,10 +51,13 @@ type configEditorContext struct {
 	revision   string
 	files      map[int]os.FileInfo
 	handles    map[string]configEditSelector
+	groups     map[int]string
+	scope      configEditorScope
 	view       configEditorCapability
 }
 
 type configEditorCapability struct {
+	Scope            string                                 `json:"scope,omitempty"`
 	Revision         string                                 `json:"revision"`
 	SnapshotRevision string                                 `json:"snapshotRevision"`
 	CSRF             string                                 `json:"csrf"`

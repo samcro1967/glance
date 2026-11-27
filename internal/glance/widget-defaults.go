@@ -13,11 +13,11 @@ type widgetDefaultsConfig struct {
 type widgetDefaultValues struct {
 	Title             *string            `yaml:"title"`
 	Icon              *customIconField   `yaml:"icon"`
-	TitleURL          *string            `yaml:"title-url"`
+	TitleURL          *string            `yaml:"title-url" editor-semantic:"navigation-url"`
 	HideHeader        *bool              `yaml:"hide-header"`
 	CSSClass          *string            `yaml:"css-class"`
 	Cache             *durationField     `yaml:"cache"`
-	CacheCron         *string            `yaml:"cache-cron"`
+	CacheCron         *string            `yaml:"cache-cron" editor-semantic:"cache-schedule"`
 	NewTab            *bool              `yaml:"new-tab"`
 	Limit             *int               `yaml:"limit"`
 	CollapseAfter     *int               `yaml:"collapse-after"`

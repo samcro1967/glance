@@ -2,13 +2,17 @@ package glance
 
 import (
 	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,20 +22,152 @@ const (
 	configEditorSelectorProbeLimit = configEditorMaxSelectors + 1
 )
 
-func (editor *configEditor) capability(active *application, actor, session [32]byte, now time.Time) (int, any) {
+// A scope limits enumeration before either budget is consumed. The zero value
+// retains the bounded aggregate endpoint for diagnostics and existing clients.
+type configEditorScope struct {
+	kind            string
+	page, dashboard int
+}
+
+func parseConfigEditorScope(active *application, request *http.Request) (scope configEditorScope, base string, retain []string, ok bool) {
+	raw := request.URL.RawQuery
+	baseHeaders := request.Header.Values("X-Glance-Config-Base")
+	retainHeaders := request.Header.Values("X-Glance-Config-Retain")
+	if len(baseHeaders) > 1 || len(retainHeaders) > 1 {
+		return
+	}
+	if raw == "" {
+		return scope, "", nil, len(baseHeaders) == 0 && len(retainHeaders) == 0
+	}
+	if len(raw) > 128 {
+		return
+	}
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return
+	}
+	for key, values := range query {
+		switch key {
+		case "scope":
+			if len(values) != 1 {
+				return
+			}
+		default:
+			return
+		}
+	}
+	parts := strings.Split(query.Get("scope"), ":")
+	scope.kind = parts[0]
+	switch scope.kind {
+	case "global":
+		if len(parts) != 1 {
+			return
+		}
+	case "page", "dashboard":
+		if scope.kind == "page" && len(parts) != 3 || scope.kind == "dashboard" && len(parts) != 2 {
+			return
+		}
+		index, err := strconv.Atoi(parts[1])
+		if err != nil || index < 0 || index >= max(1, len(active.dashboards)) || strconv.Itoa(index) != parts[1] {
+			return
+		}
+		scope.dashboard = index
+		if scope.kind == "page" {
+			index, err = strconv.Atoi(parts[2])
+			if err != nil || index < 0 || index >= len(active.Config.Pages) || strconv.Itoa(index) != parts[2] {
+				return
+			}
+			scope.page = index
+			if len(active.dashboards) != 0 && !slices.Contains(active.dashboards[scope.dashboard].Pages, &active.Config.Pages[index]) {
+				return
+			}
+		}
+	default:
+		return
+	}
+	if len(baseHeaders) == 1 {
+		base = baseHeaders[0]
+		if !configEditorRequestID.MatchString(base) {
+			return
+		}
+	}
+	if len(retainHeaders) == 1 {
+		if len(retainHeaders[0]) > configEditMaxOperations*65 {
+			return
+		}
+		retain = strings.Split(retainHeaders[0], ",")
+	}
+	if len(retain) > configEditMaxOperations || len(retain) > 0 && base == "" {
+		return
+	}
+	seen := make(map[string]bool, len(retain))
+	for _, handle := range retain {
+		if !configEditorRequestID.MatchString(handle) || seen[handle] {
+			return
+		}
+		seen[handle] = true
+	}
+	return scope, base, retain, true
+}
+
+func (scope configEditorScope) name() string {
+	switch scope.kind {
+	case "page":
+		return fmt.Sprintf("page:%d:%d", scope.dashboard, scope.page)
+	case "dashboard":
+		return fmt.Sprintf("dashboard:%d", scope.dashboard)
+	default:
+		return scope.kind
+	}
+}
+
+func (scope configEditorScope) includesGlobal() bool {
+	return scope.kind == "" || scope.kind == "global"
+}
+func (scope configEditorScope) includesPage(index int) bool {
+	return scope.kind == "" || scope.kind == "page" && scope.page == index
+}
+func (scope configEditorScope) includesDashboard(index int) bool {
+	return scope.kind == "" || (scope.kind == "page" || scope.kind == "dashboard") && scope.dashboard == index
+}
+
+func (editor *configEditor) capability(active *application, actor, session [32]byte, now time.Time, scope configEditorScope, base string, retain []string) (int, any) {
 	if !editor.ready(active) {
 		return http.StatusServiceUnavailable, configEditorStatus{Outcome: "unavailable"}
 	}
 	state := active.configInspector.Load()
-	if known := editor.contexts[actor]; known != nil && known.session == session &&
-		known.revision == state.Revision && known.generation == state.RuntimeGeneration {
+	known := editor.contexts[actor]
+	if known != nil && (known.session != session || known.revision != state.Revision || known.generation != state.RuntimeGeneration) {
+		known = nil
+	}
+	if base != "" && (known == nil || known.view.Revision != base) {
+		return http.StatusConflict, configEditorStatus{Outcome: "conflict"}
+	}
+	// Retain only issued handles from this exact session and revision. A
+	// context stores one bounded response plus at most one draft (16 edits),
+	// not all handles ever exposed by navigation.
+	handles := make(map[string]configEditSelector)
+	for _, handle := range retain {
+		selector, exists := known.handles[handle]
+		if !exists {
+			return http.StatusConflict, configEditorStatus{Outcome: "conflict"}
+		}
+		handles[handle] = selector
+	}
+	if known != nil && known.scope == scope {
+		for _, field := range known.view.Fields {
+			handles[field.Handle] = known.handles[field.Handle]
+		}
+		known.handles = handles
 		return http.StatusOK, known.view
 	}
 	if _, exists := editor.contexts[actor]; !exists && len(editor.contexts) >= configEditorMaxContexts {
 		return http.StatusTooManyRequests, configEditorStatus{Outcome: "busy"}
 	}
-	document, fields, enumeration, code := editor.describeFields(active, state)
-	editor.rememberAvailability(state, len(fields), now)
+	document, fields, enumeration, code := editor.describeFieldsForScope(active, state, scope)
+	if scope.kind == "" {
+		editor.rememberAvailability(state, len(fields), now)
+	}
 	if code != http.StatusOK {
 		outcome := "conflict"
 		if code == http.StatusUnprocessableEntity {
@@ -39,35 +175,45 @@ func (editor *configEditor) capability(active *application, actor, session [32]b
 		}
 		return code, configEditorStatus{Outcome: outcome}
 	}
-	context := &configEditorContext{
-		session: session, generation: state.RuntimeGeneration, revision: state.Revision,
-		files: make(map[int]os.FileInfo), handles: make(map[string]configEditSelector),
-		view: configEditorCapability{
-			Revision: rand.Text(), SnapshotRevision: state.Revision, CSRF: rand.Text(),
-			Expires: now.Add(configEditorLifetime), Fields: make([]configEditorField, 0),
-		},
+	if known != nil && !configEditorDocumentMatches(known, document) {
+		return http.StatusConflict, configEditorStatus{Outcome: "conflict"}
 	}
-	for occurrence, file := range document.parsed.inspector.editFiles {
-		context.files[occurrence] = file.info
+	context := known
+	if context == nil {
+		context = &configEditorContext{
+			session: session, generation: state.RuntimeGeneration, revision: state.Revision,
+			files: make(map[int]os.FileInfo), groups: make(map[int]string),
+			view: configEditorCapability{
+				Revision: rand.Text(), SnapshotRevision: state.Revision, CSRF: rand.Text(),
+				Expires: now.Add(configEditorLifetime),
+			},
+		}
+		for occurrence, file := range document.parsed.inspector.editFiles {
+			context.files[occurrence] = file.info
+		}
 	}
+	context.scope = scope
+	context.view.Scope = scope.name()
+	context.handles = handles
+	context.view.Fields = make([]configEditorField, 0, len(fields))
 	context.view.SourceProven = enumeration.sourceProven
 	context.view.Enumeration = enumeration.configEditorEnumeration
-	groups := make(map[int]string)
 	context.view.Creation = make(map[string][]configEditorCreationField)
 	for _, described := range fields {
-		group := groups[described.occurrence]
+		group := context.groups[described.occurrence]
 		if group == "" {
 			group = rand.Text()
-			groups[described.occurrence] = group
+			context.groups[described.occurrence] = group
 		}
 		field := described.field
-		field.Handle, field.File = rand.Text(), group
+		// Stable opaque identity within this edit revision, including all
+		// selector coordinates and operation metadata. Unissued or evicted
+		// handles still fail the existing server-side lookup at Apply.
+		fingerprint := editor.fingerprint("selector:"+context.view.Revision, fmt.Sprintf("%#v", described.selector))
+		field.Handle, field.File = hex.EncodeToString(fingerprint[:]), group
 		if field.Catalog != "" {
 			for _, choice := range field.Options {
-				key := field.Catalog + ":" + choice
-				if _, known := context.view.Creation[key]; !known {
-					context.view.Creation[key] = configEditCreationFields(configEditWidgetOwner(choice, field.Catalog == "micro"))
-				}
+				configEditAddCreationCatalog(context.view.Creation, field.Catalog, choice)
 			}
 		}
 		context.handles[field.Handle] = described.selector
@@ -109,6 +255,10 @@ type configEditorScan struct {
 }
 
 func (editor *configEditor) describeFields(active *application, state *configInspectorState) (*configEditDocument, []describedConfigEditorField, configEditorScan, int) {
+	return editor.describeFieldsForScope(active, state, configEditorScope{})
+}
+
+func (editor *configEditor) describeFieldsForScope(active *application, state *configInspectorState, scope configEditorScope) (*configEditDocument, []describedConfigEditorField, configEditorScan, int) {
 	document, err := readConfigEditDocument(editor.path)
 	if err != nil || state.digest != configEditorSourceDigest(document.parsed) {
 		return nil, nil, configEditorScan{}, http.StatusConflict
@@ -129,7 +279,7 @@ func (editor *configEditor) describeFields(active *application, state *configIns
 	var scan configEditorScan
 	writable := make(map[int]bool)
 	root := filepath.Dir(inputs.root.path)
-	selectors := configEditorSelectors(baseline.config, configEditorDashboardOrderSelectors(active, configEditorSelectorProbeLimit))
+	selectors := configEditorSelectorsForScope(baseline.config, configEditorDashboardOrderSelectors(active, configEditorSelectorProbeLimit, scope), scope)
 	scan.SelectorLimit = len(selectors) > configEditorMaxSelectors
 	for _, selector := range selectors[:min(len(selectors), configEditorMaxSelectors)] {
 		scan.SelectorsChecked++
@@ -155,22 +305,30 @@ func (editor *configEditor) describeFields(active *application, state *configIns
 				if selector.structure == configEditAdd || selector.structure == configEditAppendWidget {
 					field.Kind, field.Value = "add-widget", ""
 					field.Options = configEditWidgetTypes(baseline.config, selector)
-					if selector.structure == configEditAppendWidget {
-						field.Catalog = "widget"
-						if configEditMicroDestination(baseline.config, selector) {
-							field.Catalog = "micro"
-						}
+					field.Catalog = "widget"
+					if configEditMicroDestination(baseline.config, selector) {
+						field.Catalog = "micro"
 					}
 				} else if selector.structure == configEditAddItem {
 					field.Kind, field.Value = "add-item", ""
 				}
 				switch selector.structure {
+				case configEditAddNamedEntry:
+					field.CreationFields = configEditNamedSettingsCreationFields(baseline.config, selector)
+					if len(field.CreationFields) == 0 {
+						continue
+					}
+					field.Kind, field.Value, field.Options = "add-widget", "", []string{"item"}
 				case configEditAppendCollection:
 					_, list := configEditCollectionDestination(baseline.config, tree, selector)
 					if !list.IsValid() {
 						continue
 					}
-					field.CreationFields = configEditCreationFields(reflect.New(list.Type().Elem()))
+					if item, scalar := configEditScalarItemField(list.Type().Elem()); scalar {
+						field.CreationFields = []configEditorCreationField{item}
+					} else {
+						field.CreationFields = configEditCreationFields(reflect.New(list.Type().Elem()))
+					}
 					if len(field.CreationFields) == 0 {
 						continue
 					}
@@ -223,7 +381,7 @@ func (editor *configEditor) describeFields(active *application, state *configIns
 	return document, fields, scan, http.StatusOK
 }
 
-func configEditorDashboardOrderSelectors(active *application, limit int) []configEditSelector {
+func configEditorDashboardOrderSelectors(active *application, limit int, scope configEditorScope) []configEditSelector {
 	if limit <= 0 {
 		return nil
 	}
@@ -233,6 +391,9 @@ func configEditorDashboardOrderSelectors(active *application, limit int) []confi
 	}
 	var result []configEditSelector
 	for index, dashboard := range active.dashboards {
+		if !scope.includesDashboard(index) {
+			continue
+		}
 		if _, ok := active.Config.Dashboards.Get(dashboard.Name); !ok {
 			continue
 		}
@@ -246,7 +407,7 @@ func configEditorDashboardOrderSelectors(active *application, limit int) []confi
 		}
 		for _, page := range dashboard.Pages {
 			id, ok := pageIndex[page]
-			if !ok {
+			if !ok || !scope.includesPage(id) {
 				continue
 			}
 			for _, action := range []string{configEditPageUp, configEditPageDown, configEditDetachPage, configEditCreatePage,
@@ -263,22 +424,24 @@ func configEditorDashboardOrderSelectors(active *application, limit int) []confi
 }
 
 func configEditorSelectors(configuration *config, dashboardSelectors []configEditSelector) []configEditSelector {
+	return configEditorSelectorsForScope(configuration, dashboardSelectors, configEditorScope{})
+}
+
+func configEditorSelectorsForScope(configuration *config, dashboardSelectors []configEditSelector, scope configEditorScope) []configEditSelector {
 	var selectors []configEditSelector
-	appendFields := func(selector configEditSelector, owner reflect.Value) {
+	appendFields := func(selector configEditSelector, owner reflect.Value, include func([]configEditStep) bool) {
+		collectionScope := selector.region != "" && len(selector.widgets) > 0 ||
+			selector.scope == configEditorGlobalScope && len(selector.parts) > 0 && selector.parts[0].key == "decorations"
 		visitItem := func(parts []configEditStep, itemType reflect.Type) bool {
-			if selector.region == "" || len(selector.widgets) == 0 {
+			if !collectionScope {
 				return true
 			}
 			actions := []string{configEditMoveUp, configEditMoveDown, configEditDuplicateItem, configEditRemoveItem}
-			switch configEditorValueType(itemType).Kind() {
-			case reflect.String:
-				if itemType != reflect.TypeFor[string]() {
-					return true
-				}
-				actions = append(actions, configEditAddItem)
-			case reflect.Struct:
-			default:
+			if _, scalar := configEditScalarItemField(itemType); !scalar && configEditorValueType(itemType).Kind() != reflect.Struct {
 				return true
+			}
+			if itemType == reflect.TypeFor[string]() {
+				actions = append(actions, configEditAddItem)
 			}
 			for _, action := range actions {
 				if len(selectors) >= configEditorSelectorProbeLimit {
@@ -295,45 +458,66 @@ func configEditorSelectors(configuration *config, dashboardSelectors []configEdi
 			if len(selectors) >= configEditorSelectorProbeLimit {
 				return false
 			}
-			if selector.region != "" && len(selector.widgets) > 0 && itemType.Kind() == reflect.Struct {
+			_, scalar := configEditScalarItemField(itemType)
+			if collectionScope && (scalar || itemType.Kind() == reflect.Struct) {
 				collection := selector
 				collection.parts = parts
 				collection.property, collection.structure = configEditAppendCollection, configEditAppendCollection
 				selectors = append(selectors, collection)
+				if scalar && len(selectors) < configEditorSelectorProbeLimit {
+					collection.property, collection.structure = configEditResetCollection, configEditResetCollection
+					selectors = append(selectors, collection)
+				}
 			}
 			return true
+		}
+		visitNamed := func(parts []configEditStep, _ reflect.Type) bool {
+			if include != nil && !include(parts) {
+				return true
+			}
+			named := selector
+			named.parts = parts
+			selectors = append(selectors, configEditNamedSettingsSelectors(configuration, named, configEditorSelectorProbeLimit-len(selectors))...)
+			return len(selectors) < configEditorSelectorProbeLimit
 		}
 		visitConfigEditorScalars(owner, selector.parts, func(parts []configEditStep, property string) bool {
 			if len(selectors) == configEditorSelectorProbeLimit {
 				return false
 			}
+			if include != nil && !include(parts) {
+				return true
+			}
+			if selector.scope == configEditorGlobalScope && len(parts) > 0 && parts[0].key == "widget-defaults" &&
+				!configEditorDefaultFieldAllowed(parts[1:], property) {
+				return true
+			}
 			selector.property, selector.parts = property, parts
 			selectors = append(selectors, selector)
 			return true
-		}, visitItem, visitCollection)
+		}, visitItem, visitCollection, visitNamed)
 	}
-	root := reflect.ValueOf(configuration).Elem()
-	for _, key := range slices.Sorted(maps.Keys(configEditorFields()(root.Type()))) {
-		if configEditorGlobalProperty(key) {
-			field := configEditorFields()(root.Type())[key]
-			appendFields(configEditSelector{scope: configEditorGlobalScope, parts: []configEditStep{{key: key}}}, root.FieldByIndex(field.index))
+	appendDestination := func(selector configEditSelector) {
+		if len(selectors) >= configEditorSelectorProbeLimit {
+			return
 		}
+		selector.structure, selector.property = configEditAppendWidget, configEditAppendWidget
+		selectors = append(selectors, selector)
 	}
-	var visit func(configEditSelector, widgets)
-	visit = func(selector configEditSelector, list widgets) {
+	var visit func(configEditSelector, widgets, bool)
+	visit = func(selector configEditSelector, list widgets, destination bool) {
 		if len(selector.widgets) >= configInspectorMaxDepth || len(selectors) >= configEditorSelectorProbeLimit {
 			return
 		}
-		destination := selector
-		destination.structure, destination.property = configEditAppendWidget, configEditAppendWidget
-		selectors = append(selectors, destination)
+		if destination {
+			appendDestination(selector)
+		}
 		for i, widget := range list {
 			if len(selectors) >= configEditorSelectorProbeLimit {
 				return
 			}
 			child := selector
 			child.widgets = append(append([]int(nil), selector.widgets...), i)
-			appendFields(child, reflect.ValueOf(widget))
+			appendFields(child, reflect.ValueOf(widget), nil)
 			for _, action := range []string{configEditMoveUp, configEditMoveDown, configEditDuplicate, configEditRemove, configEditAdd} {
 				if len(selectors) >= configEditorSelectorProbeLimit {
 					break
@@ -349,20 +533,54 @@ func configEditorSelectors(configuration *config, dashboardSelectors []configEdi
 				selectors = append(selectors, move)
 			}
 			if container, ok := widget.(widgetContainer); ok {
-				visit(child, container.childWidgets())
+				visit(child, container.childWidgets(), true)
 			}
 		}
 	}
-	visit(configEditSelector{scope: configEditorFooterScope, region: "left"}, configuration.FooterMicroWidgets.Left.asWidgets())
-	visit(configEditSelector{scope: configEditorFooterScope, region: "right"}, configuration.FooterMicroWidgets.Right.asWidgets())
-	// Reserve early slots for footer, global and page/column settings so
-	// dense early pages do not crowd out every later page.
+	left := configEditSelector{scope: configEditorFooterScope, region: "left"}
+	right := configEditSelector{scope: configEditorFooterScope, region: "right"}
+	// Reserve both footer destinations and the direct settings of every page
+	// before enumerating nested theme/default settings. Absent-parent support
+	// can expose many additional fields per page, even with no configured theme.
+	// Keep the existing global bounds; do not let an early page's optional
+	// subtrees or a long footer list hide basic navigation/layout controls.
+	if scope.includesGlobal() {
+		appendDestination(left)
+		appendDestination(right)
+	}
 	for pageIndex := range configuration.Pages {
+		if !scope.includesPage(pageIndex) {
+			continue
+		}
+		if len(selectors) >= configEditorSelectorProbeLimit {
+			break
+		}
+		appendFields(configEditSelector{page: pageIndex}, reflect.ValueOf(&configuration.Pages[pageIndex]),
+			func(parts []configEditStep) bool { return len(parts) == 0 })
+	}
+	root := reflect.ValueOf(configuration).Elem()
+	for _, key := range slices.Sorted(maps.Keys(configEditorFields()(root.Type()))) {
+		if scope.includesGlobal() && configEditorGlobalProperty(key) {
+			field := configEditorFields()(root.Type())[key]
+			if key == "footer-micro-widgets" {
+				// Footer widgets have their own region coordinates; expose only
+				// the container setting in the global scalar scope.
+				if len(selectors) < configEditorSelectorProbeLimit {
+					selectors = append(selectors, configEditSelector{scope: configEditorGlobalScope, parts: []configEditStep{{key: key}}, property: "max-per-side"})
+				}
+				continue
+			}
+			appendFields(configEditSelector{scope: configEditorGlobalScope, parts: []configEditStep{{key: key}}}, root.FieldByIndex(field.index), nil)
+		}
+	}
+	for pageIndex := range configuration.Pages {
+		if !scope.includesPage(pageIndex) {
+			continue
+		}
 		if len(selectors) >= configEditorSelectorProbeLimit {
 			break
 		}
 		page := &configuration.Pages[pageIndex]
-		appendFields(configEditSelector{page: pageIndex}, reflect.ValueOf(page))
 		actions := []string{configEditRemovePage, configEditRenamePage, configEditAddColumn}
 		if len(configuration.Dashboards.keys) == 0 {
 			actions = append(actions, configEditCreatePage, configEditCopyPage, configEditPageUp, configEditPageDown)
@@ -385,21 +603,40 @@ func configEditorSelectors(configuration *config, dashboardSelectors []configEdi
 				selectors = append(selectors, configEditSelector{page: pageIndex, column: columnIndex, scope: configEditorColumnScope,
 					property: action, structure: action})
 			}
-			appendFields(configEditSelector{page: pageIndex, column: columnIndex, scope: configEditorColumnScope}, reflect.ValueOf(&page.Columns[columnIndex]))
+			appendFields(configEditSelector{page: pageIndex, column: columnIndex, scope: configEditorColumnScope}, reflect.ValueOf(&page.Columns[columnIndex]), nil)
 		}
 	}
 	remaining := configEditorSelectorProbeLimit - len(selectors)
 	selectors = append(selectors, dashboardSelectors[:min(len(dashboardSelectors), remaining)]...)
+	// Nested page settings still use the same scanner and source proofs. They
+	// are enumerated once, after the bounded high-priority pass above.
 	for pageIndex := range configuration.Pages {
+		if !scope.includesPage(pageIndex) {
+			continue
+		}
+		if len(selectors) >= configEditorSelectorProbeLimit {
+			break
+		}
+		appendFields(configEditSelector{page: pageIndex}, reflect.ValueOf(&configuration.Pages[pageIndex]),
+			func(parts []configEditStep) bool { return len(parts) != 0 })
+	}
+	if scope.includesGlobal() {
+		visit(left, configuration.FooterMicroWidgets.Left.asWidgets(), false)
+		visit(right, configuration.FooterMicroWidgets.Right.asWidgets(), false)
+	}
+	for pageIndex := range configuration.Pages {
+		if !scope.includesPage(pageIndex) {
+			continue
+		}
 		if len(selectors) >= configEditorSelectorProbeLimit {
 			break
 		}
 		page := &configuration.Pages[pageIndex]
-		visit(configEditSelector{page: pageIndex, region: "head-widgets"}, page.HeadWidgets)
+		visit(configEditSelector{page: pageIndex, region: "head-widgets"}, page.HeadWidgets, true)
 		for columnIndex := range page.Columns {
-			visit(configEditSelector{page: pageIndex, region: "widgets", column: columnIndex}, page.Columns[columnIndex].Widgets)
+			visit(configEditSelector{page: pageIndex, region: "widgets", column: columnIndex}, page.Columns[columnIndex].Widgets, true)
 		}
-		visit(configEditSelector{page: pageIndex, region: "bottom-widgets"}, page.BottomWidgets)
+		visit(configEditSelector{page: pageIndex, region: "bottom-widgets"}, page.BottomWidgets, true)
 	}
 	return selectors
 }

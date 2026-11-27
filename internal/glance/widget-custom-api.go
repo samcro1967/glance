@@ -136,11 +136,11 @@ type customAPIWidget struct {
 	*CustomAPIRequest        `yaml:",inline"`                      // the primary request
 	Subrequests              customAPISubrequests                  `yaml:"subrequests"`
 	Options                  customAPIOptions                      `yaml:"options"`
-	Template                 string                                `yaml:"template"`
+	Template                 string                                `yaml:"template" editor-required:"true"`
 	ExpandedTemplate         string                                `yaml:"expanded-template"`
 	Frameless                bool                                  `yaml:"frameless"`
-	Tables                   map[string]customAPIPresentationTable `yaml:"tables"`
-	Charts                   map[string]customAPIPresentationChart `yaml:"charts"`
+	Tables                   map[string]customAPIPresentationTable `yaml:"tables" editor-semantic:"named-settings"`
+	Charts                   map[string]customAPIPresentationChart `yaml:"charts" editor-semantic:"named-settings"`
 	PresentationJSON         template.JS                           `yaml:"-"`
 	compiledTemplate         *template.Template                    `yaml:"-"`
 	compiledExpandedTemplate *template.Template                    `yaml:"-"`
@@ -180,8 +180,14 @@ func (widget *customAPIWidget) initialize() error {
 		if widget.ExpandedTemplate != "" {
 			return errors.New("expanded-template is not supported inside a status-bar")
 		}
-		if widget.SkipJSONValidation {
+		if widget.CustomAPIRequest != nil && widget.SkipJSONValidation {
 			return errors.New("skip-json-validation is not supported inside a status-bar")
+		}
+		// An ordinary template may render without a primary request. Compact
+		// mode must fetch its locked JSON envelope, so an omitted request is a
+		// configuration error rather than a nil dereference or refresh failure.
+		if widget.CustomAPIRequest == nil || widget.CustomAPIRequest.URL == "" {
+			return errors.New("url is required for compact custom-api")
 		}
 
 		return nil
@@ -1326,7 +1332,9 @@ func customAPIFuncParseTimeInLocation(layout, value string, loc *time.Location) 
 }
 
 func (widget *customAPIWidget) setDefaultTimeout(value durationField) {
-	if !widget.widgetBase.configuredFields["timeout"] {
+	// A template-only widget has no primary HTTP request to inherit into.
+	// Subrequests still inherit their own timeout below.
+	if widget.CustomAPIRequest != nil && !widget.widgetBase.configuredFields["timeout"] {
 		widget.Timeout = value
 	}
 	for _, request := range widget.Subrequests {
@@ -1337,14 +1345,16 @@ func (widget *customAPIWidget) setDefaultTimeout(value durationField) {
 }
 
 func (widget *customAPIWidget) setDefaultAllowInsecure(value bool) {
-	if widget.widgetBase.configuredFields["allow-insecure"] {
+	if widget.CustomAPIRequest == nil || widget.widgetBase.configuredFields["allow-insecure"] {
 		return
 	}
 	widget.AllowInsecure = value
 }
 
 func (widget *customAPIWidget) setDefaultHeaders(value map[string]string) {
-	widget.Headers = mergeStringMaps(value, widget.Headers)
+	if widget.CustomAPIRequest != nil {
+		widget.Headers = mergeStringMaps(value, widget.Headers)
+	}
 }
 
 func setCustomAPIRequestDefaultBasicAuth(request *CustomAPIRequest, value basicAuthDefaults) {

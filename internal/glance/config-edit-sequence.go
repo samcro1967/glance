@@ -19,6 +19,9 @@ const (
 	configEditAdd              = "add-widget-after"
 	configEditAppendWidget     = "append-widget"
 	configEditAppendCollection = "append-collection"
+	configEditResetCollection  = "reset-collection"
+	configEditAddNamedEntry    = "add-named-entry"
+	configEditRemoveNamedEntry = "remove-named-entry"
 	configEditMoveColumn       = "move-to-column"
 	configEditRemoveItem       = "remove-item"
 	configEditDuplicateItem    = "duplicate-item"
@@ -36,6 +39,7 @@ type configEditSequencePlan struct {
 	emptyList       bool
 	insertOwner     *yaml.Node
 	insertKey       string
+	insertKeyIndex  int
 	extra           []configEditSequencePlan
 	scalar          string
 }
@@ -48,7 +52,7 @@ func configEditWidgetSequence(tree *yaml.Node, path []configEditStep) *yaml.Node
 	return node
 }
 
-func (d *configEditDocument) widgetEntry(node *yaml.Node, reorder bool) (configEditToken, bool) {
+func (d *configEditDocument) widgetEntry(node *yaml.Node, reorder, remove bool) (configEditToken, bool) {
 	if !directConfigEditorMapping(node) || node.Style != 0 || node.HeadComment != "" || node.FootComment != "" {
 		return configEditToken{}, false
 	}
@@ -67,7 +71,24 @@ func (d *configEditDocument) widgetEntry(node *yaml.Node, reorder bool) (configE
 		return configEditToken{}, false
 	}
 	return d.blockMappingEntry(node, reorder, func(key string) bool {
-		return reorder || !ordinary[key].protected && !micro[key].protected && (key == "type" || !configEditorProtectedKey(key))
+		if reorder || !ordinary[key].protected && !micro[key].protected && (key == "type" || !configEditorProtectedKey(key)) {
+			return true
+		}
+		// Removal of a literal browser link is reversible without opening the
+		// broader copy policy. Both possible registry owners must agree; a
+		// colliding ordinary/micro type cannot open an unrelated URL field.
+		if !remove {
+			return false
+		}
+		_, target := configEditMappingValue(node, key)
+		allowed := func(fields map[string]configPropertyField) bool {
+			if fields == nil {
+				return true
+			}
+			field, known := fields[key]
+			return known && configEditorLiteralNavigationField(key, field, target)
+		}
+		return allowed(ordinary) && allowed(micro)
 	})
 }
 
@@ -91,8 +112,7 @@ func (d *configEditDocument) collectionEntry(node *yaml.Node, item reflect.Type,
 			return reorder || known && !field.protected && !configEditorProtectedKey(key)
 		})
 	}
-	if node.Kind != yaml.ScalarNode || item.Kind() != reflect.String || item.PkgPath() != "" ||
-		node.ShortTag() != "!!str" || !configEditorSafeText(node.Value) {
+	if !configEditLiteralScalarItem(node, item) {
 		return configEditToken{}, false
 	}
 	token, err := d.token(node)
@@ -114,8 +134,14 @@ func (d *configEditDocument) collectionEntry(node *yaml.Node, item reflect.Type,
 }
 
 func planConfigEditSequence(document *configEditDocument, config *config, before *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	if selector.structure == configEditAddNamedEntry || selector.structure == configEditRemoveNamedEntry {
+		return planConfigEditNamedSettings(document, config, before, selector, value)
+	}
 	if configEditLayoutAction(selector.structure) || selector.scope == configEditDefinition {
 		return planConfigEditLayout(document, config, before, selector, value)
+	}
+	if selector.structure == configEditResetCollection {
+		return planConfigEditScalarListReset(document, config, before, selector, value)
 	}
 	if selector.structure == configEditAppendCollection {
 		return planConfigEditCollectionAppend(document, config, before, selector, value)
@@ -139,7 +165,9 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 	var tail int
 	expectedLength := -1
 	retainEntry := selector.structure == configEditMoveUp || selector.structure == configEditMoveDown || selector.structure == configEditAdd
-	entryFor := func(node *yaml.Node) (configEditToken, bool) { return document.widgetEntry(node, retainEntry) }
+	entryFor := func(node *yaml.Node) (configEditToken, bool) {
+		return document.widgetEntry(node, retainEntry, selector.structure == configEditRemove)
+	}
 	var collection reflect.Value
 	if selector.dashboard != "" {
 		// A dashboard orders page references independently of the page definitions.
@@ -158,54 +186,69 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 		entryFor = func(node *yaml.Node) (configEditToken, bool) {
 			return document.collectionEntry(node, reflect.TypeFor[string](), true)
 		}
+	} else if selector.collection {
+		if len(selector.parts) < 2 || selector.parts[len(selector.parts)-1].key != "" {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		parent := selector
+		parent.parts = selector.parts[:len(selector.parts)-1]
+		path, collection = configEditCollectionDestination(config, before, parent)
+		tail = selector.parts[len(selector.parts)-1].index
+		if len(path) == 0 || !collection.IsValid() || collection.Kind() != reflect.Slice || tail < 0 || tail >= collection.Len() {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		entryFor = func(node *yaml.Node) (configEditToken, bool) {
+			itemType := configEditorValueType(collection.Type().Elem())
+			if selector.structure == configEditRemoveItem && itemType.Kind() == reflect.Struct {
+				if configEditCreationLiteral(node, configEditCreationFields(reflect.New(itemType)), 0) {
+					return document.blockMappingEntry(node, true, func(string) bool { return true })
+				}
+				fields := configEditorFields()(itemType)
+				return document.blockMappingEntry(node, false, func(key string) bool {
+					field, known := fields[key]
+					if !known || field.protected || field.replacement != "" {
+						return false
+					}
+					if !configEditorProtectedKey(key) {
+						return true
+					}
+					_, target := configEditMappingValue(node, key)
+					return configEditorLiteralNavigationField(key, field, target)
+				})
+			}
+			return document.collectionEntry(node, itemType, selector.structure == configEditMoveUp || selector.structure == configEditMoveDown)
+		}
+		expectedLength = collection.Len()
 	} else {
 		location, item, _ := selector.widgetLocation(config)
 		location = configEditWidgetSourcePath(item, before, location)
 		if item == nil || len(location) == 0 {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
+		if selector.structure == configEditRemove && !selector.collection {
+			original := entryFor
+			entryFor = func(node *yaml.Node) (configEditToken, bool) {
+				if token, ok := original(node); ok {
+					return token, true
+				}
+				if configEditCreationLiteralWidget(node, item.GetType(), configEditMicroDestination(config, selector), 0, selector.scope == configEditorFooterScope) {
+					return document.blockMappingEntry(node, true, func(string) bool { return true })
+				}
+				return configEditToken{}, false
+			}
+		}
 		widgetIndex := location[len(location)-1].index
 		tail = widgetIndex
 		path = location[:len(location)-1]
-		if selector.collection {
-			if len(selector.parts) < 2 || selector.parts[len(selector.parts)-1].key != "" {
-				return configEditSequencePlan{}, errConfigEditOperations
-			}
-			parts := selector.parts[:len(selector.parts)-1]
-			collection = reflect.Indirect(configEditorReflectOwner(reflect.ValueOf(item), parts))
-			tail = selector.parts[len(selector.parts)-1].index
-			if !collection.IsValid() || collection.Kind() != reflect.Slice || tail < 0 || tail >= collection.Len() {
-				return configEditSequencePlan{}, errConfigEditOperations
-			}
-			path = append(append(path, configEditStep{index: widgetIndex}), parts...)
-			entryFor = func(node *yaml.Node) (configEditToken, bool) {
-				itemType := configEditorValueType(collection.Type().Elem())
-				if selector.structure == configEditRemoveItem && itemType.Kind() == reflect.Struct {
-					fields := configEditorFields()(itemType)
-					return document.blockMappingEntry(node, false, func(key string) bool {
-						field, known := fields[key]
-						if !known || field.protected || field.replacement != "" {
-							return false
-						}
-						if !configEditorProtectedKey(key) {
-							return true
-						}
-						if itemType.FieldByIndex(field.index).Tag.Get("editor-create-url") == "true" {
-							_, target := configEditMappingValue(node, key)
-							if target != nil {
-								_, allowed := configEditCreationURL(target.Value)
-								return allowed
-							}
-						}
-						return false
-					})
-				}
-				return document.collectionEntry(node, itemType, selector.structure == configEditMoveUp || selector.structure == configEditMoveDown)
-			}
-			expectedLength = collection.Len()
-		}
 	}
 
+	if selector.collection && selector.structure == configEditRemoveItem {
+		if _, scalar := configEditScalarItemField(collection.Type().Elem()); scalar {
+			if raw := configEditOwner(document.root, path); raw != nil && raw.Style == yaml.FlowStyle {
+				return document.planConfigEditScalarFlowList(before, path, collection.Type().Elem(), expectedLength, tail, "", value != nil)
+			}
+		}
+	}
 	raw, expanded := configEditWidgetSequence(document.root, path), configEditWidgetSequence(before, path)
 	if raw == nil || expanded == nil || len(raw.Content) != len(expanded.Content) || tail < 0 || tail >= len(raw.Content) ||
 		expectedLength >= 0 && len(raw.Content) != expectedLength {
@@ -246,19 +289,30 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 	case configEditAdd:
 		plan.token.start = entry.end
 		if value != nil {
-			kind, ok := value.(string)
-			if !ok || !slices.Contains(configEditWidgetTypes(config, selector), kind) {
+			lines, ok := configEditWidgetCreation(config, selector, value)
+			if !ok {
 				return configEditSequencePlan{}, errConfigEditOperations
 			}
 			key := raw.Content[tail].Content[0]
-			left, _ := document.token(key)
+			left, err := document.token(key)
+			if err != nil {
+				return configEditSequencePlan{}, err
+			}
 			prefix := source[entry.start:left.start]
 			ending := "\n"
 			if source[entry.end-2] == '\r' {
 				ending = "\r\n"
 			}
-			plan.post = append(bytes.Clone(prefix), "type: "+kind+ending...)
-			plan.items = slices.Insert(plan.items, tail+1, configEditNewWidgetNode(kind))
+			plan.post = append(bytes.Clone(prefix), lines[0]+ending...)
+			continuation := strings.Repeat(" ", len(prefix))
+			for _, line := range lines[1:] {
+				plan.post = append(plan.post, continuation+line+ending...)
+			}
+			var node yaml.Node
+			if yaml.Unmarshal([]byte(strings.Join(lines, "\n")), &node) != nil || len(node.Content) != 1 {
+				return configEditSequencePlan{}, errConfigEditOperations
+			}
+			plan.items = slices.Insert(plan.items, tail+1, node.Content[0])
 		}
 	case configEditRemove, configEditRemoveItem:
 		if len(raw.Content) == 1 {
@@ -355,11 +409,31 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 	return plan, nil
 }
 
-func configEditNewWidgetNode(kind string) *yaml.Node {
-	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
-		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "type"},
-		{Kind: yaml.ScalarNode, Tag: "!!str", Value: kind},
-	}}
+// Both insertion destinations accept the same registry-backed creation form.
+// A legacy scalar type name is the empty form, not a bypass of required inputs.
+func configEditWidgetCreation(c *config, selector configEditSelector, value any) ([]string, bool) {
+	kind, ok := value.(string)
+	var settings []any
+	if fields, list := value.([]any); list && len(fields) > 0 {
+		kind, ok = fields[0].(string)
+		settings = fields[1:]
+	}
+	if !ok || !slices.Contains(configEditWidgetTypes(c, selector), kind) {
+		return nil, false
+	}
+	fields, ok := configEditCreationLines(configEditWidgetOwner(kind, configEditMicroDestination(c, selector)), settings)
+	if !ok {
+		return nil, false
+	}
+	if selector.scope == configEditorFooterScope {
+		_, list := selector.widgetRegion(c)
+		position := configEditFooterPosition(c, list)
+		if position == "" {
+			return nil, false
+		}
+		fields = append(fields, "position: "+position)
+	}
+	return append([]string{"type: " + configEditMappingKeyText(kind)}, fields...), true
 }
 
 func planConfigEditWidgetAppend(d *configEditDocument, c *config, before *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
@@ -375,32 +449,18 @@ func planConfigEditWidgetAppend(d *configEditDocument, c *config, before *yaml.N
 	if len(path) == 0 {
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
-	kind, ok := value.(string)
-	var settings []any
-	if fields, list := value.([]any); list && len(fields) > 0 {
-		kind, ok = fields[0].(string)
-		settings = fields[1:]
-	}
-	if value != nil && (!ok || !slices.Contains(configEditWidgetTypes(c, selector), kind)) {
+	lines := []string{"type: clock"}
+	if value != nil {
+		var ok bool
+		lines, ok = configEditWidgetCreation(c, selector, value)
+		if !ok {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+	} else if selector.scope == configEditorFooterScope && configEditFooterPosition(c, list) == "" {
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
-	var fields []string
-	if value != nil {
-		var valid bool
-		fields, valid = configEditCreationLines(configEditWidgetOwner(kind, configEditMicroDestination(c, selector)), settings)
-		if !valid {
-			return configEditSequencePlan{}, errConfigEditOperations
-		}
-	}
-	if selector.scope == configEditorFooterScope {
-		position := configEditFooterPosition(c, list)
-		if position == "" {
-			return configEditSequencePlan{}, errConfigEditOperations
-		}
-		fields = append(fields, "position: "+position)
-	}
-	return d.planConfigEditListAppend(before, path, len(list), append([]string{"type: " + kind}, fields...),
-		func(node *yaml.Node) (configEditToken, bool) { return d.widgetEntry(node, true) }, value != nil)
+	return d.planConfigEditListAppend(before, path, len(list), lines,
+		func(node *yaml.Node) (configEditToken, bool) { return d.widgetEntry(node, true, false) }, value != nil)
 }
 
 func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []configEditStep, length int, lines []string,
@@ -410,6 +470,9 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 	key, raw := configEditMappingValue(rawOwner, name)
 	_, expanded := configEditMappingValue(expandedOwner, name)
 	omitted := raw == nil && expanded == nil && length == 0
+	if !directConfigEditorMapping(rawOwner) || !directConfigEditorMapping(expandedOwner) || rawOwner.Style != 0 || expandedOwner.Style != 0 {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
 	if !omitted && (raw == nil || expanded == nil || raw.Kind != yaml.SequenceNode || expanded.Kind != yaml.SequenceNode ||
 		raw.Anchor != "" || len(raw.Content) != length || len(expanded.Content) != length) {
 		return configEditSequencePlan{}, errConfigEditSource
@@ -419,13 +482,18 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 	insertIndex := length
 	if omitted {
 		token, indent, lineEnding, ok := d.mappingInsert(rawOwner, expandedOwner)
+		plan.insertKeyIndex = 2
+		if !ok {
+			token, indent, lineEnding, ok = d.mappingInsertBefore(rawOwner, expandedOwner)
+			plan.insertKeyIndex = 0
+		}
 		if !ok {
 			return configEditSequencePlan{}, errConfigEditSource
 		}
 		ending, continuation = lineEnding, indent+"    "
 		plan.token, plan.insertOwner, plan.insertKey = token, expandedOwner, name
 		plan.sequence = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		plan.post = []byte(indent + name + ":" + ending + indent + "  - " + lines[0] + ending)
+		plan.post = []byte(indent + configEditMappingKeyText(name) + ":" + ending + indent + "  - " + lines[0] + ending)
 	} else if length == 0 {
 		if !sameInspectorYAMLNode(raw, expanded) {
 			return configEditSequencePlan{}, errConfigEditSource
@@ -457,7 +525,11 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 			}
 			offset, insertIndex = anchor.start, 0
 		}
-		first, err := d.token(item.Content[0])
+		firstNode := item
+		if item.Kind == yaml.MappingNode {
+			firstNode = item.Content[0]
+		}
+		first, err := d.token(firstNode)
 		if err != nil {
 			return configEditSequencePlan{}, err
 		}
@@ -521,7 +593,7 @@ func planConfigEditColumnMove(d *configEditDocument, c *config, before *yaml.Nod
 		return configEditSequencePlan{}, errConfigEditSource
 	}
 	moving := raw.Content[sourceIndex]
-	entry, ok := d.widgetEntry(moving, false)
+	entry, ok := d.widgetEntry(moving, false, false)
 	if !ok || !sameInspectorYAMLNode(moving, expanded.Content[sourceIndex]) {
 		return configEditSequencePlan{}, errConfigEditSource
 	}
@@ -542,7 +614,7 @@ func planConfigEditColumnMove(d *configEditDocument, c *config, before *yaml.Nod
 	destination.column = column
 	targetPath, list := destination.widgetRegion(c)
 	insert, err := d.planConfigEditListAppend(before, targetPath, len(list), lines,
-		func(node *yaml.Node) (configEditToken, bool) { return d.widgetEntry(node, true) }, stage)
+		func(node *yaml.Node) (configEditToken, bool) { return d.widgetEntry(node, true, false) }, stage)
 	if err != nil || insert.token.occurrence != entry.occurrence || insert.token.start >= entry.start && insert.token.start <= entry.end {
 		return configEditSequencePlan{}, errConfigEditSource
 	}
@@ -584,10 +656,20 @@ func configEditWidgetTypes(c *config, selector configEditSelector) []string {
 	if configEditMicroDestination(c, selector) {
 		return slices.Sorted(maps.Keys(microWidgetRegistry))
 	}
+	parent := selector
+	if selector.structure == configEditAdd && len(parent.widgets) > 0 {
+		parent.widgets = parent.widgets[:len(parent.widgets)-1]
+	}
+	if len(parent.widgets) > 0 {
+		_, item, _ := parent.widgetLocation(c)
+		if item == nil {
+			return nil
+		}
+		_, types := configEditNestedWidgetCatalog(configEditorValueType(reflect.TypeOf(item)), reflect.TypeFor[widgets]())
+		return types
+	}
 	types := slices.Sorted(maps.Keys(widgetRegistry))
-	direct := selector.structure == configEditAppendWidget && len(selector.widgets) == 0 ||
-		selector.structure == configEditAdd && len(selector.widgets) == 1
-	if !direct || (selector.region != "head-widgets" && selector.region != "bottom-widgets") {
+	if selector.region != "head-widgets" && selector.region != "bottom-widgets" {
 		types = slices.DeleteFunc(types, func(kind string) bool { return kind == "status-bar" })
 	}
 	return types
@@ -596,7 +678,7 @@ func configEditWidgetTypes(c *config, selector configEditSelector) []string {
 func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *frozenConfigEditInputs, baseline *compiledConfigEdit, before *yaml.Node, operation configEditOperation) (*configEditCandidate, error) {
 	selector := operation.selector
 	if operation.value == nil || !configEditLayoutAction(selector.structure) && selector.structure != configEditAdd && selector.structure != configEditAppendWidget &&
-		selector.structure != configEditAddItem && selector.structure != configEditAppendCollection &&
+		selector.structure != configEditAddItem && selector.structure != configEditAppendCollection && selector.structure != configEditAddNamedEntry &&
 		selector.structure != configEditMoveColumn && operation.value != true {
 		return nil, errConfigEditOperations
 	}
@@ -652,6 +734,9 @@ func (plan configEditSequencePlan) applySyntax() {
 	}
 	if plan.insertOwner != nil {
 		key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: plan.insertKey}
-		plan.insertOwner.Content = slices.Insert(plan.insertOwner.Content, 2, key, plan.sequence)
+		if configEditMappingKeyText(plan.insertKey) != plan.insertKey {
+			key.Style = yaml.DoubleQuotedStyle
+		}
+		plan.insertOwner.Content = slices.Insert(plan.insertOwner.Content, plan.insertKeyIndex, key, plan.sequence)
 	}
 }

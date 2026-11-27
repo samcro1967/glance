@@ -1,4 +1,5 @@
 const maxOperations = 16;
+const maxCreationDepth = 4;
 
 export function isStructuralField(field) {
     return ['action', 'add-widget', 'add-item', 'move-column'].includes(field?.kind);
@@ -8,7 +9,10 @@ export function settingsGroups(fields) {
     const groups = new Map();
     for (const field of fields) {
         const path = field.property.split('.');
-        if (field.scope === 'global' && path.length > 1) path.shift();
+        if (field.scope === 'global' && path.length > 1) {
+            path.shift();
+            if (field.property.startsWith('theme.presets.')) path.shift();
+        }
         const name = path.pop();
         const group = field.group || path.map(segment => segment.charAt(0).toUpperCase() +
             segment.slice(1).replaceAll('-', ' ').replace(/\[(\d+)\]/g, ' $1')).join(' · ');
@@ -21,9 +25,9 @@ export function settingsGroups(fields) {
 // The inspector projection retains all page/column/widget indexes and flattens
 // only the synthetic "Child widgets" section around nested widgets.
 export function editorFieldKey(field, snapshot) {
-    if (!/^[a-z][a-z0-9-]*(?:\[\d+\])?(?:\.[a-z][a-z0-9-]*(?:\[\d+\])?)*$/.test(field.property) || !fieldKind(field)) return undefined;
+    if (!/^[a-z][a-z0-9-]*(?:\[\d+\])?(?:\.[a-z0-9][a-z0-9-]*(?:\[\d+\])?)*$/.test(field.property) || !fieldKind(field)) return undefined;
     if (field.scope === 'global') {
-        const scope = field.property.split('.', 1)[0];
+        const scope = field.property.startsWith('theme.presets.') ? 'theme-presets' : field.property.split('.', 1)[0];
         const index = snapshot.global?.findIndex(node => node.scope === scope);
         return index >= 0 ? 'global.' + index + ':' + field.property : undefined;
     }
@@ -61,8 +65,10 @@ export function editorFieldKey(field, snapshot) {
 
 function fieldKind(field) {
     if (field.value === null && field.state === 'default') {
+        if (field.kind === 'text' && Array.isArray(field.options) && field.options.length) return 'enum';
         if (['boolean', 'integer', 'decimal', 'text'].includes(field.kind)) return field.kind;
-        if (['duration', 'color'].includes(field.kind)) return 'text';
+        if (['duration', 'color', 'icon', 'timezone', 'cron', 'decoration-icon', 'asset-image'].includes(field.kind)) return 'text';
+        if (field.kind === 'url') return 'url';
     }
     switch (field.kind) {
     case 'action': return typeof field.value === 'boolean' ? 'action' : undefined;
@@ -72,6 +78,12 @@ function fieldKind(field) {
     case 'boolean': return typeof field.value === 'boolean' ? 'boolean' : undefined;
     case 'integer': return Number.isSafeInteger(field.value) ? 'integer' : undefined;
     case 'decimal': return Number.isFinite(field.value) ? 'decimal' : undefined;
+    case 'url': return typeof field.value === 'string' ? 'url' : undefined;
+    case 'timezone':
+    case 'cron':
+    case 'decoration-icon':
+    case 'asset-image':
+    case 'icon':
     case 'duration':
     case 'color':
         return typeof field.value === 'string' ? 'text' : undefined;
@@ -82,9 +94,9 @@ function fieldKind(field) {
     }
 }
 
-export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel }) {
+export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel, contextScope }) {
     if (!endpoint) return {
-        snapshot() {}, reset() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
+        snapshot() {}, navigate() {}, reset() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
     };
     const bar = find('edit-bar');
     const status = find('edit-status');
@@ -103,6 +115,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     const libraryList = find('library-list');
     let capability, pending, blocked, busy, message, timer;
     let epoch = 0;
+    let snapshotResult, loadedScope, desiredScope, scopeLoad;
+    let loading = false;
     const fields = new Map();
     const fieldsByNode = new Map();
     const draft = new Map();
@@ -122,25 +136,26 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function update() {
-        const editable = capability && fields.size && !blocked && !pending;
-        mode.textContent = editable ? 'Editable' : 'Read only';
-        limits.hidden = !enumerationIncomplete();
+        const editable = capability && (fields.size || draft.size) && !blocked && !pending;
+        mode.textContent = loading ? 'Loading' : editable ? 'Editable' : 'Read only';
+        mode.dataset.editorScope = loading ? '' : loadedScope ?? '';
+        limits.hidden = loading || !enumerationIncomplete();
         limits.textContent = limits.hidden ? '' :
-            'Editing options are incomplete because this configuration reached an editor enumeration limit. Shown controls are available. Other controls may not have been checked.';
-        bar.hidden = !editable && !pending && !blocked && !message;
+            'Editing options are incomplete because this configuration context reached an editor enumeration limit. Shown controls are available. Other controls may not have been checked.';
+        bar.hidden = !loading && !editable && !pending && !blocked && !message;
         apply.hidden = discard.hidden = !editable;
         check.hidden = !pending || Boolean(blocked);
-        apply.disabled = discard.disabled = busy || !draft.size;
+        apply.disabled = discard.disabled = loading || busy || !draft.size;
         check.disabled = Boolean(busy);
-        refresh.disabled = blocksRefresh();
+        refresh.disabled = loading || blocksRefresh();
         const stagedAction = isStructuralField(draft.values().next().value?.field);
         const controls = find('content').querySelectorAll('[data-editor-handle]');
         for (const input of controls) {
-            input.disabled = busy || Boolean(selectedFile() && selectedFile() !== input.dataset.editorFile) ||
+            input.disabled = loading || busy || Boolean(selectedFile() && selectedFile() !== input.dataset.editorFile) ||
                 ((stagedAction || input.dataset.editorAction === 'true' || draft.size === maxOperations) &&
                     draft.size > 0 && !draft.has(input.dataset.editorHandle));
         }
-        status.textContent = message || (draft.size
+        status.textContent = loading ? 'Loading editing controls…' : message || (draft.size
             ? draft.size + (draft.size === 1 ? ' change staged' : ' changes staged') + ' in one file.'
             : '');
     }
@@ -149,7 +164,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (review.open) review.close();
         if (library.open) library.close();
         libraryChoice = undefined;
-        capability = undefined;
+        capability = loadedScope = undefined;
         fields.clear();
         fieldsByNode.clear();
         draft.clear();
@@ -158,6 +173,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
 
     function reset(accessLost = false) {
         epoch++;
+        snapshotResult = desiredScope = scopeLoad = undefined;
+        loading = false;
         clearCapability();
         if (accessLost) {
             pending = blocked = message = undefined;
@@ -167,41 +184,102 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         update();
     }
 
+    // Only the active context is displayed. Keep staged operations and their
+    // exact opaque handles across navigation; serialize requests so an older
+    // response cannot evict handles from a newer context on the server.
+    function navigate() {
+        if (!contextScope || !snapshotResult || pending || blocked) return;
+        desiredScope = contextScope();
+        if (scopeLoad) return scopeLoad;
+        if (capability && loadedScope === desiredScope) return;
+        const current = ++epoch;
+        loading = true;
+        fields.clear();
+        fieldsByNode.clear();
+        render();
+        update();
+        scopeLoad = (async () => {
+            while (current === epoch && (!capability || loadedScope !== desiredScope)) {
+                const scope = desiredScope;
+                if (!await requestCapability(snapshotResult, current, scope) || current !== epoch) break;
+                loadedScope = scope;
+            }
+        })().finally(() => {
+            if (current !== epoch) return;
+            scopeLoad = undefined;
+            loading = false;
+            render();
+            update();
+        });
+        return scopeLoad;
+    }
+
     async function snapshot(result) {
         if (blocked || pending || result.rejected) return;
+        if (contextScope) {
+            snapshotResult = result;
+            return navigate();
+        }
         const current = ++epoch;
+        await requestCapability(result, current);
+        if (current === epoch) {
+            render();
+            update();
+        }
+    }
+
+    function capabilityFailure(text, scoped) {
+        if (scoped) {
+            const staged = draft.size;
+            clearCapability();
+            if (staged) text += ' Staged changes were discarded; review and stage them again.';
+        }
+        message = text;
+        return false;
+    }
+
+    async function requestCapability(result, current, scope) {
+        const scoped = scope !== undefined;
+        const prior = capability;
+        const query = new URLSearchParams();
+        const headers = {};
+        if (scoped) {
+            query.set('scope', scope);
+            if (prior) {
+                headers['X-Glance-Config-Base'] = prior.revision;
+                if (draft.size) headers['X-Glance-Config-Retain'] = [...draft.keys()].join(',');
+            }
+        }
         try {
-            const response = await fetch(endpoint, { cache: 'no-store', credentials: 'same-origin' });
-            if (current !== epoch) return;
+            const response = await fetch(endpoint + (scoped ? '?' + query : ''), { cache: 'no-store', credentials: 'same-origin', headers, signal: AbortSignal.timeout(30000) });
+            if (current !== epoch) return false;
             if (!response.ok) {
                 switch (response.status) {
                 case 401:
                 case 403:
                 case 404:
-                    message = 'Editing access changed. Sign in or refresh the workspace.';
-                    break;
+                    return capabilityFailure('Editing access changed. Sign in or refresh the workspace.', scoped);
                 case 409:
-                    message = 'Editing needs a current snapshot with verifiable sources. Refresh and review the configuration.';
-                    break;
+                    return capabilityFailure('Editing needs a current snapshot with verifiable sources. Refresh and review the configuration.', scoped);
                 case 422:
-                    message = 'Editing requires a configuration that passes strict validation.';
-                    break;
+                    return capabilityFailure('Editing requires a configuration that passes strict validation.', scoped);
                 default:
-                    message = 'Editing is unavailable. Check the deployment, recovery directory and latest configuration reload.';
+                    return capabilityFailure('Editing is unavailable. Check the deployment, recovery directory and latest configuration reload.', scoped);
                 }
-                update();
-                return;
             }
             const data = await response.json();
-            if (current !== epoch) return;
+            if (current !== epoch) return false;
             const expires = Date.parse(data.expires);
             if (data.snapshotRevision !== result.revision || !(expires > Date.now()) ||
-                !Array.isArray(data.fields) || typeof data.revision !== 'string' || typeof data.csrf !== 'string') {
-                message = 'Editing could not verify the current snapshot. Refresh the workspace.';
-                update();
-                return;
+                !Array.isArray(data.fields) || typeof data.revision !== 'string' || typeof data.csrf !== 'string' ||
+                (scoped && data.scope !== scope) ||
+                (scoped && prior && (data.revision !== prior.revision || data.csrf !== prior.csrf))) {
+                return capabilityFailure('Editing could not verify the current snapshot. Refresh the workspace.', scoped);
             }
             capability = data;
+            fields.clear();
+            fieldsByNode.clear();
+            message = '';
             for (const field of data.fields) {
                 const key = editorFieldKey(field, result.snapshot);
                 if (!key) continue;
@@ -217,6 +295,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                         ? 'Supported properties were found, but their source files do not meet the writable filesystem requirements.'
                         : 'No supported edits could be verified for the current configuration.';
             }
+            clearTimeout(timer);
             timer = setTimeout(() => {
                 if (current !== epoch || pending) return;
                 reset();
@@ -224,23 +303,21 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 render();
                 update();
             }, expires - Date.now());
-            render();
-            update();
+            return true;
         } catch {
-            if (current !== epoch) return;
-            message = 'Unable to load editing controls.';
-            update();
+            if (current !== epoch) return false;
+            return capabilityFailure('Unable to load editing controls.', scoped);
         }
     }
 
     function alternateFields(key) {
-        if (!capability || blocked || pending) return [];
+        if (!capability || loading || blocked || pending) return [];
         return fieldsByNode.get(key) ?? [];
     }
 
     function control(key, label, property, create, context, compact = false) {
         const field = fields.get(key + ':' + property);
-        if (!capability || blocked || pending || !field) return undefined;
+        if (!capability || loading || blocked || pending || !field) return undefined;
         const row = create('label', undefined, 'inspector-edit-field');
         const proposed = draft.get(field.handle);
         const value = proposed?.value ?? field.value;
@@ -320,7 +397,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             input.indeterminate = value === null;
             row.append(input, create('span', 'Enabled'));
         } else if (kind === 'enum') {
-            if (isStructuralField(field)) {
+            if (isStructuralField(field) || value === null) {
                 const placeholder = create('option', label);
                 placeholder.value = '';
                 input.append(placeholder);
@@ -333,12 +410,15 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             input.value = value ?? '';
             row.append(input);
         } else {
-            input.type = kind === 'text' ? 'text' : 'number';
-            if (kind === 'text') input.maxLength = 160;
+            input.type = ['text', 'url'].includes(kind) ? kind : 'number';
+            if (['text', 'url'].includes(kind)) input.maxLength = 160;
             else input.step = kind === 'integer' ? '1' : 'any';
             input.value = value ?? '';
             if (field.kind === 'duration') input.placeholder = '15m';
             if (field.kind === 'color') input.placeholder = '240 8 9';
+            if (field.kind === 'icon' || field.kind === 'decoration-icon') input.placeholder = 'mdi:home';
+            if (field.kind === 'asset-image') input.placeholder = '/assets/background.png';
+            if (field.kind === 'cron') input.placeholder = '15 6 * * *';
             if (field.kind === 'add-item') input.placeholder = label;
             row.append(input);
         }
@@ -468,13 +548,161 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         form.append(create('h3', choice.field.creationFields
             ? choice.field.property.endsWith('.append-collection') ? 'Configure new item' : choice.label
             : 'Configure ' + kind.replaceAll('-', ' ')));
+        // Each nested form emits the same name/value pairs as the root.
+        // Optional containers are disabled until explicitly included, so
+        // required child inputs never force an omitted parent into YAML.
+        const fields = renderCreationFields(metadata, form);
+        const buttons = create('div', undefined, 'inspector-actions');
+        if (choice.field.options.length > 1) {
+            const back = create('button', 'Back to types');
+            back.type = 'button';
+            back.addEventListener('click', () => {
+                librarySearch.hidden = false;
+                populateLibrary();
+                librarySearch.focus();
+            });
+            buttons.append(back);
+        }
+        const submit = create('button', choice.field.property.startsWith('rename-') ? 'Stage rename' : 'Stage creation');
+        submit.type = 'submit';
+        buttons.append(submit);
+        form.append(buttons);
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            const values = fields.collect();
+            if (values !== null) choice.choose([kind, ...values]);
+        });
+        submit.disabled = fields.unavailable;
+        libraryList.append(form);
+        (fields.firstRequired ?? submit).focus();
+    }
+
+    function renderCreationFields(metadata, container, depth = 0) {
         const optional = create('details');
         optional.append(create('summary', 'Optional settings'));
         const fields = [];
+        let firstRequired;
+        let unavailable = false;
         for (const field of metadata) {
-            const label = create('label', field.name.replaceAll('-', ' ') + (field.required ? ' (required)' : ''));
+            const labelText = field.name.replaceAll('-', ' ') + (field.required ? ' (required)' : '');
+            if (field.kind === 'unavailable') {
+                container.append(create('p', labelText + ': this input is not supported by the generated form.'));
+                unavailable = unavailable || field.required;
+                continue;
+            }
+            if (['mapping', 'collection', 'scalar-list', 'widget-list'].includes(field.kind)) {
+                if (depth >= maxCreationDepth) {
+                    container.append(create('p', labelText + ': nested creation limit reached. Add this item after creating its parent.'));
+                    unavailable = unavailable || field.required;
+                    continue;
+                }
+                const group = create('fieldset', undefined, 'inspector-creation-group');
+                group.append(create('legend', labelText));
+                const contents = create('fieldset', undefined, 'inspector-creation-contents');
+                group.append(contents);
+                let collect;
+                if (field.kind === 'mapping') {
+                    const nested = renderCreationFields(field.children ?? [], contents, depth + 1);
+                    if (field.nonEmpty) contents.append(create('p', 'Select at least one setting.', 'inspector-muted'));
+                    collect = () => {
+                        const values = nested.collect();
+                        return field.nonEmpty && !values?.length ? null : values;
+                    };
+                    unavailable = unavailable || field.required && nested.unavailable;
+                } else {
+                    const items = [];
+                    const missingRequired = fields => fields.some(child => child.required &&
+                        (child.kind === 'unavailable' || missingRequired(child.children ?? [])));
+                    unavailable = unavailable || field.required && missingRequired(field.children ?? []);
+                    const rows = create('div');
+                    const add = create('button', 'Add ' + field.name.replaceAll('-', ' ') + ' item');
+                    add.type = 'button';
+                    const renderRows = () => {
+                        rows.replaceChildren(...items.map(item => item.row));
+                        add.disabled = items.length >= 16;
+                    };
+                    const appendItem = () => {
+                        if (items.length >= 16) return;
+                        const row = create('fieldset', undefined, 'inspector-creation-group');
+                        let nested;
+                        let type;
+                        if (field.kind === 'widget-list') {
+                            // Resolve the selected registry entry lazily. Catalog entries
+                            // are shared and bounded; choosing a container never renders
+                            // an infinitely recursive tree of its possible children.
+                            const label = create('label', 'Widget type (required)');
+                            type = create('select');
+                            type.required = true;
+                            const placeholder = create('option', 'Select type');
+                            placeholder.value = '';
+                            type.append(placeholder);
+                            for (const kind of field.options ?? []) {
+                                const option = create('option', kind.replaceAll('-', ' '));
+                                option.value = kind;
+                                type.append(option);
+                            }
+                            type.value = '';
+                            label.append(type);
+                            const settings = create('div');
+                            row.append(label, settings);
+                            type.addEventListener('change', () => {
+                                settings.replaceChildren();
+                                nested = undefined;
+                                const metadata = capability.creation?.[field.catalog + ':' + type.value];
+                                if (!field.options.includes(type.value) || !metadata) return;
+                                nested = renderCreationFields(metadata, settings, depth + 1);
+                            });
+                        } else {
+                            nested = renderCreationFields(field.children ?? [], row, depth + 1);
+                        }
+                        const item = { row, collect() {
+                            const values = nested?.collect() ?? null;
+                            if (values === null) return null;
+                            if (type) return [type.value, ...values];
+                            if (field.kind !== 'scalar-list') return values;
+                            return values.length === 2 && values[0] === 'value' ? values[1] : null;
+                        } };
+                        const remove = create('button', 'Remove item');
+                        remove.type = 'button';
+                        remove.addEventListener('click', () => {
+                            items.splice(items.indexOf(item), 1);
+                            renderRows();
+                        });
+                        row.append(remove);
+                        items.push(item);
+                        renderRows();
+                    };
+                    add.addEventListener('click', appendItem);
+                    contents.append(rows, add);
+                    if (field.required) appendItem();
+                    collect = () => {
+                        if (field.required && !items.length) return null;
+                        const values = items.map(item => item.collect());
+                        return values.includes(null) ? null : values;
+                    };
+                }
+                let include;
+                if (!field.required) {
+                    const includeLabel = create('label', 'Set ' + field.name.replaceAll('-', ' '));
+                    include = create('input');
+                    include.type = 'checkbox';
+                    include.checked = false;
+                    contents.disabled = true;
+                    includeLabel.append(include);
+                    include.addEventListener('change', () => { contents.disabled = !include.checked; });
+                    // Put the opt-in outside the disabled fieldset.
+                    const section = create('div', undefined, 'inspector-creation-nested');
+                    section.append(includeLabel, group);
+                    optional.append(section);
+                } else {
+                    container.append(group);
+                }
+                fields.push({ field, include, collect });
+                continue;
+            }
+            const label = create('label', labelText);
             const input = create(field.options?.length ? 'select' : 'input');
-            input.required = field.required;
+            input.required = field.required && field.kind !== 'boolean';
             if (field.options?.length) {
                 if (!field.options.includes(field.default)) input.append(create('option'));
                 for (const value of field.options) {
@@ -494,38 +722,51 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             }
             if (input.type !== 'checkbox') input.value = field.default ?? '';
             label.append(input);
-            (field.required ? form : optional).append(label);
-            fields.push({ field, input, initial: input.type === 'checkbox' ? input.checked : input.value });
-        }
-        if (optional.childElementCount > 1) form.append(optional);
-        const buttons = create('div', undefined, 'inspector-actions');
-        if (choice.field.options.length > 1) {
-            const back = create('button', 'Back to types');
-            back.type = 'button';
-            back.addEventListener('click', () => {
-                librarySearch.hidden = false;
-                populateLibrary();
-                librarySearch.focus();
-            });
-            buttons.append(back);
-        }
-        const submit = create('button', choice.field.property.startsWith('rename-') ? 'Stage rename' : 'Stage creation');
-        submit.type = 'submit';
-        buttons.append(submit);
-        form.append(buttons);
-        form.addEventListener('submit', event => {
-            event.preventDefault();
-            const values = [kind];
-            for (const { field, input, initial } of fields) {
-                const current = input.type === 'checkbox' ? input.checked : input.value;
-                if (current !== initial || field.required) {
-                    values.push(field.name, input.type === 'number' ? input.valueAsNumber : current);
-                }
+            let include;
+            if (field.required) {
+                container.append(label);
+                firstRequired ??= input;
+            } else {
+                const row = create('div', undefined, 'inspector-creation-option');
+                const includeLabel = create('label', 'Set');
+                include = create('input');
+                include.type = 'checkbox';
+                include.checked = false;
+                include.setAttribute('aria-label', 'Set ' + field.name.replaceAll('-', ' '));
+                includeLabel.append(include);
+                input.addEventListener('input', () => { include.checked = true; });
+                input.addEventListener('change', () => { include.checked = true; });
+                include.addEventListener('change', () => {
+                    if (!include.checked) {
+                        if (input.type === 'checkbox') input.checked = field.default === true;
+                        else input.value = field.default ?? '';
+                    }
+                });
+                row.append(label, includeLabel);
+                optional.append(row);
             }
-            choice.choose(values);
-        });
-        libraryList.append(form);
-        (fields.find(item => item.field.required)?.input ?? submit).focus();
+            fields.push({ field, include, collect() {
+                const current = input.type === 'checkbox' ? input.checked : input.value;
+                const value = input.type === 'number' ? input.valueAsNumber : current;
+                if (input.type === 'number' && !Number.isFinite(value)) {
+                    input.focus();
+                    return null;
+                }
+                return value;
+            } });
+        }
+        if (optional.childElementCount > 1) container.append(optional);
+        return { firstRequired, unavailable, collect() {
+            if (unavailable) return null;
+            const values = [];
+            for (const { field, include, collect } of fields) {
+                if (!field.required && !include?.checked) continue;
+                const value = collect();
+                if (value === null) return null;
+                values.push(field.name, value);
+            }
+            return values;
+        } };
     }
 
     function reviewValue(value) {
@@ -537,7 +778,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function openReview() {
-        if (busy || !capability || !draft.size || pending || review.open) return;
+        if (busy || loading || !capability || !draft.size || pending || review.open) return;
         const list = find('review-list');
         list.replaceChildren();
         const impacts = [];
@@ -551,7 +792,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     ' → ' + reviewValue(value);
             row.append(create('span', description));
             list.append(row);
-            if (field.property.startsWith('remove-') || field.property.endsWith('.remove-item')) {
+            if (field.property.startsWith('remove-') || field.property.endsWith('.remove-item') || field.property.endsWith('.reset-collection') || field.property.endsWith('.remove-named-entry')) {
                 impacts.push('Remove this item from the configuration.');
             }
             if (field.sharedDashboards > 1) {
@@ -566,7 +807,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     reviewSubmit.addEventListener('click', async () => {
-        if (busy || !capability || !draft.size || pending || !review.open || (!reviewImpact.hidden && !reviewConfirm.checked)) return;
+        if (busy || loading || !capability || !draft.size || pending || !review.open || (!reviewImpact.hidden && !reviewConfirm.checked)) return;
         const { revision, csrf } = capability;
         const changes = [...draft.values()];
         const shared = changes.some(({ field }) => field.sharedDashboards > 1);
@@ -607,5 +848,5 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         update();
         focusSelection();
     });
-    return { snapshot, reset, control, alternateFields, blocksRefresh, enumerationIncomplete, update, isStaged: handle => draft.has(handle) };
+    return { snapshot, navigate, reset, control, alternateFields, blocksRefresh, enumerationIncomplete, update, isStaged: handle => draft.has(handle) };
 }

@@ -325,11 +325,11 @@ type widgetBase struct {
 	Type                    string                 `yaml:"type"`
 	Title                   string                 `yaml:"title"`
 	Icon                    customIconField        `yaml:"icon"`
-	TitleURL                string                 `yaml:"title-url"`
+	TitleURL                string                 `yaml:"title-url" editor-semantic:"navigation-url"`
 	HideHeader              bool                   `yaml:"hide-header"`
 	CSSClass                string                 `yaml:"css-class"`
 	CustomCacheDuration     durationField          `yaml:"cache"`
-	CustomCacheCron         string                 `yaml:"cache-cron"`
+	CustomCacheCron         string                 `yaml:"cache-cron" editor-semantic:"cache-schedule"`
 	OpenLinksInNewTab       bool                   `yaml:"-"`
 	ContentAvailable        bool                   `yaml:"-"`
 	Critical                bool                   `yaml:"-"`

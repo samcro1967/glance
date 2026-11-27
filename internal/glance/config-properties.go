@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -62,12 +64,16 @@ func (*orderedYAMLMap[K, V]) configPropertyValueType() reflect.Type {
 }
 
 type configPropertyField struct {
-	typeOf      reflect.Type
-	index       []int
-	replacement string
-	protected   bool
-	group       string
-	help        string
+	typeOf        reflect.Type
+	index         []int
+	replacement   string
+	protected     bool
+	group         string
+	help          string
+	semantic      string
+	required      bool
+	choices       []string
+	choiceDefault string
 }
 
 type configPropertyScanner struct {
@@ -123,7 +129,10 @@ func (s *configPropertyScanner) structFields(t reflect.Type) map[string]configPr
 			if child.Kind() == reflect.Struct {
 				for name, inherited := range s.structFields(child) {
 					inherited.index = append(append([]int(nil), field.Index...), inherited.index...)
-					inherited.protected = inherited.protected || field.Tag.Get("editor") == "protected"
+					inherited.protected = inherited.protected || field.Tag.Get("editor") == "protected" || slices.Contains(strings.Split(field.Tag.Get("editor-protected"), ","), name)
+					// An inline owner can require an inherited field at creation without
+					// making it required on every other owner of the same embedded type.
+					inherited.required = (inherited.required || slices.Contains(strings.Split(field.Tag.Get("editor-required"), ","), name)) && !slices.Contains(strings.Split(field.Tag.Get("editor-optional"), ","), name)
 					fields[name] = inherited
 				}
 			}
@@ -134,7 +143,12 @@ func (s *configPropertyScanner) structFields(t reflect.Type) map[string]configPr
 			name = strings.ToLower(field.Name)
 		}
 		property := configPropertyField{typeOf: field.Type, index: field.Index, protected: field.Tag.Get("editor") == "protected",
-			group: field.Tag.Get("editor-group"), help: field.Tag.Get("editor-help")}
+			group: field.Tag.Get("editor-group"), help: field.Tag.Get("editor-help"),
+			semantic: field.Tag.Get("editor-semantic"), required: field.Tag.Get("editor-required") == "true",
+			choiceDefault: field.Tag.Get("config-choice-default")}
+		if choices := field.Tag.Get("config-choices"); choices != "" {
+			property.choices = strings.Split(choices, ",")
+		}
 		// This compatibility alias is explicitly retained by markets.initialize.
 		if t == reflect.TypeFor[marketsWidget]() && name == "stocks" {
 			property.replacement = "markets"
@@ -142,6 +156,28 @@ func (s *configPropertyScanner) structFields(t reflect.Type) map[string]configPr
 		fields[name] = property
 	}
 	return fields
+}
+
+// Validators and generated controls use the same finite-choice metadata. A
+// cache local to the authoritative field scanner avoids reflecting on every
+// page or widget initialization. Empty/omitted semantics remain with callers.
+var configChoiceFields sync.Map
+
+func configChoiceValues[T any](_ T, key string) []string {
+	t := reflect.TypeFor[T]()
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	fields, ok := configChoiceFields.Load(t)
+	if !ok {
+		scanner := configPropertyScanner{fields: make(map[reflect.Type]map[string]configPropertyField)}
+		fields, _ = configChoiceFields.LoadOrStore(t, scanner.structFields(t))
+	}
+	return fields.(map[string]configPropertyField)[key].choices
+}
+
+func configChoiceAllowed[T any](owner T, key, value string) bool {
+	return slices.Contains(configChoiceValues(owner, key), value)
 }
 
 type configYAMLProperty struct{ key, value *yaml.Node }

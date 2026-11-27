@@ -35,7 +35,7 @@ type dnsStatsWidget struct {
 	HourFormat     string        `yaml:"hour-format"`
 	HideGraph      bool          `yaml:"hide-graph"`
 	HideTopDomains bool          `yaml:"hide-top-domains"`
-	Service        string        `yaml:"service"`
+	Service        string        `yaml:"service" editor-required:"true"`
 	AllowInsecure  bool          `yaml:"allow-insecure"`
 	Timeout        durationField `yaml:"timeout"`
 	URL            string        `yaml:"url"`

@@ -51,9 +51,9 @@ type statusBarCompactItem struct {
 
 type statusBarWidget struct {
 	widgetBase `yaml:",inline"`
-	Widgets    microWidgets `yaml:"widgets"`
-	Mode       string       `yaml:"mode"`
-	Speed      string       `yaml:"speed"`
+	Widgets    microWidgets `yaml:"widgets" editor-required:"true"`
+	Mode       string       `yaml:"mode" config-choices:"ticker,wrap" config-choice-default:"ticker"`
+	Speed      string       `yaml:"speed" config-choices:"slow,normal,fast" config-choice-default:"normal"`
 }
 
 func (widget *statusBarWidget) childWidgets() widgets { return widget.Widgets.asWidgets() }
@@ -64,13 +64,13 @@ func (widget *statusBarWidget) initialize() error {
 	if widget.Mode == "" {
 		widget.Mode = "ticker"
 	}
-	if widget.Mode != "ticker" && widget.Mode != "wrap" {
+	if !configChoiceAllowed(widget, "mode", widget.Mode) {
 		return errors.New("mode can only be either ticker or wrap")
 	}
 	if widget.Speed == "" {
 		widget.Speed = "normal"
 	}
-	if widget.Speed != "slow" && widget.Speed != "normal" && widget.Speed != "fast" {
+	if !configChoiceAllowed(widget, "speed", widget.Speed) {
 		return errors.New("speed can only be slow, normal or fast")
 	}
 	if len(widget.Widgets) == 0 {

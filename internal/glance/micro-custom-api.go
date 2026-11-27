@@ -5,7 +5,7 @@ import "html/template"
 var microCustomAPITemplate = mustParseTemplate("footer-micro-custom-api.html")
 
 type microCustomAPI struct {
-	customAPIWidget `yaml:",inline"`
+	customAPIWidget `yaml:",inline" editor-optional:"template" editor-required:"url" editor-protected:"tables,charts,template,expanded-template,subrequests,options,skip-json-validation"`
 	Position        int  `yaml:"position"`
 	SameTab         bool `yaml:"same-tab"`
 }

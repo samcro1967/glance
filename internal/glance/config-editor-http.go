@@ -83,7 +83,12 @@ func (editor *configEditor) handle(w http.ResponseWriter, request *http.Request)
 		case mutation:
 			code, response = editor.submit(active, request, submission, fingerprint, session, actor, binding, now)
 		default:
-			code, response = editor.capability(active, actor, binding, now)
+			scope, base, retain, valid := parseConfigEditorScope(active, request)
+			if !valid {
+				code, response = http.StatusBadRequest, configEditorStatus{Outcome: "rejected"}
+				return
+			}
+			code, response = editor.capability(active, actor, binding, now, scope, base, retain)
 		}
 	})
 	writeConfigEditorResponse(w, code, response)
@@ -129,15 +134,8 @@ func readConfigEditorSubmission(w http.ResponseWriter, request *http.Request) (c
 				return submission, empty, false
 			}
 		case []any:
-			if operation.Reset || len(operation.Value.([]any)) > 1+configEditMaxOperations*2 {
+			if operation.Reset || !validConfigEditCreationValue(operation.Value) {
 				return submission, empty, false
-			}
-			for _, element := range operation.Value.([]any) {
-				switch element.(type) {
-				case bool, string, json.Number:
-				default:
-					return submission, empty, false
-				}
 			}
 		case nil:
 			if !operation.Reset {
@@ -158,7 +156,7 @@ func uniqueConfigEditorJSON(body []byte) bool {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	var scan func(int) bool
 	scan = func(depth int) bool {
-		if depth > 5 {
+		if depth > 2*configEditCreationDepth+6 {
 			return false
 		}
 		token, err := decoder.Token()

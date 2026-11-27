@@ -15,7 +15,7 @@ var markdownWidgetTemplate = mustParseTemplate("markdown.html", "widget-base.htm
 
 type markdownWidget struct {
 	widgetBase `yaml:",inline"`
-	Source     string        `yaml:"source"`
+	Source     string        `yaml:"source" editor-required:"true"`
 	File       string        `yaml:"file"`
 	Content    template.HTML `yaml:"-"`
 	markdown   goldmark.Markdown

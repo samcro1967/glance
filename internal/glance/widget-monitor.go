@@ -19,10 +19,10 @@ var (
 )
 
 type monitorSite struct {
-	*SiteStatusRequest `yaml:",inline"`
+	*SiteStatusRequest `yaml:",inline" editor-required:"url"`
 	Status             *siteStatus          `yaml:"-"`
 	URL                string               `yaml:"-"`
-	ErrorURL           string               `yaml:"error-url"`
+	ErrorURL           string               `yaml:"error-url" editor-semantic:"navigation-url"`
 	Title              string               `yaml:"title"`
 	Description        string               `yaml:"description"`
 	Icon               customIconField      `yaml:"icon"`

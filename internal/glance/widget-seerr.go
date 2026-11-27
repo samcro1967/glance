@@ -18,8 +18,8 @@ var seerrWidgetExpandedTemplate = mustParseTemplate("seerr-expanded.html")
 type seerrWidget struct {
 	widgetBase `yaml:",inline"`
 
-	Server        string        `yaml:"server"`
-	APIKey        string        `yaml:"api-key"`
+	Server        string        `yaml:"server" editor-required:"true"`
+	APIKey        string        `yaml:"api-key" editor-required:"true"`
 	View          string        `yaml:"view"`
 	Limit         int           `yaml:"limit"`
 	CollapseAfter int           `yaml:"collapse-after"`

@@ -775,7 +775,7 @@ func (d *configEditDocument) copyablePageWidgets(page *yaml.Node) bool {
 			return false
 		}
 		for _, widget := range list.Content {
-			if _, ok := d.widgetEntry(widget, false); !ok {
+			if _, ok := d.widgetEntry(widget, false, false); !ok {
 				return false
 			}
 		}

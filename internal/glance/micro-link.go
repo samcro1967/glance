@@ -8,9 +8,9 @@ import (
 var microLinkTemplate = mustParseTemplate("micro-link.html")
 
 type microLink struct {
-	widgetBase `yaml:",inline"`
+	widgetBase `yaml:",inline" editor-required:"title"`
 	Position   int    `yaml:"position"`
-	URL        string `yaml:"url"`
+	URL        string `yaml:"url" editor-semantic:"navigation-url" editor-required:"true"`
 	SameTab    bool   `yaml:"same-tab"`
 }
 

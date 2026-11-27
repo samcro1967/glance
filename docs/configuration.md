@@ -921,12 +921,19 @@ areas keeps that draft available. Use **Discard** to clear it. After a conflict,
 configuration before staging again. If the Apply response is interrupted,
 use **Check apply status** to retrieve its outcome.
 
-The editor checks at most 12,000 candidate controls and issues at most 4,096
-write handles per accepted snapshot. Global and footer settings and basic page
-and column controls are considered before per-widget controls. If capabilities
-are incomplete, the editor reports the enumeration limit. Missing controls in
-that state may not have been checked. Available controls still use the same
-source and transaction safeguards.
+The editor retrieves capabilities for the selected Global or page/dashboard
+context. It checks at most 12,000 candidate controls and returns at most 4,096
+write handles per context, so an unrelated page cannot consume the selected
+page's budget. Direct page settings and structural controls are prioritized.
+An individual context can still exceed its limits; the editor identifies this
+condition and does not imply that missing controls were checked. Navigation
+keeps the same edit revision, expiry and file grouping, retaining at most the
+16 handles for a staged draft in addition to the current context's handles.
+If the context or its draft can no longer be verified, editing stops and the
+workspace explains that the draft needs to be staged again. Simultaneous
+workspaces for the same writer share the existing session context and may
+invalidate each other's draft handles; use one workspace for a staged edit.
+All available controls still use the same source and transaction safeguards.
 
 The writable profile requires a local Linux ext filesystem with writable
 configuration directories. Individual-file mounts, symlinks, hardlinks and
@@ -945,7 +952,28 @@ to a proven block list, fill an explicit empty list, or
 create an omitted list when the surrounding mapping has a verified insertion
 point. The footer and status bar use the micro-widget catalog. Footer additions
 use the first available position on that side. Required widget settings still
-have to pass Glance's normal validation.
+have to pass Glance's normal validation. The generated form can select nested
+widget types from the same registry catalog (for example, a new status bar
+with its required micro-widget list). Add-after uses the same typed form and
+placement rules as append. Removing a nested definition requires the complete
+literal subtree and physical source extent to be proved; protected, commented,
+flow-style or ambiguous definitions can remain read-only.
+
+For optional creation settings, **Set** distinguishes an explicitly configured
+value from omission, including false, zero and empty values. Changing the
+control selects Set; clearing Set restores its initial display and omits the
+setting. Required creation fields are submitted even when optional settings
+are omitted.
+
+Ordinary navigation-link settings with an explicit browser-link policy can
+use the URL control. It accepts absolute HTTP(S) links without credentials,
+query strings, fragments or substitutions. Server request destinations remain
+restricted. The icon control retains the configured shorthand, extension and
+`auto-invert` modifier. Known icon libraries, approved `/assets/` image paths
+and eligible HTTPS images are supported; HTTP proxy sources, expressions and
+unproven values remain restricted. Omitted link and icon overrides do not
+reveal potentially derived effective values. Existing inspector redactions
+remain in place.
 
 Select a widget to see its available duplication, removal, ordering and movement
 actions. Reordering moves a verified nested block together with any comments and
@@ -980,12 +1008,57 @@ unavailable. Glance validates the entire candidate with the same rules as
 Ordered collections inside widgets can offer the same remove, duplicate and
 reorder controls. The editor derives them from the collection's configuration
 type and the verified item range. Structured lists offer generated creation
-forms on eligible destinations. The forms use reflected scalar fields and
-required-field metadata where available. Glance applies its normal defaults
-and validation to omitted fields. Bookmark URLs can be supplied for a new
-entry without displaying stored URLs. Reordering can preserve literal protected fields without revealing
-their values. Additional controls appear only for the operations the current
-source and schema allow.
+forms on eligible destinations. The forms use the same reflected scalar fields,
+choices and required-field metadata as editing, including typed nested mappings
+and lists of structured items or ordinary literal scalars. Scalar lists can be
+appended to when absent, explicitly empty, or populated, including within nested
+widget settings; supported inline lists retain their delimiters and spacing.
+Removing a list item and resetting an entire list override are distinct operations.
+Opt in to optional parents and individual settings;
+explicit false, zero and empty overrides are different from omission. Creation
+is bounded to four nested levels, 16 items per collection and 256 value nodes.
+A declared required input that cannot be represented is shown as unavailable.
+Glance applies its normal defaults and validation to omitted fields. Required
+clock timezones accept validated IANA names, not arbitrary paths or expressions.
+Reordering can preserve literal protected fields without revealing their values.
+Additional controls appear only for operations the source and schema allow.
+
+The Global view includes Decorations and the footer capacity setting. Ordinary
+presentation fields, literal light-color lists and annual schedule entries use
+the same source-proven controls as widget collections. Canonical validation
+still requires valid colors, dates, non-overlapping schedules and complete
+custom designs. Dependent settings may need to be staged together; an invalid
+intermediate candidate cannot be applied. Footer icon values are restricted to
+supported library references and safe local assets. Theme background images
+accept only the canonical safe `/assets/` paths, not remote URLs or filesystem
+paths. The footer capacity cannot be reduced below existing placements.
+
+Cache schedules use the existing canonical five-field cron parser and wall-clock
+descriptors. Changing between `cache` and `cache-cron` at the same precedence
+level requires resetting one and setting the other in the same transaction.
+The editor does not execute cron commands, accept timezone prefixes, or accept
+`@every` as a cron schedule.
+
+Settings in existing configured theme presets appear in the Theme presets view.
+Built-in presets are not materialized by discovery. Ordinary missing parent
+mappings can be inserted with a setting when the raw and expanded sources both
+prove absence and a physical insertion point is verified. Resetting a final
+setting can remove a comment-free, single-child parent chain if doing so leaves
+the remaining mapping valid; it does not delete a named preset. Existing flow
+mappings, ambiguous comments, aliases and unproven boundaries remain restricted.
+The Theme presets view also offers typed creation and removal of eligible named
+presets. Names must be lowercase ASCII letters, digits and hyphens, begin with
+a letter, and contain at most 64 characters. Built-in names and `default` are
+reserved. Removal requires a complete comment-free ordinary definition; the
+last removed entry may also remove empty parent mappings. Registered widget
+defaults can be created by setting an ordinary property, even for a widget
+without a configured default entry. Reset removes the final verified override
+and its empty parent chain. The same named-settings mechanism supports typed
+Custom API table, chart and column definitions on ordinary widgets, with
+canonical presentation choices and bounded literal names. Resetting a scalar
+must not implicitly delete a named definition; remove that definition explicitly
+when its source can be proved. Compact micro-widget presentation maps, arbitrary
+request or template data, and existing flow mappings remain restricted.
 
 Provision the recovery directory outside the configuration tree and served
 assets. It must belong to the Glance process UID with mode `0700`. It holds a
@@ -1003,14 +1076,25 @@ change a pathname between its final check and rename.
 
 The JSON API lives under `/api/config-inspector/editor` and honors the configured
 base URL. A GET returns a short-lived edit revision, a CSRF token, and opaque
-handles for the eligible values. Apply uses POST on `/transactions` with
+handles for the eligible values. The workspace uses `?scope=global`,
+`?scope=page:<dashboard-index>:<page-index>` or
+`?scope=dashboard:<dashboard-index>` using the accepted snapshot's indexes.
+Subsequent scoped requests pass the current edit revision in
+`X-Glance-Config-Base` and a comma-separated list of staged handles (at most 16)
+in `X-Glance-Config-Retain`. Retained handles must already belong to that exact
+session and accepted revision. The response contains the requested `scope`;
+only its current fields and retained draft handles remain eligible for Apply.
+An unscoped GET still returns the bounded aggregate view for diagnostics, not
+an inventory of all writable fields in a large configuration. Apply uses POST on `/transactions` with
 `Content-Type: application/json`, the `X-Glance-Config-CSRF` header, and a body
 containing `requestId`, `baseRevision`, and `operations` with a `handle` and
 `value` for each operation. Use the JSON type indicated by the capability,
 including a string from `options` when present. A removable override accepts
 `reset: true` in place of `value`. Dynamic forms submit a creation type
-followed by alternating field names and primitive values in an array. Each
-field must be allowed by the server for that specific destination and type.
+followed by alternating field names and typed values in an array. Nested
+mappings contain another array of field/value pairs; collections contain arrays
+of item pair arrays. Each field and nested shape must be allowed by the server
+for that specific destination and type.
 Shared edits require `confirmShared: true` at
 the request level. Request IDs should be random and use 16–64
 ASCII letters, digits, hyphens or underscores. A current writer can check their
@@ -1319,7 +1403,7 @@ Uses the native Now Playing sessions and emits one compact item per returned ses
 
 ### Custom API
 
-Uses the same locked compact JSON contract documented for Status Bar Custom API usage. The compact contract is shared by both micro-widget containers; arbitrary Custom API templates, tables, charts, options, and subrequests are not accepted in micro mode.
+Uses the same locked compact JSON contract documented for Status Bar Custom API usage. A primary `url` is required; missing URLs produce a recoverable widget configuration error. The compact contract is shared by both micro-widget containers; arbitrary Custom API templates, tables, charts, options, and subrequests are not accepted in micro mode.
 
 Provider-backed Astronomy, Astrology, Custom API, DNS Stats, Docker, Environment, Markets, Monitor, Now Playing, Releases, Repository, RSS, Server Stats, and Weather micro-widgets reuse their canonical widget initialization, provider, refresh, recovery, defaults, and live-update behavior. Bookmark, Clock, and Link remain lightweight and require no provider refresh. See [Adding a micro-widget](adding-a-micro-widget.md) for the shared registry and implementation contract.
 

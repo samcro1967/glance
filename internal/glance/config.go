@@ -80,7 +80,7 @@ type config struct {
 		themeProperties `yaml:",inline"`
 
 		DisablePicker bool                                     `yaml:"disable-picker"`
-		Presets       orderedYAMLMap[string, *themeProperties] `yaml:"presets"`
+		Presets       orderedYAMLMap[string, *themeProperties] `yaml:"presets" editor-semantic:"named-settings"`
 	} `yaml:"theme"`
 
 	Branding struct {
@@ -164,8 +164,8 @@ type page struct {
 	Title                  string          `yaml:"name"`
 	Icon                   customIconField `yaml:"icon"`
 	Slug                   string          `yaml:"slug"`
-	Width                  string          `yaml:"width" editor-group:"Layout"`
-	DesktopNavigationWidth string          `yaml:"desktop-navigation-width" editor-group:"Navigation"`
+	Width                  string          `yaml:"width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Layout"`
+	DesktopNavigationWidth string          `yaml:"desktop-navigation-width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Navigation"`
 	ShowMobileHeader       bool            `yaml:"show-mobile-header" editor-group:"Navigation"`
 	HideDesktopNavigation  bool            `yaml:"hide-desktop-navigation" editor-group:"Navigation"`
 	CenterVertically       bool            `yaml:"center-vertically" editor-group:"Layout" editor-help:"Center content within the page."`
@@ -1227,16 +1227,23 @@ func resolveInvalidMicroWidgetDiagnostics(
 ) {
 	for _, candidate := range items {
 		invalid, ok := candidate.(*invalidConfiguredMicroWidget)
-		if !ok || invalid.ConfigError == nil {
-			continue
+		if ok {
+			resolveInvalidMicroWidgetDiagnostic(parsed, invalid, issues)
 		}
-
-		diagnostic := semanticConfigDiagnostic(parsed, invalid.configLine, invalid.ConfigError)
-		invalid.configError = diagnostic
-		invalid.ConfigError = diagnostic
-		invalid.Error = diagnostic
-		*issues = append(*issues, diagnostic)
 	}
+}
+
+// Footer and nested micro-widgets use the same source-aware diagnostics.
+// Their captured line follows the item even if the micro list was sorted.
+func resolveInvalidMicroWidgetDiagnostic(parsed *parsedYAMLConfig, invalid *invalidConfiguredMicroWidget, issues *[]error) {
+	if invalid.ConfigError == nil {
+		return
+	}
+	diagnostic := semanticConfigDiagnostic(parsed, invalid.configLine, invalid.ConfigError)
+	invalid.configError = diagnostic
+	invalid.ConfigError = diagnostic
+	invalid.Error = diagnostic
+	*issues = append(*issues, diagnostic)
 }
 
 func initializeConfiguredWidget(
@@ -1288,6 +1295,13 @@ func resolveInvalidWidgetDiagnostics(
 		candidate := widgetList[i]
 		source := widgetSourceAt(sources, i)
 
+		// An embedded *invalidConfiguredWidget does not make a micro-widget
+		// satisfy the concrete ordinary-widget assertion below. Collect its
+		// diagnostic explicitly so strict candidate validation rejects it.
+		if invalid, ok := candidate.(*invalidConfiguredMicroWidget); ok {
+			resolveInvalidMicroWidgetDiagnostic(parsed, invalid, issues)
+			continue
+		}
 		if invalid, ok := candidate.(*invalidConfiguredWidget); ok {
 			generatedLine := source.line
 			if generatedLine == 0 {
@@ -2519,7 +2533,7 @@ func isConfigStateValidWithSources(
 			)
 		}
 
-		if page.Width != "" && (page.Width != "wide" && page.Width != "slim" && page.Width != "default") {
+		if page.Width != "" && !configChoiceAllowed(page, "width", page.Width) {
 			return diagnostic(
 				semanticSourceLine(pageSource.width, pageLine),
 				fmt.Errorf("%s: width can only be either wide, slim or default", pageDescription),
@@ -2527,7 +2541,7 @@ func isConfigStateValidWithSources(
 		}
 
 		if page.DesktopNavigationWidth != "" {
-			if page.DesktopNavigationWidth != "wide" && page.DesktopNavigationWidth != "slim" && page.DesktopNavigationWidth != "default" {
+			if !configChoiceAllowed(page, "desktop-navigation-width", page.DesktopNavigationWidth) {
 				return diagnostic(
 					semanticSourceLine(pageSource.desktopNavigationWidth, pageLine),
 					fmt.Errorf("%s: desktop-navigation-width can only be either wide, slim or default", pageDescription),

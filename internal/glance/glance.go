@@ -306,10 +306,10 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 	//
 
 	if !config.Theme.DisablePicker {
-		themeKeys := []string{"glance-dark", "glance-light"}
+		themeKeys := []string{builtInDarkThemeKey, builtInLightThemeKey}
 		themeProps := []*themeProperties{
 			{
-				Key:                      "glance-dark",
+				Key:                      builtInDarkThemeKey,
 				Name:                     "Glance Dark",
 				BackgroundColor:          &hslColorField{222, 24, 6},
 				PrimaryColor:             &hslColorField{214, 72, 68},
@@ -381,7 +381,7 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 				},
 			},
 			{
-				Key:                      "glance-light",
+				Key:                      builtInLightThemeKey,
 				Name:                     "Glance Light",
 				Light:                    true,
 				BackgroundColor:          &hslColorField{220, 20, 96},

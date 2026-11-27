@@ -158,18 +158,58 @@ func TestConfigEditorCoverageInventory(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{
-		"widget-defaults.global.limit": editorInvalid,
-		"auth.secret-key":              editorProtected,
-		"widgets.markets.stocks":       editorDeprecated,
-		"theme.presets":                editorPending,
-		"pages[].columns":              editorContainer,
-		"pages[].name":                 editorRestricted,
-		"branding.logo-url":            editorPolicy,
-		"branding.app-name":            editorCovered,
+		"widget-defaults.global.limit":                                   editorInvalid,
+		"auth.secret-key":                                                editorProtected,
+		"widgets.markets.stocks":                                         editorDeprecated,
+		"theme.presets":                                                  editorContainer,
+		"pages[].columns":                                                editorContainer,
+		"pages[].name":                                                   editorRestricted,
+		"branding.logo-url":                                              editorPolicy,
+		"branding.app-name":                                              editorCovered,
+		"decorations.enabled":                                            editorCovered,
+		"decorations.schedule[].footer-left-icon":                        editorCovered,
+		"footer-micro-widgets.max-per-side":                              editorCovered,
+		"widgets.clock.cache-cron":                                       editorCovered,
+		"widgets.bookmarks.groups[].links[].url":                         editorCovered,
+		"widgets.bookmarks.groups[].links[].icon":                        editorCovered,
+		"micro-widgets.bookmark.url":                                     editorCovered,
+		"micro-widgets.link.url":                                         editorCovered,
+		"widgets.rss.feeds[].url":                                        editorPolicy,
+		"widgets.iframe.source":                                          editorCovered,
+		"micro-widgets.custom-api.template":                              editorProtected,
+		"micro-widgets.custom-api.expanded-template":                     editorProtected,
+		"micro-widgets.custom-api.tables":                                editorInvalid,
+		"micro-widgets.custom-api.charts.<key>.height":                   editorInvalid,
+		"micro-widgets.custom-api.subrequests.<key>.basic-auth.password": editorProtected,
+		"micro-widgets.custom-api.skip-json-validation":                  editorInvalid,
 	} {
 		if seen[path] != want {
 			t.Errorf("%s classification = %q, want %q", path, seen[path], want)
 		}
+	}
+
+	// This file is an acceptance floor, not an alternate configuration schema.
+	// New fields are still discovered from the Go owners; a deliberate loss
+	// or removal of an already-supported path requires an explicit review.
+	floor, err := os.ReadFile("../../testdata/config-editor-supported-paths.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := ""
+	for _, line := range strings.Split(string(floor), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if line <= previous {
+			t.Fatalf("supported-path floor is not sorted and unique: %s", line)
+		}
+		previous = line
+		if seen[line] != editorCovered {
+			t.Errorf("previously supported path %s regressed to %q", line, seen[line])
+		}
+	}
+	if previous == "" {
+		t.Fatal("empty supported-path floor")
 	}
 
 	if output := os.Getenv("GLANCE_EDITOR_COVERAGE_PATH"); output != "" && !t.Failed() {
@@ -192,16 +232,24 @@ func classifyEditorCoverage(owner reflect.Type, key string, field configProperty
 	row := editorCoverageRow{Path: path, Type: field.typeOf.String(), Status: status, Reason: reason}
 	if field.replacement != "" {
 		row.Status, row.Reason = editorDeprecated, "deprecated alias; use "+field.replacement
-	} else if field.protected {
-		row.Status, row.Reason = editorPolicy, "explicit editor exclusion in the YAML owner"
+	} else if field.protected || status != "" {
+		// An explicit exclusion or a parent restriction must not erase the
+		// fact that a descendant is credential or executable configuration.
+		// This distinction is inventory-only; the write policy stays closed.
+		if status == editorProtected || coverageSecurityProperty(path, key, typ) {
+			row.Status, row.Reason = editorProtected, "credential, executable content or security configuration"
+		} else if owner == reflect.TypeFor[microCustomAPI]() && field.protected && slices.Contains([]string{"tables", "charts", "subrequests", "options", "skip-json-validation"}, key) {
+			row.Status, row.Reason = editorInvalid, "canonical compact Custom API validation rejects this configuration"
+		} else if field.protected && status == "" {
+			row.Status, row.Reason = editorPolicy, "explicit editor exclusion in the YAML owner"
+		}
 	}
 	if row.Status != "" {
 		return row, row.Status, row.Reason
 	}
 	switch {
 	case path == "theme.presets":
-		row.Status, row.Reason = editorPending, "dynamic theme preset names and entries have no writable selector"
-		return row, row.Status, row.Reason
+		row.Status, row.Reason = editorContainer, "typed named preset creation/removal and child settings require verified block mappings; built-in names remain reserved"
 	case path == "theme":
 		row.Status, row.Reason = editorContainer, "global theme contains reflected settings and presets"
 	case path == "dashboards":
@@ -218,24 +266,24 @@ func classifyEditorCoverage(owner reflect.Type, key string, field configProperty
 	case owner == reflect.TypeFor[widgetDefaultValues]() && !coverageAllowsWidgetDefault(path, key):
 		row.Status, row.Reason = editorInvalid, "canonical widget capability rules exclude this default scope"
 		return row, row.Status, row.Reason
-	case configEditorProtectedKey(key):
+	case !configEditorFieldAllowed(key, field):
 		row.Status, row.Reason = editorPolicy, "broad editor policy excludes this key; review exact field semantics before exposing it"
 		return row, row.Status, row.Reason
 	case owner == reflect.TypeFor[config]() && !configEditorGlobalProperty(key) && key != "footer-micro-widgets":
 		row.Status, row.Reason = editorPending, "no writable editor scope for this global area"
 		return row, row.Status, row.Reason
-	case owner == reflect.TypeFor[footerMicroWidgets]():
-		row.Status, row.Reason = editorPending, "footer container exposes region and micro-widget operations only"
 	case path == "widget-defaults.types":
-		row.Status, row.Reason = editorRestricted, "only existing registered widget-type keys in a verified mapping are editable"
-	case typ == reflect.TypeFor[customIconField]():
-		row.Status, row.Reason = editorPending, "custom icon scalar grammar has no writable control"
+		row.Status, row.Reason = editorContainer, "registered default keys can be created by setting a supported leaf in a verified mapping"
+	case field.semantic == "named-settings":
+		row.Status, row.Reason = editorContainer, "typed named settings require a verified mapping and safe entry name"
 	case coverageHasScalarControl(typ):
 		row.Status, row.Reason = editorCovered, "generic scalar; effective value and physical source must be verified before Apply"
 		row.Control, row.Choices = configEditorScalarField(owner, key, field), configEditorOptions(owner, key)
-	case typ.Kind() == reflect.Slice && (strings.HasPrefix(path, "widgets.") || strings.HasPrefix(path, "micro-widgets.")) &&
+	case coverageEditorScalarList(typ, field) && (strings.HasPrefix(path, "widgets.") || strings.HasPrefix(path, "micro-widgets.") || strings.HasPrefix(path, "decorations.")):
+		row.Status, row.Reason = editorContainer, "typed scalar-list creation and source-proven item operations"
+	case typ.Kind() == reflect.Slice && (strings.HasPrefix(path, "widgets.") || strings.HasPrefix(path, "micro-widgets.") || strings.HasPrefix(path, "decorations.")) &&
 		(typ.Elem().Kind() == reflect.Struct || typ.Elem() == reflect.TypeFor[string]()):
-		row.Status, row.Reason = editorContainer, "verified existing collection entries support generic structural operations"
+		row.Status, row.Reason = editorContainer, "typed collection creation and source-proven item operations"
 	case typ.Kind() == reflect.Struct && len(configEditorFields()(typ)) > 0:
 		row.Status, row.Reason = editorContainer, "container can expose child settings when its mapping is established"
 	case (typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array) && configEditorValueType(typ.Elem()).Kind() == reflect.Struct:
@@ -249,13 +297,21 @@ func classifyEditorCoverage(owner reflect.Type, key string, field configProperty
 
 // This is a reporting distinction only. The editor still enforces its
 // existing broader policy; a name match alone does not grant access.
+func coverageEditorScalarList(typ reflect.Type, field configPropertyField) bool {
+	if typ.Kind() != reflect.Slice || field.semantic != "" || len(field.choices) != 0 {
+		return false
+	}
+	_, ok := configEditScalarItemField(typ.Elem())
+	return ok
+}
+
 func coverageSecurityProperty(path, key string, typ reflect.Type) bool {
 	if path == "auth" || typ == reflect.TypeFor[template.HTML]() {
 		return true
 	}
 	for _, part := range strings.Split(key, "-") {
 		switch part {
-		case "auth", "credential", "credentials", "password", "secret", "cookie", "token",
+		case "auth", "credential", "credentials", "password", "passwords", "secret", "secrets", "cookie", "cookies", "token", "tokens",
 			"command", "script", "insecure", "permissions", "tls", "certificate", "cert":
 			return true
 		}
@@ -276,14 +332,11 @@ func coverageAllowsWidgetDefault(path, key string) bool {
 	for _, part := range parts[1 : len(parts)-1] {
 		scope = append(scope, configEditStep{key: part})
 	}
-	if key == "cache-cron" {
-		key = "cache"
-	}
 	return configEditorDefaultFieldAllowed(scope, key)
 }
 
 func coverageHasScalarControl(typ reflect.Type) bool {
-	if typ == reflect.TypeFor[durationField]() || typ == reflect.TypeFor[hslColorField]() {
+	if typ == reflect.TypeFor[durationField]() || typ == reflect.TypeFor[hslColorField]() || typ == reflect.TypeFor[customIconField]() {
 		return true
 	}
 	if typ.PkgPath() != "" {
@@ -299,7 +352,9 @@ func coverageHasScalarControl(typ reflect.Type) bool {
 
 func editorCoverageSample(kind string, choices []string) any {
 	samples := map[string]any{"boolean": true, "integer": json.Number("2"), "decimal": json.Number("0.5"),
-		"text": "Coverage sample", "duration": "30s", "color": "120 25 50"}
+		"text": "Coverage sample", "duration": "30s", "color": "120 25 50",
+		"url": "https://example.org/guide", "timezone": "America/Chicago", "icon": "auto-invert di:glance.png",
+		"cron": "15 6 * * *", "decoration-icon": "mdi:home", "asset-image": "/assets/background.png"}
 	sample := samples[kind]
 	if len(choices) > 0 {
 		sample = choices[len(choices)-1]
@@ -355,10 +410,24 @@ func probeEditorCoverageScalar(t *testing.T, configured reflect.Value, key strin
 
 func checkEditorCoverageCreation(t *testing.T, owner reflect.Value, name string) {
 	t.Helper()
-	typ := owner.Elem().Type()
+	checkEditorCoverageCreationTree(t, owner, name, configEditCreationFields(owner), 0, make(map[reflect.Type]bool))
+}
+
+func checkEditorCoverageCreationTree(t *testing.T, owner reflect.Value, name string, fields []configEditorCreationField, depth int, active map[reflect.Type]bool) {
+	t.Helper()
+	owner = configEditorStructValue(owner)
+	if !owner.IsValid() || depth > configEditCreationDepth || active[owner.Type()] {
+		if len(fields) != 0 {
+			t.Errorf("%s exposes fields beyond the supported creation tree", name)
+		}
+		return
+	}
+	typ := owner.Type()
+	active[typ] = true
+	defer delete(active, typ)
 	metadata := configEditorFields()(typ)
 	got := make(map[string]configEditorCreationField)
-	for _, field := range configEditCreationFields(owner) {
+	for _, field := range fields {
 		if _, exists := got[field.Name]; exists {
 			t.Errorf("%s repeats creation field %q", name, field.Name)
 		}
@@ -368,20 +437,55 @@ func checkEditorCoverageCreation(t *testing.T, owner reflect.Value, name string)
 		got[field.Name] = field
 	}
 	for key, definition := range metadata {
-		tags := typ.FieldByIndex(definition.index).Tag
-		scalar, readable := readConfigEditorScalar(owner, key)
-		var want string
-		switch {
-		case key == "position":
-			// The destination owns placement.
-		case tags.Get("editor-create-url") == "true" && !definition.protected && definition.replacement == "":
-			want = "url"
-		case readable:
-			want = scalar.kind
-		}
 		actual := got[key]
-		if actual.Kind != want || want != "" && actual.Required != (tags.Get("editor-required") == "true") {
-			t.Errorf("%s.%s creation control = %q (required %t), expected %q from configuration metadata", name, key, actual.Kind, actual.Required, want)
+		if key == "position" {
+			if actual.Kind != "" {
+				t.Errorf("%s exposes destination-owned position", name)
+			}
+			continue
+		}
+		if catalog, types := configEditNestedWidgetCatalog(typ, configEditorValueType(definition.typeOf)); catalog != "" && !definition.protected && definition.replacement == "" && depth < configEditCreationDepth {
+			if actual.Kind != "widget-list" || actual.Catalog != catalog || actual.Required != definition.required || !slices.Equal(actual.Options, types) || len(actual.Children) != 0 {
+				t.Errorf("%s.%s creation catalog differs from its registered destination", name, key)
+			}
+			continue
+		}
+		if scalar, readable := readConfigEditorScalar(owner, key); readable {
+			if actual.Kind != scalar.kind || actual.Required != definition.required || !slices.Equal(actual.Options, scalar.options) || len(actual.Children) != 0 {
+				t.Errorf("%s.%s creation control differs from scalar metadata", name, key)
+			}
+			continue
+		}
+		if coverageEditorScalarList(configEditorValueType(definition.typeOf), definition) &&
+			configEditorFieldAllowed(key, definition) && depth < configEditCreationDepth {
+			item, _ := configEditScalarItemField(configEditorValueType(definition.typeOf).Elem())
+			if actual.Kind != "scalar-list" || actual.Required != definition.required || len(actual.Children) != 1 ||
+				actual.Children[0].Name != item.Name || actual.Children[0].Kind != item.Kind || !actual.Children[0].Required {
+				t.Errorf("%s.%s is an ordinary scalar list with no matching creation form", name, key)
+			}
+			continue
+		}
+		if actual.Kind == "mapping" || actual.Kind == "collection" {
+			childType := configEditorValueType(definition.typeOf)
+			childOwner := configEditorReadField(owner, definition.index)
+			if actual.Kind == "collection" && childType.Kind() == reflect.Slice {
+				childOwner = reflect.New(childType.Elem())
+			} else if actual.Kind != "mapping" || childType.Kind() != reflect.Struct {
+				t.Errorf("%s.%s creation container has the wrong Go shape", name, key)
+				continue
+			}
+			if !configEditorFieldAllowed(key, definition) || actual.Required != definition.required || len(actual.Children) == 0 || depth >= configEditCreationDepth {
+				t.Errorf("%s.%s exposes an invalid creation container", name, key)
+			}
+			checkEditorCoverageCreationTree(t, childOwner, name+"."+key, actual.Children, depth+1, active)
+			continue
+		}
+		if definition.required {
+			if actual.Kind != "unavailable" || !actual.Required {
+				t.Errorf("%s.%s hides a required input", name, key)
+			}
+		} else if actual.Kind != "" {
+			t.Errorf("%s.%s exposes an unsupported creation control %q", name, key, actual.Kind)
 		}
 	}
 }

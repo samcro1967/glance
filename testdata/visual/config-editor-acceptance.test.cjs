@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { checkIsolation, checkInsertion, changedFiles, configuredURL, restoreOwnedChange } = require('./config-editor-acceptance.js');
+const { checkIsolation, checkInsertion, changedFiles, configuredURL, restoreOwnedChange, stageNamedClock } = require('./config-editor-acceptance.js');
 
 const config = '/private/test/config';
 const recovery = '/private/test/recovery';
@@ -88,4 +88,36 @@ test('failure cleanup only invokes removal for the exact disposable insertion', 
     assert.equal(calls, 0);
     assert.equal(await restoreOwnedChange(before, new Map([['page.yml', yaml(added, 'candidate')]]), title, remove), true);
     assert.equal(calls, 1);
+});
+
+test('named clock acceptance selects only the exact title and stages the form', async () => {
+    const labels = ['title', 'title url'];
+    const calls = [];
+    const dialog = {
+        getByText(text, options) {
+            assert.equal(text, 'Optional settings');
+            assert.equal(options.exact, true);
+            return { click: async () => calls.push('open') };
+        },
+        getByLabel(text, options) {
+            const matches = labels.filter(label => options.exact ? label === text : label.startsWith(text));
+            assert.deepEqual(matches, ['title']);
+            return { fill: async value => calls.push(value) };
+        },
+        getByRole(role, options) {
+            assert.equal(options.exact, true);
+            if (role === 'checkbox') return { isChecked: async () => options.name === 'Set title' };
+            assert.equal(role, 'button');
+            assert.equal(options.name, 'Stage creation');
+            return { click: async () => calls.push('stage') };
+        },
+        waitFor: async options => assert.deepEqual(options, { state: 'hidden' }),
+    };
+    await stageNamedClock(dialog, 'Disposable clock');
+    assert.deepEqual(calls, ['open', 'Disposable clock', 'stage']);
+    // A locator failure must not include potentially sensitive browser output.
+    dialog.getByLabel = () => { throw new Error('private browser output'); };
+    await assert.rejects(stageNamedClock(dialog, 'Disposable clock'), {
+        message: 'Could not fill the exact clock title input.',
+    });
 });

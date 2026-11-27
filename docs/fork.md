@@ -516,13 +516,63 @@ Reflected scalar probes cover discovery and encoding. Candidate mutation tests
 compile representative edited sources. Persistence and runtime activation tests
 exercise actual writes and accepted configuration generations.
 
-- Extend ordinary property editing and creation-form completeness across
-  registered widgets and micro-widgets, including required nested configuration.
-- Design safe URL and custom icon editing with controls that preserve expression
-  and credential boundaries. Refine broad protected-property rules at each
-  field’s actual security boundary.
-- Support theme presets, missing parent mappings, arbitrary supported maps, and
-  additional collections with verified source ownership and insertion points.
+The shared scalar control policy recognizes canonical custom icon fields and
+explicitly annotated browser-navigation URLs. Creation and mutation share
+these codecs; the metadata does not permit server request destinations.
+Optional creation values distinguish omission from an explicit override.
+Existing inspector redactions and single-source transaction checks remain
+in effect. Nested forms use bounded typed field/value pairs for mappings and
+structured collections, including optional and embedded pointers. Shared choice
+metadata supplies finite choices to validators and controls. Configured named
+theme presets expose their existing child settings, and missing block parents
+can be inserted or reset when the source proof permits it. These mechanisms do
+not imply complete creation or arbitrary map support. The editor now enumerates
+capabilities in the selected Global, dashboard, or page context before applying
+the existing budgets. Navigation retains only the current bounded response and
+handles for staged edits in the same session and accepted revision; aggregate
+requests remain available for diagnostics. Oversized individual contexts still
+report truncation.
+
+- Registry-backed nested widget and micro-widget lists use shared catalog references
+  and the same typed creation form for append and add-after. A complete ordinary
+  literal subtree can be removed when the physical source proof succeeds. More
+  complex conditional required inputs, particularly protected request and template
+  settings, still need explicit policy and validation metadata.
+- Refine broad protected-property rules at each field’s actual security boundary;
+  broader URL and other semantic controls require distinct validation policies.
+- Ordinary scalar-list creation, insertion and reset share the existing typed
+  codecs and source proofs. Registered widget-default mappings can be inserted
+  by setting a leaf. Named preset creation/removal requires verified block
+  mapping boundaries and excludes built-in names and protected definitions.
+  Explicitly annotated ordinary Custom API table, chart and column maps use the
+  same named-entry planner. Arbitrary request, template and unknown map shapes
+  remain excluded; compact micro-widget presentation maps are canonical-invalid.
+  Coverage reporting retains security-protected classifications for credentials
+  and executable fields, even within an excluded compact configuration.
+  IFrame browser destinations use the strict URL codec. Required media server,
+  DNS, ICS and compact collection inputs are reflected in creation forms;
+  protected input requirements remain unavailable rather than exposing secrets
+  or server request destinations. Compact Custom API requires a primary URL;
+  missing requests are recoverable widget errors, not initialization panics.
+  HTTP defaults do not dereference an absent primary request on ordinary
+  template-only widgets. Nested invalid micro-widgets now contribute source-aware
+  recoverable diagnostics to strict validation, just like footer children.
+- Global Decorations and footer capacity use the same typed source proofs as
+  widget fields and collections. Cache schedules use the canonical cron parser;
+  local theme background images and decoration icons use bounded semantic
+  codecs. Footer removal accepts only a verified literal generated position,
+  not a user-supplied position in the creation form. Registry creation regression
+  tests exercise all ordinary and micro-widget types in their respective
+  destinations, including inverse source restoration of accepted candidates.
+  Alternative required inputs remain subject to canonical validation.
+  Analytics, arbitrary provider request maps, filesystem mountpoint keys,
+  arbitrary Docker metadata maps, executable templates and resource-proxy
+  destinations are not opened by these presentation controls. Route identity
+  and security changes retain dedicated policies.
+- Verify dense individual-context limits as the supported surface grows, and
+  extend creation regression contracts. The inventory protects the 1,580
+  previously host-validated supported paths as a regression floor; it is not
+  an independent schema or proof that every path is source-writable.
 - Expand canonical mutation fixtures by shared validation rules and accepted
   runtime outcomes. Cover valid defaults, rejected values, and protected inputs
   together.

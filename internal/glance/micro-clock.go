@@ -12,8 +12,8 @@ var microClockTemplate = mustParseTemplate("micro-clock.html")
 type microClock struct {
 	widgetBase `yaml:",inline"`
 	Position   int    `yaml:"position"`
-	HourFormat string `yaml:"hour-format"`
-	Timezone   string `yaml:"timezone"`
+	HourFormat string `yaml:"hour-format" config-choices:"12h,24h" config-choice-default:"24h"`
+	Timezone   string `yaml:"timezone" editor-semantic:"timezone"`
 	Label      string `yaml:"label"`
 }
 
@@ -23,7 +23,7 @@ func (m *microClock) initialize() error {
 	if m.HourFormat == "" {
 		m.HourFormat = "24h"
 	}
-	if m.HourFormat != "12h" && m.HourFormat != "24h" {
+	if !configChoiceAllowed(m, "hour-format", m.HourFormat) {
 		return errors.New("clock micro-widget hour-format must be either 12h or 24h")
 	}
 	if m.Timezone != "" {

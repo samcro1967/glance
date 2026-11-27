@@ -75,9 +75,9 @@ func (widget *marketsWidget) RenderExpanded() template.HTML {
 
 type marketRequest struct {
 	CustomName string `yaml:"name"`
-	Symbol     string `yaml:"symbol"`
-	ChartLink  string `yaml:"chart-link"`
-	SymbolLink string `yaml:"symbol-link"`
+	Symbol     string `yaml:"symbol" editor-required:"true"`
+	ChartLink  string `yaml:"chart-link" editor-semantic:"navigation-url"`
+	SymbolLink string `yaml:"symbol-link" editor-semantic:"navigation-url"`
 }
 
 type market struct {
