@@ -13,7 +13,7 @@ var (
 )
 
 type bookmarkLink struct {
-	Title        string          `yaml:"title"`
+	Title        string          `yaml:"title" editor-semantic:"display-title"`
 	URL          string          `yaml:"url" editor-semantic:"navigation-url" editor-required:"true"`
 	Description  string          `yaml:"description"`
 	Icon         customIconField `yaml:"icon"`

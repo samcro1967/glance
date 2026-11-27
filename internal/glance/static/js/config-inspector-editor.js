@@ -110,7 +110,7 @@ function fieldKind(field) {
     if (field.value === null && field.state === 'default') {
         if (field.kind === 'text' && Array.isArray(field.options) && field.options.length) return 'enum';
         if (['boolean', 'integer', 'decimal', 'text'].includes(field.kind)) return field.kind;
-        if (['duration', 'color', 'icon', 'timezone', 'cron', 'decoration-icon', 'asset-image'].includes(field.kind)) return 'text';
+        if (['display-title', 'duration', 'color', 'icon', 'timezone', 'cron', 'decoration-icon', 'asset-image'].includes(field.kind)) return 'text';
         if (field.kind === 'url') return 'url';
     }
     switch (field.kind) {
@@ -127,6 +127,7 @@ function fieldKind(field) {
     case 'decoration-icon':
     case 'asset-image':
     case 'icon':
+    case 'display-title':
     case 'duration':
     case 'color':
         return typeof field.value === 'string' ? 'text' : undefined;

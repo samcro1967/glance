@@ -97,7 +97,7 @@ func TestConfigEditSemanticScalarsInExistingCollection(t *testing.T) {
 	dir := t.TempDir()
 	requireEditRoot(t, dir)
 	t.Setenv("EDITOR_NAV_LINK", "https://example.org/expanded")
-	baseline := "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          - type: bookmarks\n            groups:\n              - title: References\n                links:\n                  - title: One\n                    url: 'https://example.org/first' # keep\n                    icon: auto-invert di:glance.png\n                  - url: ${EDITOR_NAV_LINK}\n                  - url: https://example.org/?token=fixture\n"
+	baseline := "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          - type: bookmarks\n            groups:\n              - title: References\n                links:\n                  - title: 'One (sh:)'\n                    url: 'https://example.org/first' # keep\n                    icon: auto-invert di:glance.png\n                  - url: ${EDITOR_NAV_LINK}\n                  - url: https://example.org/?token=fixture\n                  - url: https://example.org/no-title # keep\n"
 	root := writeEditSourceFixture(t, dir, "glance.yml", baseline)
 	document, err := readConfigEditDocument(root)
 	if err != nil {
@@ -124,13 +124,22 @@ func TestConfigEditSemanticScalarsInExistingCollection(t *testing.T) {
 	}
 	link := find("groups[1].links[1].url")
 	icon := find("groups[1].links[1].icon")
-	candidate, err := buildConfigEditCandidate(document, []configEditOperation{{link, "https://example.org/second"}, {icon, "mdi:home"}})
+	title := find("groups[1].links[1].title")
+	omittedTitle := find("groups[1].links[4].title")
+	candidate, err := buildConfigEditCandidate(document, []configEditOperation{
+		{link, "https://example.org/second"}, {icon, "mdi:home"}, {title, "Two (si:)"}, {omittedTitle, "Docs: guide"},
+	})
 	want := strings.Replace(baseline, "https://example.org/first", "https://example.org/second", 1)
 	want = strings.Replace(want, "auto-invert di:glance.png", `"mdi:home"`, 1)
+	want = strings.Replace(want, "One (sh:)", "Two (si:)", 1)
+	want += "                    title: \"Docs: guide\"\n"
 	if err != nil || string(candidate.post) != want {
 		t.Fatalf("semantic edit did not preserve the other source bytes: %v", err)
 	}
-	for _, op := range []configEditOperation{{link, "https://example.org/?token=fixture"}, {link, "javascript:alert(1)"}, {icon, "http://example.org/image.png"}} {
+	for _, op := range []configEditOperation{
+		{link, "https://example.org/?token=fixture"}, {link, "javascript:alert(1)"}, {icon, "http://example.org/image.png"},
+		{title, "${EDITOR_NAV_LINK}"}, {title, "<b>Docs</b>"}, {title, "https://example.org/title"},
+	} {
 		if _, err := buildConfigEditCandidate(document, []configEditOperation{op}); !errors.Is(err, errConfigEditOperations) {
 			t.Fatalf("unsafe semantic value returned %v", err)
 		}

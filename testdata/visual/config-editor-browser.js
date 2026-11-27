@@ -566,18 +566,18 @@ async function configurationStructure(browser, directory) {
         await stage.click();
         await creation.getByLabel('url (required)', { exact: true }).fill('https://example.org/guide');
         await creation.getByText('Optional settings', { exact: true }).click();
-        await creation.getByLabel('title', { exact: true }).fill('ChatGPT');
+        await creation.getByLabel('title', { exact: true }).fill('Example: Guide');
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
             await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, 'desktop-structured-creation.png') });
         }
         await stage.click();
         await review.click();
         const linkReview = page.getByRole('dialog', { name: 'Review changes' });
-        await linkReview.getByText('ChatGPT', { exact: true }).waitFor();
+        await linkReview.getByText('Example: Guide', { exact: true }).waitFor();
         await linkReview.getByRole('button', { name: 'Back to settings', exact: true }).click();
         await apply();
         const created = initial.replace('links: [] # keep while editing',
-            'links:  # keep while editing\n                  - title: "ChatGPT"\n                    url: "https://example.org/guide"');
+            'links:  # keep while editing\n                  - title: "Example: Guide"\n                    url: "https://example.org/guide"');
         assert.equal(await fs.readFile(root, 'utf8'), created);
 
         await selectItem(page, 'Second fixture');
@@ -696,14 +696,14 @@ async function collectionWorkspace(browser, directory) {
             await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
             await selectItem(page, 'Project bookmarks, bookmarks', ['Second fixture', 'Column 1 · full']);
             const links = page.getByRole('region', { name: 'Links', exact: true });
-            const item = links.locator('details').filter({ has: page.locator('summary').filter({ hasText: /^ChatGPT$/ }) });
-            const summary = links.getByText('ChatGPT', { exact: true });
+            const item = links.locator('details').filter({ has: page.locator('summary').filter({ hasText: /^Example: Guide$/ }) });
+            const summary = links.getByText('Example: Guide', { exact: true });
             const sameTab = item.getByLabel('Same tab', { exact: true });
             await summary.click();
             for (const name of ['Title', 'URL', 'Icon', 'Description', 'Hide arrow', 'Same tab']) {
                 await item.getByLabel(name, { exact: true }).waitFor();
             }
-            assert.equal(await item.getByLabel('Title', { exact: true }).inputValue(), 'ChatGPT');
+            assert.equal(await item.getByLabel('Title', { exact: true }).inputValue(), 'Example: Guide');
             assert.deepEqual(await item.locator('dt').allTextContents(),
                 ['Title', 'URL', 'Icon', 'Description', 'Hide arrow', 'Same tab']);
             const sameTabRow = item.locator('.inspector-property').filter({
@@ -760,9 +760,9 @@ async function collectionWorkspace(browser, directory) {
                 await apply();
                 await sameTab.waitFor();
                 assert.equal(await sameTab.isChecked(), true);
-                await page.waitForFunction(() => document.activeElement?.textContent === 'ChatGPT');
-                assert.equal(await fs.readFile(root, 'utf8'), original.replace('- title: "ChatGPT"\n',
-                    '- title: "ChatGPT"\n                    same-tab: true\n'));
+                await page.waitForFunction(() => document.activeElement?.textContent === 'Example: Guide');
+                assert.equal(await fs.readFile(root, 'utf8'), original.replace('- title: "Example: Guide"\n',
+                    '- title: "Example: Guide"\n                    same-tab: true\n'));
                 await item.getByRole('button', { name: 'Use default for Same tab', exact: true }).click();
                 await apply();
                 await sameTab.waitFor();

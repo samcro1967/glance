@@ -101,6 +101,8 @@ func configEditorScalarField(owner reflect.Type, key string, field configPropert
 	}
 	t := configEditorValueType(field.typeOf)
 	switch field.semantic {
+	case "display-title":
+		return "display-title"
 	case "navigation-url":
 		return "url"
 	case "timezone":
@@ -146,6 +148,8 @@ func configEditorFieldAllowed(key string, field configPropertyField) bool {
 	if field.semantic != "" {
 		typ := configEditorValueType(field.typeOf)
 		switch field.semantic {
+		case "display-title":
+			return key == "title" && typ == reflect.TypeFor[string]()
 		case "navigation-url", "timezone":
 			return !configEditorHardProtectedKey(key) && typ == reflect.TypeFor[string]()
 		case "cache-schedule":
@@ -564,6 +568,9 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 		return scalar, true
 	}
 	switch kind {
+	case "display-title":
+		scalar.value = value.String()
+		return scalar, configEditorSafeDisplayTitle(value.String())
 	case "duration":
 		scalar.value = configEditorDurationText(time.Duration(value.Int()))
 		return scalar, value.Int() >= 0
@@ -685,7 +692,13 @@ func configEditorSafeDecorationIcon(text string) bool {
 }
 
 func configEditorSafeText(text string) bool {
-	return len(text) <= 160 && !strings.Contains(text, "${") && !strings.ContainsAny(text, "\x00/\\@=:\r\n\t<>")
+	return configEditorSafeDisplayTitle(text) && !strings.ContainsRune(text, ':')
+}
+
+// A declared title is rendered as literal display text. Permit colons while
+// retaining the generic text policy for interpolation, markup and paths.
+func configEditorSafeDisplayTitle(text string) bool {
+	return len(text) <= 160 && !strings.Contains(text, "${") && !strings.ContainsAny(text, "\x00/\\@=\r\n\t<>")
 }
 
 func configEditorDurationText(duration time.Duration) string {
@@ -707,6 +720,8 @@ func configEditorColorText(h, s, l float64) string {
 
 func configEditorText(kind, value string) (string, bool) {
 	switch kind {
+	case "display-title":
+		return value, configEditorSafeDisplayTitle(value)
 	case "url":
 		return value, configEditorSafeNavigationURL(value)
 	case "icon":

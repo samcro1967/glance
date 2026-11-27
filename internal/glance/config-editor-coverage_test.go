@@ -352,7 +352,7 @@ func coverageHasScalarControl(typ reflect.Type) bool {
 
 func editorCoverageSample(kind string, choices []string) any {
 	samples := map[string]any{"boolean": true, "integer": json.Number("2"), "decimal": json.Number("0.5"),
-		"text": "Coverage sample", "duration": "30s", "color": "120 25 50",
+		"text": "Coverage sample", "display-title": "Coverage: sample", "duration": "30s", "color": "120 25 50",
 		"url": "https://example.org/guide", "timezone": "America/Chicago", "icon": "auto-invert di:glance.png",
 		"cron": "15 6 * * *", "decoration-icon": "mdi:home", "asset-image": "/assets/background.png"}
 	sample := samples[kind]
