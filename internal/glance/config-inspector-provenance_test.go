@@ -99,6 +99,18 @@ func TestConfigInspectorScalarRequiresCompleteProvenance(t *testing.T) {
 	if builder.safeScalar(node) {
 		t.Fatal("an ambiguous span was accepted")
 	}
+	builder.scalarSpans = map[*yaml.Node]yaml.ScalarSpan{
+		node: {Start: yaml.ScalarPosition{Line: 1, Column: 1}, End: yaml.ScalarPosition{Line: 1, Column: 5}},
+	}
+	if !builder.safeScalar(node) {
+		t.Fatal("precise span within a leaf occurrence was rejected")
+	}
+	span := builder.scalarSpans[node]
+	span.End.Line = 2
+	builder.scalarSpans[node] = span
+	if builder.safeScalar(node) {
+		t.Fatal("span crossing an include boundary was accepted")
+	}
 	node.Kind = yaml.AliasNode
 	builder.occurrenceEnds[0] = 2
 	if builder.safeScalar(node) {

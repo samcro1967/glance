@@ -20,6 +20,8 @@ import (
 	glancedocs "github.com/samcro1967/glance/docs"
 )
 
+var errConfigEditStartupRecovery = errors.New("configuration editor recovery requires operator review; no configuration generation was activated")
+
 // Configuration recovery runs before an application or its authentication can
 // exist. Only safe diagnostics and bundled documentation are exposed here.
 // Never render err.Error(): YAML and semantic errors can contain secret values.
@@ -44,6 +46,8 @@ func startupConfigDiagnostic(configPath string, err error) startupConfigIssue {
 		issue.File = fileError.Path
 	}
 	switch {
+	case errors.Is(err, errConfigEditStartupRecovery):
+		issue.Summary = "Glance could not verify configuration editor recovery. Check the original recovery directory, its mount and permissions, and the container logs."
 	case errors.Is(err, fs.ErrNotExist):
 		issue.Summary = "A configuration file was not found. Create it or correct the volume mount. Check included files too."
 	case errors.Is(err, fs.ErrPermission):
@@ -57,7 +61,11 @@ func readStartupConfig(configPath string) (*parsedYAMLConfig, *config, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return compileRuntimeConfig(configPath, parsed)
+	captured, candidate, compileErr := compileRuntimeConfig(configPath, parsed)
+	if recovered, config, err, handled := recoverConfigEditStartup(configPath, parsed, candidate); handled {
+		return recovered, config, err
+	}
+	return captured, candidate, compileErr
 }
 
 func compileRuntimeConfig(path string, parsed *parsedYAMLConfig) (*parsedYAMLConfig, *config, error) {

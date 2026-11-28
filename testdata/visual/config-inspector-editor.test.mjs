@@ -373,7 +373,7 @@ test('configured presets have their own selection and settings group', () => {
     assert.deepEqual([...settingsGroups([field])].map(([group, rows]) => [group, rows.map(row => row.name)]), [['Evening · Header', ['radius']]]);
 });
 
-test('only the matching revision enables controls and discard releases the single-file draft', async t => {
+test('only the matching revision enables controls and discard releases a multi-file draft', async t => {
     const { editor, find, input } = component(t, [() => capability('older'), () => capability()]);
     await editor.snapshot({ revision: 'snapshot', snapshot: view });
     assert.equal(input('page.0', 'center-vertically'), undefined);
@@ -382,7 +382,9 @@ test('only the matching revision enables controls and discard releases the singl
     const clock = input('page.0.1.1.2', 'hide-header');
     center.checked = true;
     center.dispatch('change');
-    assert.equal(clock.disabled, true);
+    assert.equal(clock.disabled, false);
+    clock.checked = true;
+    clock.dispatch('change');
     assert.equal(find('refresh').disabled, true);
     assert.equal(find('apply').disabled, false);
     await find('discard').dispatch('click');
@@ -464,6 +466,23 @@ test('conflicts discard the draft and request a fresh snapshot for review', asyn
     assert.match(reloads[0].message, /stage changes again/);
     assert.equal(reloads[0].preserveRevision, undefined);
     assert.equal(input('page.0', 'center-vertically'), undefined);
+});
+
+test('a receipt capacity response explains that nothing was applied', async t => {
+    const { editor, find, input, reloads } = component(t, [
+        () => capability(),
+        () => new Response(JSON.stringify({ outcome: 'busy' }), { status: 429 }),
+    ]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const center = input('page.0', 'center-vertically');
+    center.checked = true;
+    center.dispatch('change');
+    await find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+    assert.equal(reloads.length, 1);
+    assert.match(reloads[0].message, /No changes were applied.*Too many recent Apply operations.*expire.*stage changes again/);
+    assert.equal(reloads[0].preserveRevision, undefined);
+    assert.equal(find('check').hidden, true);
 });
 
 test('an uncertain transaction keeps editor controls blocked across snapshot refreshes', async t => {
@@ -608,4 +627,27 @@ test('global decoration collections and footer capacity retain distinct editor c
     ]) {
         assert.equal(editorFieldKey({ scope: 'global', property, kind, value, options: kind === 'add-widget' ? ['item'] : undefined }, snapshot), key + ':' + property);
     }
+});
+
+
+test('review names both sources and submits their changes in one transaction', async t => {
+    const { editor, find, input, reloads } = component(t, [
+        () => capability('snapshot', [{ ...rootField, sources: [1] }, { ...nestedField, sources: [2] }]),
+        (url, request) => {
+            assert.equal(url, '/editor/transactions');
+            const payload = JSON.parse(request.body);
+            assert.deepEqual(payload.operations, [{ handle: 'page-handle', value: true }, { handle: 'clock-handle', value: true }]);
+            return new Response(JSON.stringify({ outcome: 'activated', revision: 'accepted' }));
+        },
+    ]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    for (const [path, property] of [['page.0', 'center-vertically'], ['page.0.1.1.2', 'hide-header']]) {
+        const control = input(path, property);
+        control.checked = true;
+        control.dispatch('change');
+    }
+    await find('apply').dispatch('click');
+    assert.deepEqual(find('review-list').children.map(row => row.children.at(-1).textContent), ['Source 1', 'Source 2']);
+    await find('review-submit').dispatch('click');
+    assert.deepEqual(reloads, [{ preserveRevision: 'accepted', message: 'Changes applied.' }]);
 });

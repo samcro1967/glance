@@ -130,8 +130,14 @@ func TestConfigEditBooleanCandidateNestedIncludeAndOwnership(t *testing.T) {
 		t.Fatal("nested edit did not preserve its owning source")
 	}
 	page := configEditSelector{page: 0}
-	if _, err := buildConfigEditCandidate(document, []configEditOperation{{clock, true}, {page, true}}); !errors.Is(err, errConfigEditOperations) {
-		t.Fatalf("cross-file edit accepted: %v", err)
+	batch, err := buildConfigEditCandidate(document, []configEditOperation{{clock, true}, {page, true}})
+	if err != nil || len(batch.changes) != 2 {
+		t.Fatalf("cross-file candidate failed: %v", err)
+	}
+	for _, change := range batch.changes {
+		if !bytes.Equal(change.post, []byte(strings.Replace(string(change.source.contents), "false", "true", 1))) {
+			t.Fatal("cross-file candidate changed unrelated bytes")
+		}
 	}
 }
 

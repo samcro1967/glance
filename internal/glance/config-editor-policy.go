@@ -12,10 +12,11 @@ import (
 )
 
 type configEditorSettings struct {
-	Enabled      bool   `yaml:"enabled"`
-	Origin       string `yaml:"origin"`
-	Recovery     string `yaml:"recovery-directory"`
-	Coordination string `yaml:"coordination"`
+	Enabled             bool   `yaml:"enabled"`
+	Origin              string `yaml:"origin"`
+	Recovery            string `yaml:"recovery-directory"`
+	Coordination        string `yaml:"coordination"`
+	RestrictedTemplates bool   `yaml:"restricted-templates"`
 }
 
 func validateConfigEditor(c *config) error {

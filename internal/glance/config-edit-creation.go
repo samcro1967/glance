@@ -67,25 +67,44 @@ func configEditNestedWidgetCatalog(owner, collection reflect.Type) (string, []st
 
 // Catalog expansion visits each registered type at most once. Nested form
 // references can be followed lazily by the UI, without recursive JSON trees.
-func configEditAddCreationCatalog(catalog map[string][]configEditorCreationField, kind, name string) {
+func configEditAddCreationCatalog(catalog map[string][]configEditorCreationField, kind, name string, restrictedTemplates bool) {
 	key := kind + ":" + name
 	if _, known := catalog[key]; known {
 		return
 	}
-	fields := configEditCreationFields(configEditWidgetOwner(name, kind == "micro"))
+	fields := configEditCreationWidgetFields(name, kind == "micro", restrictedTemplates)
 	catalog[key] = fields
 	var visit func([]configEditorCreationField)
 	visit = func(fields []configEditorCreationField) {
 		for _, field := range fields {
 			if field.Catalog != "" {
 				for _, child := range field.Options {
-					configEditAddCreationCatalog(catalog, field.Catalog, child)
+					configEditAddCreationCatalog(catalog, field.Catalog, child, restrictedTemplates)
 				}
 			}
 			visit(field.Children)
 		}
 	}
 	visit(fields)
+}
+
+func configEditCreationWidgetFields(name string, micro, restrictedTemplates bool) []configEditorCreationField {
+	fields := configEditCreationFields(configEditWidgetOwner(name, micro))
+	if !restrictedTemplates || micro {
+		return fields
+	}
+	switch name {
+	case "html":
+		fields = append(fields, configEditorCreationField{Name: "source", Kind: "restricted-template"})
+	case "custom-api":
+		for i := range fields {
+			if fields[i].Name == "template" {
+				fields[i].Kind = "restricted-template"
+			}
+		}
+		fields = append(fields, configEditorCreationField{Name: "expanded-template", Kind: "restricted-template"})
+	}
+	return fields
 }
 
 // Ordinary scalar elements use the same codecs as ordinary scalar fields.
@@ -205,6 +224,10 @@ func validConfigEditCreationValue(value any) bool {
 }
 
 func configEditCreationMappingLines(fields []configEditorCreationField, pairs []any, depth int) ([]string, bool) {
+	return configEditCreationLinesWithPolicy(fields, pairs, depth, false)
+}
+
+func configEditCreationLinesWithPolicy(fields []configEditorCreationField, pairs []any, depth int, restrictedTemplates bool) ([]string, bool) {
 	if depth > configEditCreationDepth || len(pairs)%2 != 0 || len(pairs) > configEditMaxOperations*2 {
 		return nil, false
 	}
@@ -222,6 +245,16 @@ func configEditCreationMappingLines(fields []configEditorCreationField, pairs []
 		field := fields[index]
 		seen[name] = true
 		switch field.Kind {
+		case "restricted-template":
+			value, ok := pairs[i+1].(string)
+			if !restrictedTemplates || !ok || !validConfigEditTemplate(value, name != "source", nil) {
+				return nil, false
+			}
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				return nil, false
+			}
+			lines = append(lines, name+": "+string(encoded))
 		case "widget-list":
 			values, ok := pairs[i+1].([]any)
 			if !ok || depth >= configEditCreationDepth || len(values) > configEditCreationItems || field.Required && len(values) == 0 {
@@ -245,7 +278,7 @@ func configEditCreationMappingLines(fields []configEditorCreationField, pairs []
 				if !owner.IsValid() {
 					return nil, false
 				}
-				children, ok := configEditCreationMappingLines(configEditCreationFields(owner), item[1:], depth+1)
+				children, ok := configEditCreationLinesWithPolicy(configEditCreationWidgetFields(kind, field.Catalog == "micro", restrictedTemplates), item[1:], depth+1, restrictedTemplates)
 				if !ok {
 					return nil, false
 				}
@@ -278,7 +311,7 @@ func configEditCreationMappingLines(fields []configEditorCreationField, pairs []
 				return nil, false
 			}
 			if field.Kind == "mapping" {
-				children, ok := configEditCreationMappingLines(field.Children, values, depth+1)
+				children, ok := configEditCreationLinesWithPolicy(field.Children, values, depth+1, restrictedTemplates)
 				if !ok || field.NonEmpty && len(children) == 0 {
 					return nil, false
 				}
@@ -304,7 +337,7 @@ func configEditCreationMappingLines(fields []configEditorCreationField, pairs []
 					if !ok {
 						return nil, false
 					}
-					children, ok := configEditCreationMappingLines(field.Children, itemPairs, depth+1)
+					children, ok := configEditCreationLinesWithPolicy(field.Children, itemPairs, depth+1, restrictedTemplates)
 					if !ok {
 						return nil, false
 					}
@@ -338,7 +371,7 @@ func configEditCreationMappingLines(fields []configEditorCreationField, pairs []
 // A nested definition can be removed only if every node is an ordinary
 // literal representable by the typed creation form. Source geometry and
 // raw/expanded equality are still required by the sequence planner.
-func configEditCreationLiteral(node *yaml.Node, fields []configEditorCreationField, depth int) bool {
+func configEditCreationLiteral(node *yaml.Node, fields []configEditorCreationField, depth int, restrictedTemplates bool) bool {
 	if depth > configEditCreationDepth || !directConfigEditorMapping(node) || node.Style != 0 || !configEditCreationUnadorned(node) {
 		return false
 	}
@@ -353,7 +386,7 @@ func configEditCreationLiteral(node *yaml.Node, fields []configEditorCreationFie
 		field := fields[index]
 		switch field.Kind {
 		case "mapping":
-			if !configEditCreationLiteral(value, field.Children, depth+1) {
+			if !configEditCreationLiteral(value, field.Children, depth+1, restrictedTemplates) {
 				return false
 			}
 		case "collection", "scalar-list", "widget-list":
@@ -363,7 +396,7 @@ func configEditCreationLiteral(node *yaml.Node, fields []configEditorCreationFie
 			for _, item := range value.Content {
 				switch field.Kind {
 				case "collection":
-					if !configEditCreationLiteral(item, field.Children, depth+1) {
+					if !configEditCreationLiteral(item, field.Children, depth+1, restrictedTemplates) {
 						return false
 					}
 				case "scalar-list":
@@ -372,10 +405,16 @@ func configEditCreationLiteral(node *yaml.Node, fields []configEditorCreationFie
 					}
 				case "widget-list":
 					_, kind := configEditMappingValue(item, "type")
-					if kind == nil || !slices.Contains(field.Options, kind.Value) || !configEditCreationLiteralWidget(item, kind.Value, field.Catalog == "micro", depth+1, false) {
+					if kind == nil || !slices.Contains(field.Options, kind.Value) || !configEditCreationLiteralWidget(item, kind.Value, field.Catalog == "micro", depth+1, false, restrictedTemplates) {
 						return false
 					}
 				}
+			}
+		case "restricted-template":
+			if !restrictedTemplates || value.Kind != yaml.ScalarNode || value.ShortTag() != "!!str" ||
+				value.Style & ^(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0 ||
+				!validConfigEditTemplate(value.Value, field.Name != "source", nil) {
+				return false
 			}
 		default:
 			if !configEditCreationLiteralScalar(value, field) {
@@ -428,7 +467,7 @@ func configEditCreationLiteralScalar(node *yaml.Node, field configEditorCreation
 	return ok
 }
 
-func configEditCreationLiteralWidget(node *yaml.Node, kind string, micro bool, depth int, footer bool) bool {
+func configEditCreationLiteralWidget(node *yaml.Node, kind string, micro bool, depth int, footer, restrictedTemplates bool) bool {
 	if !directConfigEditorMapping(node) || !configEditCreationUnadorned(node) {
 		return false
 	}
@@ -436,7 +475,7 @@ func configEditCreationLiteralWidget(node *yaml.Node, kind string, micro bool, d
 	if !owner.IsValid() {
 		return false
 	}
-	fields := configEditCreationFields(owner)
+	fields := configEditCreationWidgetFields(kind, micro, restrictedTemplates)
 	// Position belongs to the footer destination, not to a user creation
 	// form. Prove the generated placement when removing a nested entry.
 	// The canonical footer decoder independently checks uniqueness and max-per-side.
@@ -449,7 +488,7 @@ func configEditCreationLiteralWidget(node *yaml.Node, kind string, micro bool, d
 		fields = append(fields, configEditorCreationField{Name: "position", Kind: "integer", Required: true})
 	}
 	fields = append(fields, configEditorCreationField{Name: "type", Kind: "text", Options: []string{kind}, Required: true})
-	return configEditCreationLiteral(node, fields, depth)
+	return configEditCreationLiteral(node, fields, depth, restrictedTemplates)
 }
 
 func configEditCollectionDestination(c *config, tree *yaml.Node, selector configEditSelector) ([]configEditStep, reflect.Value) {

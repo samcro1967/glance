@@ -17,11 +17,12 @@ var (
 // Frozen inputs are transaction-local. Keep raw bytes and variable values out
 // of the inspector projection, logs, and HTTP error messages.
 type frozenConfigEditInputs struct {
-	root      configEditSource
-	original  *parsedYAMLConfig
-	files     map[string]configEditSource
-	env       map[string]string
-	variables map[string][]byte
+	root         configEditSource
+	original     *parsedYAMLConfig
+	files        map[string]configEditSource
+	dependencies map[string]configEditSource
+	env          map[string]string
+	variables    map[string][]byte
 }
 
 type compiledConfigEdit struct {
@@ -87,35 +88,58 @@ func (inputs *frozenConfigEditInputs) compile(path string, contents []byte) (*co
 }
 
 func (inputs *frozenConfigEditInputs) compileWithLayout(path string, contents []byte, changedLines bool) (*compiledConfigEdit, error) {
-	if _, exists := inputs.files[path]; path != "" && !exists {
+	if path == "" {
+		return inputs.compileChanges(nil, changedLines)
+	}
+	source, exists := inputs.files[path]
+	if !exists {
 		return nil, errConfigEditInputs
 	}
-	contents = bytes.Clone(contents)
+	return inputs.compileChanges([]configEditChange{{source, contents}}, changedLines)
+}
+
+// Every source substitution participates in one canonical compile and one
+// expanded-tree proof. No intermediate candidate is accepted or initialized.
+func (inputs *frozenConfigEditInputs) compileChanges(changes []configEditChange, changedLines bool) (*compiledConfigEdit, error) {
+	return inputs.compileSourceGraph(changes, changedLines, false)
+}
+
+func (inputs *frozenConfigEditInputs) compileSourceGraph(changes []configEditChange, changedLines, graphEdit bool) (*compiledConfigEdit, error) {
+	overrides := make(map[string]configEditChange, len(changes))
+	for _, change := range changes {
+		if _, exists := inputs.files[change.source.path]; !exists && !graphEdit {
+			return nil, errConfigEditInputs
+		}
+		overrides[change.source.path] = change
+	}
 	captured := &configInspectorSources{
 		hash: sha256.New(), files: make(map[string]int), editFiles: make(map[int]configEditSource),
 	}
 	parsed, err := expandConfigIncludes(inputs.root.path, nil, 0, captured, 0, 0,
 		func(name string, _ int) ([]byte, bool, os.FileInfo, error) {
+			if change, changed := overrides[name]; changed {
+				return bytes.Clone(change.post), true, change.source.info, nil
+			}
 			source, ok := inputs.files[name]
 			if !ok {
-				return nil, false, nil, errConfigEditInputs
+				source, ok = inputs.dependencies[name]
 			}
-			if name == path {
-				return contents, true, source.info, nil
+			if !ok || captured.failure.Code != "" {
+				return nil, false, nil, errConfigEditInputs
 			}
 			return source.contents, true, source.info, nil
 		})
 	if err != nil || captured.failure.Code != "" || len(parsed.Contents) > configInspectorMaxYAMLBytes ||
-		!maps.Equal(inputs.original.Includes, parsed.Includes) ||
-		!slices.EqualFunc(inputs.original.inspector.occurrences, captured.occurrences, func(a, b configInspectorSource) bool {
-			if changedLines {
-				// Verified line splices can move a directive's line, but must
-				// leave the include graph and directive order intact.
-				a.Directive, b.Directive = 0, 0
-			}
-			return a == b
-		}) || !changedLines && (!slices.Equal(inputs.original.Sources, parsed.Sources) ||
-		!slices.Equal(inputs.original.inspectorOccurrences, parsed.inspectorOccurrences)) {
+		!graphEdit && (!maps.Equal(inputs.original.Includes, parsed.Includes) ||
+			!slices.EqualFunc(inputs.original.inspector.occurrences, captured.occurrences, func(a, b configInspectorSource) bool {
+				if changedLines {
+					// Verified line splices can move a directive's line, but must
+					// leave the include graph and directive order intact.
+					a.Directive, b.Directive = 0, 0
+				}
+				return a == b
+			}) || !changedLines && (!slices.Equal(inputs.original.Sources, parsed.Sources) ||
+			!slices.Equal(inputs.original.inspectorOccurrences, parsed.inspectorOccurrences))) {
 		return nil, errConfigEditInputs
 	}
 	expanded, err := expandConfigVariables(parsed, configVariableReads{

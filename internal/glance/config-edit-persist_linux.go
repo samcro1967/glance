@@ -14,6 +14,9 @@ var errConfigEditPersistedInactive = errors.New("configuration was persisted but
 // successfully returned record stays pending until publication completes.
 // An uncertain result leaves the record available for recovery.
 func persistConfigEdit(recovery *configEditRecovery, transactionID string, candidate *configEditCandidate, beforeRename ...func() error) (*configEditRecord, error) {
+	if len(candidate.changes) != 0 {
+		return persistConfigEditBatch(recovery, transactionID, candidate, beforeRename...)
+	}
 	if candidate.post == nil {
 		return nil, errConfigEditOperations
 	}
@@ -83,27 +86,72 @@ func (staged *configEditStagedFile) record(transactionID string, postimage []byt
 
 // Check the complete graph including the byte preimage of unchanged files.
 func (inputs *frozenConfigEditInputs) sourcesCurrent(replaced configEditSource) bool {
-	document, err := readConfigEditDocument(inputs.root.path)
-	if err != nil {
+	var replacements map[string]configEditSource
+	if replaced.path != "" {
+		replacements = map[string]configEditSource{replaced.path: replaced}
+	}
+	return inputs.sourcesCurrentBatch(replacements)
+}
+
+func (inputs *frozenConfigEditInputs) sourcesCurrentBatch(replacements map[string]configEditSource) bool {
+	// Read the include graph without requiring a partially replaced document
+	// to parse as YAML. The complete candidate is strictly validated before
+	// any write; no intermediate graph is published.
+	files := make(map[int]configEditSource)
+	parsed, err := readConfigIncludesCaptured(inputs.root.path, files)
+	if err != nil || parsed.inspector.failure.Code != "" {
 		return false
 	}
 	before := inputs.original.inspector.editFiles
-	after := document.parsed.inspector.editFiles
-	if len(before) != len(after) {
+	if len(before) != len(files) {
 		return false
 	}
 	for occurrence, original := range before {
-		current, ok := after[occurrence]
+		current, ok := files[occurrence]
 		if !ok || original.path != current.path {
 			return false
 		}
 		expected := original
-		if replaced.path == original.path {
-			expected = replaced
+		if changed, ok := replacements[original.path]; ok {
+			expected = changed
 		}
 		if !os.SameFile(expected.info, current.info) || !bytes.Equal(expected.contents, current.contents) {
 			return false
 		}
 	}
 	return inputs.variablesCurrent()
+}
+
+// Verify the canonical graph digest and each inode against the approved
+// physical sources. Newly reachable paths must be present in replacements.
+func (inputs *frozenConfigEditInputs) graphSourcesCurrent(replacements map[string]configEditSource, digest string) bool {
+	files := make(map[int]configEditSource)
+	parsed, err := readConfigIncludesCaptured(inputs.root.path, files)
+	if err != nil || digest == "" || configEditorSourceDigest(parsed) != digest ||
+		len(files) != len(parsed.inspector.occurrences) {
+		return false
+	}
+	for _, file := range files {
+		want, ok := replacements[file.path]
+		if !ok {
+			want, ok = inputs.files[file.path]
+		}
+		if !ok {
+			want, ok = inputs.dependencies[file.path]
+		}
+		if !ok || want.info == nil || !os.SameFile(want.info, file.info) || !bytes.Equal(want.contents, file.contents) {
+			return false
+		}
+	}
+	return inputs.variablesCurrent()
+}
+
+func (inputs *frozenConfigEditInputs) dependenciesCurrent() bool {
+	for path, expected := range inputs.dependencies {
+		current, err := readConfigEditIncludeDependency(filepath.Dir(inputs.root.path), path)
+		if err != nil || !sameConfigEditSourceIdentity(current, expected) || !bytes.Equal(current.contents, expected.contents) {
+			return false
+		}
+	}
+	return true
 }

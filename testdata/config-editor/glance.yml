@@ -10,6 +10,7 @@ server:
       origin: https://localhost:18443
       recovery-directory: ${GLANCE_EDITOR_BROWSER_RECOVERY}
       coordination: cooperative
+      restricted-templates: true
 auth:
   secret-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
   users:
@@ -45,6 +46,10 @@ pages:
             groups:
               - title: Documentation
                 links: [] # keep while editing
+          - type: html
+            title: Fixture template
+            source: |
+              <p>Original fixture content</p>
 
 dashboards:
   Default:

@@ -2,7 +2,6 @@ package glance
 
 import (
 	"bytes"
-	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -82,12 +81,15 @@ func (selector configEditSelector) propertyName() string {
 }
 
 type configEditCandidate struct {
-	inputs    *frozenConfigEditInputs
-	compiled  *compiledConfigEdit
-	target    configEditSource
-	post      []byte
-	baseline  [sha256.Size]byte
-	persisted configEditSource
+	inputs         *frozenConfigEditInputs
+	compiled       *compiledConfigEdit
+	target         configEditSource
+	post           []byte
+	baseline       [sha256.Size]byte
+	persisted      configEditSource
+	graphEdit      bool
+	changes        []configEditChange // Journaled batches and include graph changes.
+	persistedFiles map[string]configEditSource
 }
 
 func (selector configEditSelector) resolve(c *config) ([]configEditStep, string, configEditorScalar, bool) {
@@ -271,6 +273,11 @@ func configEditWidgetSourcePath(item widget, tree *yaml.Node, path []configEditS
 }
 
 func configEditScalarNode(node *yaml.Node, want any) bool {
+	if expected, ok := want.(configEditTemplateValue); ok {
+		return node != nil && node.Kind == yaml.ScalarNode && node.ShortTag() == "!!str" &&
+			node.Anchor == "" && node.Style&yaml.TaggedStyle == 0 &&
+			strings.TrimRight(node.Value, "\n") == string(expected)
+	}
 	if node == nil || node.Kind != yaml.ScalarNode || node.Style & ^(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0 || node.Anchor != "" {
 		return false
 	}
@@ -438,14 +445,15 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 		if len(operations) != 1 {
 			return nil, errConfigEditOperations
 		}
+		if operations[0].selector.structure == configEditTemplate {
+			return buildConfigEditTemplateCandidate(document, inputs, baseline, beforeTree, operations[0])
+		}
+		if configEditIncludeAction(operations[0].selector.structure) {
+			return buildConfigEditIncludeCandidate(document, inputs, baseline, beforeTree, operations[0])
+		}
 		return buildConfigEditSequenceCandidate(document, inputs, baseline, beforeTree, operations[0])
 	}
-	type splice struct {
-		token   configEditToken
-		text    string
-		changed bool
-	}
-	splices := make([]splice, 0, len(operations))
+	splices := make([]configEditSplice, 0, len(operations))
 	edited := make(map[*yaml.Node]any, len(operations))
 	mappings := make(configEditMappingChanges)
 	seen := make(map[*yaml.Node]map[string]bool)
@@ -485,7 +493,7 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 			if property.removal.occurrence == 0 || !mappings.add(owner, field, operation.value) {
 				return nil, errConfigEditOperations
 			}
-			splices = append(splices, splice{property.removal, "", true})
+			splices = append(splices, configEditSplice{property.removal, "", true})
 			continue
 		}
 		var style yaml.Style
@@ -521,45 +529,26 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 				return nil, errConfigEditOperations
 			}
 			text = property.insertion + configEditMappingKeyText(property.field) + ": " + text + property.lineEnding
-			splices = append(splices, splice{property.token, text, true})
+			splices = append(splices, configEditSplice{property.token, text, true})
 			continue
 		}
 		edited[property.node] = configEditTypedValue{property.scalar.kind, operation.value}
-		splices = append(splices, splice{property.token, text, !configEditEqual(property.scalar.value, operation.value)})
+		splices = append(splices, configEditSplice{property.token, text, !configEditEqual(property.scalar.value, operation.value)})
 	}
 	for _, group := range groups {
 		property := group.property
 		text := property.insertion + configEditMappingKeyText(property.field) + ":" + property.lineEnding + group.tree.text(property.insertion+"  ", property.lineEnding)
-		splices = append(splices, splice{property.token, text, true})
+		splices = append(splices, configEditSplice{property.token, text, true})
 	}
-	slices.SortStableFunc(splices, func(a, b splice) int {
-		if offset := cmp.Compare(a.token.start, b.token.start); offset != 0 {
-			return offset
-		}
-		return cmp.Compare(a.token.end, b.token.end)
-	})
-	source := document.parsed.inspector.editFiles[splices[0].token.occurrence]
-	cursor, changes := 0, 0
-	post := make([]byte, 0, len(source.contents))
-	for _, edit := range splices {
-		if edit.token.occurrence != splices[0].token.occurrence || edit.token.start < cursor {
-			return nil, errConfigEditOperations
-		}
-		post = append(post, source.contents[cursor:edit.token.start]...)
-		if edit.changed {
-			post = append(post, edit.text...)
-			changes++
-		} else {
-			post = append(post, source.contents[edit.token.start:edit.token.end]...)
-		}
-		cursor = edit.token.end
+	changes, err := document.spliceChanges(splices)
+	if err != nil {
+		return nil, err
 	}
 	baselineDigest := configEditSemanticDigest(beforeTree)
-	if changes == 0 {
-		return &configEditCandidate{inputs: inputs, target: source, baseline: baselineDigest}, nil
+	if len(changes) == 0 {
+		return &configEditCandidate{inputs: inputs, target: document.parsed.inspector.editFiles[splices[0].token.occurrence], baseline: baselineDigest}, nil
 	}
-	post = append(post, source.contents[cursor:]...)
-	candidate, err := inputs.compileWithLayout(source.path, post, len(mappings) != 0)
+	candidate, err := inputs.compileChanges(changes, len(mappings) != 0)
 	if err != nil {
 		return nil, err
 	}
@@ -580,7 +569,7 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 			return nil, errConfigEditValidation
 		}
 	}
-	return &configEditCandidate{inputs: inputs, compiled: candidate, target: source, post: post, baseline: baselineDigest}, nil
+	return newConfigEditCandidate(inputs, candidate, changes, baselineDigest), nil
 }
 
 // Match both the source revision and the effective accepted tree. A change

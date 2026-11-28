@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -357,6 +358,27 @@ func TestConfigEditRecoveryCrashChild(t *testing.T) {
 	root := os.Getenv("GLANCE_EDIT_CRASH_ROOT")
 	configDir := filepath.Dir(root)
 	recovery := openTestConfigEditRecovery(t, os.Getenv("GLANCE_EDIT_CRASH_RECOVERY"), configDir)
+	if kind, state, ok := strings.Cut(phase, "-"); ok && (kind == "batch" || kind == "creation") {
+		var candidate *configEditCandidate
+		if kind == "creation" {
+			candidate = configEditIncludeFixtureCandidate(t, root, configEditExtractInclude, "clock.yaml")
+		} else {
+			candidate = configEditBatchFixtureCandidate(t, root, true)
+		}
+		calls := 0
+		_, err := persistConfigEdit(recovery, "interrupted-batch", candidate, func() error {
+			calls++
+			if state == "preimage" && calls == 1 || state == "partial" && calls == 2 {
+				waitForConfigEditCrash(t)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitForConfigEditCrash(t)
+		return
+	}
 	candidate := configEditDiskCandidate(t, root, true)
 	if phase == "preimage" {
 		file, err := openConfigEditFile(configDir, candidate.target)

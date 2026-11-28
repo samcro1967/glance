@@ -94,7 +94,7 @@ async function screenshot(page, name) {
 async function submitReview(page, trigger, screenshot) {
     await trigger.click();
     const review = page.getByRole('dialog', { name: 'Review changes' });
-    await review.getByText('These changes apply to one configuration file.').waitFor();
+    await review.getByText('Review the affected configuration sources before applying these changes.').waitFor();
     if (screenshot && process.env.GLANCE_EDITOR_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, screenshot) });
     }
@@ -264,7 +264,9 @@ async function writer(browser, directory, mobile) {
         assert.equal(await width.count(), 0);
         assert.equal(await page.getByRole('heading', { name: 'Fixture clock', exact: true }).isVisible(), true);
         if (!mobile) await screenshot(page, 'editor-nested.png');
-        assert.equal(await hide.isDisabled(), true, 'draft must restrict the edit to one source file');
+        assert.equal(await hide.isEnabled(), true, 'the second verified source must remain editable');
+        await hide.setChecked(!await hide.isChecked());
+        assert.match(await message.innerText(), /2 changes staged across 2 sources/);
         await discard.click();
         assert.equal(await hide.isEnabled(), true);
         await openProperties(page, mobile);
@@ -274,6 +276,42 @@ async function writer(browser, directory, mobile) {
         const leaf = path.join(directory, 'config/nested/clock.yml');
         const rootBefore = await fs.readFile(root, 'utf8');
         const leafBefore = await fs.readFile(leaf, 'utf8');
+        const metadata = async file => {
+            const stat = await fs.stat(file);
+            return [stat.mode, stat.uid, stat.gid];
+        };
+        const rootMetadata = await metadata(root);
+        const leafMetadata = await metadata(leaf);
+        // Apply and reverse a two-source draft through the actual desktop and
+        // mobile UI. Later tests continue from their original fixture image.
+        await center.setChecked(!initialCenter);
+        await openProperties(page, mobile, true);
+        const batchHide = await hide.isChecked();
+        await hide.setChecked(!batchHide);
+        await apply.click();
+        const multiReview = page.getByRole('dialog', { name: 'Review changes' });
+        assert.equal((await multiReview.locator('li small').allTextContents()).length, 2);
+        assert.equal(new Set(await multiReview.locator('li small').allTextContents()).size, 2);
+        await screenshot(page, mobile ? 'mobile-multi-file-review.png' : 'desktop-multi-file-review.png');
+        await multiReview.getByRole('button', { name: 'Apply changes', exact: true }).click();
+        await status.filter({ hasText: 'Changes applied.' }).waitFor();
+        await hide.waitFor();
+        assert.equal(await hide.isChecked(), !batchHide);
+        assert.equal(await fs.readFile(root, 'utf8'), rootBefore.replace('center-vertically: ' + initialCenter, 'center-vertically: ' + !initialCenter));
+        assert.equal(await fs.readFile(leaf, 'utf8'), leafBefore.replace('hide-header: ' + batchHide, 'hide-header: ' + !batchHide));
+        assert.deepEqual(await metadata(root), rootMetadata);
+        assert.deepEqual(await metadata(leaf), leafMetadata);
+        await hide.setChecked(batchHide);
+        await openProperties(page, mobile);
+        await center.setChecked(initialCenter);
+        await submitReview(page, apply);
+        await status.filter({ hasText: 'Changes applied.' }).waitFor();
+        await center.waitFor();
+        assert.equal(await center.isChecked(), initialCenter);
+        assert.equal(await fs.readFile(root, 'utf8'), rootBefore);
+        assert.equal(await fs.readFile(leaf, 'utf8'), leafBefore);
+        assert.deepEqual(await metadata(root), rootMetadata);
+        assert.deepEqual(await metadata(leaf), leafMetadata);
 
         if (!mobile) {
             await openProperties(page, mobile, true);
@@ -391,7 +429,7 @@ async function propertyLifecycle(browser, directory) {
         await submitReview(page, apply, 'review-staged-change.png');
         await applied.waitFor();
         assert.equal(await fs.readFile(leaf, 'utf8'), original + '- type: clock\n');
-        await selectItem(page, 'Widget 2', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
+        await selectItem(page, 'clock', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
         await layout.getByRole('button', { name: 'Remove widget', exact: true }).click();
         const [removed] = await Promise.all([
             page.waitForResponse(response => response.url() === base + transactions && response.request().method() === 'POST'),
@@ -631,9 +669,7 @@ async function configurationStructure(browser, directory) {
         await membershipReview.getByText('Remove Editor fixture from Operations. The page definition will be kept.', { exact: true }).waitFor();
         await membershipReview.getByRole('button', { name: 'Back to settings', exact: true }).click();
         await apply();
-        // A second writer cleans up after the first writer's receipt limit.
-        await signIn(context, 'fixture-writer');
-        await page.reload();
+        // Complete the entire dashboard management workflow as the same writer.
         await selectEditorContext(page, dashboards, { label: 'Operations' });
         await (await openManagement(page, 'dashboard')).getByRole('button', { name: 'Remove dashboard', exact: true }).click();
         await apply();
@@ -776,6 +812,114 @@ async function collectionWorkspace(browser, directory) {
     console.log('Named bookmark settings stay together on desktop and mobile, with selection and YAML preserved.');
 }
 
+async function includeAndTemplateLifecycle(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    for (const mobile of [false, true]) {
+        const context = await browser.newContext({
+            viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+            hasTouch: mobile, ignoreHTTPSErrors: true,
+        });
+        try {
+            await signIn(context, 'fixture-writer');
+            const page = await context.newPage();
+            await page.goto(base + workspace);
+            await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
+            await selectItem(page, 'Fixture template, html', ['Second fixture', 'Column 1 · full']);
+            const working = await fs.readFile(root, 'utf8');
+            const filename = mobile ? 'fixture-mobile-content.yml' : 'fixture-desktop-content.yml';
+            const file = path.join(path.dirname(root), filename);
+            const review = page.getByRole('button', { name: 'Review & apply', exact: true });
+            const apply = async (reviewText, capture) => {
+                await review.click();
+                const dialog = page.getByRole('dialog', { name: 'Review changes' });
+                await dialog.getByText(reviewText, { exact: false }).waitFor();
+                if (capture) await screenshot(page, capture);
+                const tick = dialog.getByRole('checkbox');
+                if (await tick.isVisible()) await tick.check();
+                const response = page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST');
+                await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
+                assert.equal((await (await response).json()).outcome, 'activated');
+                await page.getByText('Changes applied.', { exact: true }).waitFor();
+            };
+            if (mobile) {
+                await page.getByRole('textbox', { name: 'Source · Extract to new include', exact: true }).fill(filename);
+            } else {
+                await page.getByRole('textbox', { name: 'Write template', exact: true }).fill('<p>Authored directly into a new include</p>');
+                await page.getByRole('textbox', { name: 'New include filename (optional)', exact: true }).fill(filename);
+            }
+            await apply('Create ' + filename, mobile ? 'mobile-include-review.png' : 'desktop-include-review.png');
+            const parent = await fs.readFile(root, 'utf8');
+            const previous = mobile ? '<p>Desktop fixture content</p>' : '<p>Original fixture content</p>';
+            const previousLine = '              ' + previous + '\n';
+            assert.ok(working.includes(previousLine));
+            assert.equal(parent, working.replace(previousLine, '              $include: ' + filename + '\n'));
+            assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+            if (!mobile) assert.equal(await fs.readFile(file, 'utf8'), '<p>Authored directly into a new include</p>\n');
+            await selectItem(page, 'Fixture template, html', ['Second fixture', 'Column 1 · full']);
+            const edit = page.getByRole('textbox', { name: 'Write template', exact: true });
+            assert.equal(await edit.inputValue(), '');
+            const content = mobile ? '<p>Mobile fixture content</p>' : '<p>Desktop fixture content</p>';
+            await edit.fill(content);
+            await apply('Replace template content');
+            assert.equal(await fs.readFile(root, 'utf8'), parent);
+            assert.ok((await fs.readFile(file, 'utf8')).includes(content));
+            const fragment = await fs.readFile(file, 'utf8');
+            await page.getByRole('button', { name: 'Source · Inline and keep include file', exact: true }).click();
+            await apply('Its file is kept');
+            const inlineImage = working.replace(previousLine, '              ' + content + '\n');
+            assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
+            assert.equal(await fs.readFile(file, 'utf8'), fragment);
+            await selectItem(page, 'Fixture template, html', ['Second fixture', 'Column 1 · full']);
+            await page.getByRole('textbox', { name: 'Source · Attach existing include', exact: true }).fill(filename);
+            await apply('Reference ' + filename);
+            assert.equal(await fs.readFile(root, 'utf8'), parent);
+            assert.equal(await fs.readFile(file, 'utf8'), fragment);
+            await selectItem(page, 'Fixture template, html', ['Second fixture', 'Column 1 · full']);
+            await page.getByRole('button', { name: 'Source · Inline and keep include file', exact: true }).click();
+            await apply('Its file is kept');
+            assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
+            assert.equal(await fs.readFile(file, 'utf8'), fragment);
+            const widgetFile = mobile ? 'mobile-clock.yml' : 'desktop-clock.yml';
+            const widgetPath = path.join(path.dirname(root), widgetFile);
+            await (await treeAdd(page, 'Column 1 · full', 'Add widget')).click();
+            const library = page.getByRole('dialog', { name: 'Widget library' });
+            await library.getByRole('searchbox').fill('clock');
+            await library.getByRole('button', { name: 'Clock', exact: true }).click();
+            await library.getByText('Optional settings', { exact: true }).click();
+            await library.getByLabel('title', { exact: true }).fill('New include clock');
+            const includeInput = library.getByLabel('New include filename (optional)', { exact: true });
+            const stageCreation = library.getByRole('button', { name: 'Stage creation', exact: true });
+            await includeInput.fill('wrong.txt');
+            assert.equal(await includeInput.evaluate(input => input.validity.patternMismatch), true);
+            await stageCreation.click();
+            assert.equal(await library.isVisible(), true);
+            assert.equal(await page.locator("[data-inspector-apply]").isEnabled(), false);
+            assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
+            await includeInput.fill(widgetFile);
+            assert.equal(await includeInput.evaluate(input => input.checkValidity()), true);
+            await stageCreation.click();
+            await apply('Create ' + widgetFile);
+            const reference = '          $include: ' + widgetFile + '\n';
+            assert.equal((await fs.readFile(root, 'utf8')).replace(reference, ''), inlineImage);
+            const widgetFragment = '- type: clock\n  title: "New include clock"\n';
+            assert.equal(await fs.readFile(widgetPath, 'utf8'), widgetFragment);
+            await selectItem(page, 'New include clock, clock', ['Second fixture', 'Column 1 · full']);
+            await page.getByRole('button', { name: 'Inline and keep include file', exact: true }).click();
+            await apply('Its file is kept');
+            await selectItem(page, 'New include clock, clock', ['Second fixture', 'Column 1 · full']);
+            await page.getByRole('button', { name: 'Remove widget', exact: true }).click();
+            await apply('Remove this item');
+            assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
+            assert.equal(await fs.readFile(widgetPath, 'utf8'), widgetFragment);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        } finally {
+            await context.close();
+        }
+    }
+    console.log('Include filename validation rejected wrong.txt before Apply and accepted .yml on desktop and mobile.');
+    console.log('Desktop and mobile include creation, attachment, template authoring and inlining preserved exact source bytes.');
+}
+
 async function main() {
     if (process.argv[2] === '--production-derived') {
         await require('./config-editor-acceptance.js').run({ chromium, signIn, openManagement, submitReview });
@@ -826,6 +970,7 @@ async function main() {
         await microWidgetLifecycle(browser, directory);
         await configurationStructure(browser, directory);
         await collectionWorkspace(browser, directory);
+        await includeAndTemplateLifecycle(browser, directory);
         const reader = await browser.newContext({ ignoreHTTPSErrors: true });
         try {
             await signIn(reader, 'fixture-reader');

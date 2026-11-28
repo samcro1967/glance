@@ -40,17 +40,24 @@ func (id configEditFileIdentity) forJournal() configEditJournalIdentity {
 // The on-disk record is operator-private. It must never be marshaled into an
 // inspector API response or included in diagnostic logs.
 type configEditRecord struct {
-	Version       int                       `json:"version"`
-	TransactionID string                    `json:"transactionId"`
-	Target        string                    `json:"target"`
-	Temp          string                    `json:"temporaryName"`
-	Root          configEditJournalIdentity `json:"root"`
-	Parent        configEditJournalIdentity `json:"parent"`
-	Original      configEditJournalIdentity `json:"original"`
-	Replacement   configEditJournalIdentity `json:"replacement"`
-	Before        [32]byte                  `json:"preimageDigest"`
-	After         [32]byte                  `json:"postimageDigest"`
-	Preimage      []byte                    `json:"preimage"`
+	Version        int                        `json:"version"`
+	TransactionID  string                     `json:"transactionId"`
+	Target         string                     `json:"target"`
+	Temp           string                     `json:"temporaryName"`
+	Root           configEditJournalIdentity  `json:"root"`
+	Parent         configEditJournalIdentity  `json:"parent"`
+	Original       configEditJournalIdentity  `json:"original"`
+	Replacement    configEditJournalIdentity  `json:"replacement"`
+	Before         [32]byte                   `json:"preimageDigest"`
+	After          [32]byte                   `json:"postimageDigest"`
+	Absent         bool                       `json:"absentPreimage,omitempty"`
+	Preimage       []byte                     `json:"preimage"`
+	Entries        []configEditRecord         `json:"entries,omitempty"`
+	Metadata       *configEditJournalMetadata `json:"metadata,omitempty"`
+	BeforeGraph    string                     `json:"beforeGraph,omitempty"`
+	AfterGraph     string                     `json:"afterGraph,omitempty"`
+	BeforeSemantic *[32]byte                  `json:"beforeSemantic,omitempty"`
+	AfterSemantic  *[32]byte                  `json:"afterSemantic,omitempty"`
 }
 
 func configEditPathWithin(parent, path string) bool {
@@ -186,12 +193,19 @@ func (recovery *configEditRecovery) read(name string) (*configEditRecord, error)
 }
 
 func (record *configEditRecord) valid() bool {
-	return record.Version == 1 && record.TransactionID != "" &&
-		filepath.IsLocal(record.Target) && record.Target != "." && filepath.Clean(record.Target) == record.Target &&
-		record.Temp == filepath.Base(record.Temp) && strings.HasPrefix(record.Temp, ".glance-edit-") &&
-		record.Root.Inode != 0 && record.Parent.Inode != 0 && record.Original.Inode != 0 && record.Replacement.Inode != 0 &&
+	if record.batch() {
+		return record.validBatch()
+	}
+	return record.validEntry() && !record.Absent && record.Original.Inode != 0 &&
 		len(record.Preimage) <= configInspectorMaxSourceBytes && sha256.Sum256(record.Preimage) == record.Before &&
 		record.Before != record.After
+}
+
+func (record *configEditRecord) validEntry() bool {
+	return len(record.Entries) == 0 && record.Version == 1 && record.TransactionID != "" &&
+		filepath.IsLocal(record.Target) && record.Target != "." && filepath.Clean(record.Target) == record.Target &&
+		record.Temp == filepath.Base(record.Temp) && strings.HasPrefix(record.Temp, ".glance-edit-") &&
+		record.Root.Inode != 0 && record.Parent.Inode != 0 && record.Replacement.Inode != 0
 }
 
 func (recovery *configEditRecovery) writePending(record *configEditRecord) error {
@@ -240,10 +254,7 @@ func (recovery *configEditRecovery) finish(record *configEditRecord, keep bool) 
 		return errConfigEditUncertain
 	}
 	current, err := recovery.read(configEditPending)
-	if err != nil || current == nil || current.TransactionID != record.TransactionID ||
-		current.Target != record.Target || current.Temp != record.Temp || current.Root != record.Root ||
-		current.Parent != record.Parent || current.Original != record.Original || current.Replacement != record.Replacement ||
-		current.Before != record.Before || current.After != record.After {
+	if err != nil || current == nil || !sameConfigEditRecord(current, record) {
 		return errConfigEditUncertain
 	}
 	dir := int(recovery.dir.Fd())
@@ -282,6 +293,9 @@ func (recovery *configEditRecovery) reconcile(inputs *frozenConfigEditInputs) (s
 	}
 	if record == nil {
 		return "", nil
+	}
+	if record.batch() {
+		return recovery.reconcileBatch(inputs, record)
 	}
 	rootPath := filepath.Dir(inputs.root.path)
 	source, available := inputs.files[filepath.Join(rootPath, record.Target)]

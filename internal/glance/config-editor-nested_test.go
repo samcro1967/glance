@@ -167,7 +167,7 @@ func TestConfigEditorAutomaticScalarListCreation(t *testing.T) {
 
 func TestConfigEditorNestedRegistryCreation(t *testing.T) {
 	catalog := make(map[string][]configEditorCreationField)
-	configEditAddCreationCatalog(catalog, "widget", "status-bar")
+	configEditAddCreationCatalog(catalog, "widget", "status-bar", false)
 	if len(catalog) != 1+len(microWidgetRegistry) {
 		t.Fatalf("unexpected catalog size: %d", len(catalog))
 	}
@@ -198,7 +198,7 @@ func TestConfigEditorNestedRegistryCreation(t *testing.T) {
 		if ok {
 			var doc yaml.Node
 			text := "type: " + fixture.kind + "\n" + strings.Join(lines, "\n") + "\n"
-			if yaml.Unmarshal([]byte(text), &doc) != nil || !configEditCreationLiteralWidget(doc.Content[0], fixture.kind, false, 0, false) {
+			if yaml.Unmarshal([]byte(text), &doc) != nil || !configEditCreationLiteralWidget(doc.Content[0], fixture.kind, false, 0, false, false) {
 				t.Fatalf("created literal not removable: %s", text)
 			}
 		}
@@ -211,7 +211,7 @@ func TestConfigEditorNestedRegistryCreation(t *testing.T) {
 	}
 	for _, text := range []string{"type: status-bar\nwidgets:\n  - type: clock\n    title: ${SECRET}\n", "type: status-bar\nwidgets:\n  - type: clock # keep\n", "type: status-bar\nwidgets:\n  - type: clock\n    unknown: true\n"} {
 		var doc yaml.Node
-		if yaml.Unmarshal([]byte(text), &doc) != nil || configEditCreationLiteralWidget(doc.Content[0], "status-bar", false, 0, false) {
+		if yaml.Unmarshal([]byte(text), &doc) != nil || configEditCreationLiteralWidget(doc.Content[0], "status-bar", false, 0, false, false) {
 			t.Fatal("unsafe nested removal accepted")
 		}
 	}
@@ -254,10 +254,10 @@ func TestConfigEditorFooterLiteralPlacementProof(t *testing.T) {
 		if yaml.Unmarshal([]byte(literal+tc.position+"\n"), &node) != nil {
 			t.Fatal("invalid test fixture")
 		}
-		if got := configEditCreationLiteralWidget(node.Content[0], "markets", true, 0, true); got != tc.want {
+		if got := configEditCreationLiteralWidget(node.Content[0], "markets", true, 0, true, false); got != tc.want {
 			t.Errorf("position %q proof = %t, want %t", tc.position, got, tc.want)
 		}
-		if configEditCreationLiteralWidget(node.Content[0], "markets", true, 0, false) {
+		if configEditCreationLiteralWidget(node.Content[0], "markets", true, 0, false, false) {
 			t.Fatal("destination-owned position accepted by non-footer literal proof")
 		}
 	}

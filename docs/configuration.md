@@ -916,8 +916,9 @@ unavailable for an authorized writer. Controls follow the property type.
 **Use default** removes an eligible override. **Review & apply** shows the
 staged changes and asks for confirmation when an operation removes an item or
 affects multiple dashboards. **Apply changes** submits the reviewed edits.
-You can stage changes in one source file at a time. Switching configuration
-areas keeps that draft available. Use **Discard** to clear it. After a conflict, review the refreshed
+You can stage up to 16 ordinary edits across at most eight verified source
+files in one Apply. Review lists the affected sources by their safe source
+numbers. Switching configuration areas keeps that draft available. Use **Discard** to clear it. After a conflict, review the refreshed
 configuration before staging again. If the Apply response is interrupted,
 use **Check apply status** to retrieve its outcome.
 
@@ -937,8 +938,9 @@ All available controls still use the same source and transaction safeguards.
 
 The writable profile requires a local Linux ext filesystem with writable
 configuration directories. Individual-file mounts, symlinks, hardlinks and
-unverified metadata leave the affected sources read-only. Each request changes
-one source file. Ordinary supported settings are discovered from Glance's
+unverified metadata leave the affected sources read-only. An Apply may change
+at most eight physical sources, with at most 4 MiB of captured preimages and
+4 MiB of replacement bytes across the batch. Ordinary supported settings are discovered from Glance's
 configuration definitions, including settings in existing nested objects and
 list items. Omitted fields can be set in an eligible block mapping. Glance can
 remove overrides on their own lines when the edit preserves comments. A shared
@@ -978,7 +980,7 @@ remain in place.
 Select a widget to see its available duplication, removal, ordering and movement
 actions. Reordering moves a verified nested block together with any comments and
 literal values it owns. A top-level widget can move to another column on the
-same page when the operation changes only one file. An empty column can be
+same page across verified existing sources. An empty column can be
 removed when the remaining layout is valid. Stage one structural action per
 Apply.
 
@@ -987,9 +989,11 @@ beside **Page** to create, configure, rename, duplicate, or reorder pages where
 the source permits. A page rename preserves its route and dashboard references.
 **Reference existing page** adds membership. **Remove from dashboard** keeps
 the definition. **Delete page definition** removes the definition and all
-affected references, so it is offered only when they are writable in one file.
+affected references, so all affected source files must be writable within the
+batch limits.
 An inline page can be created beside existing includes if the `pages:` key and
-dashboard membership are in the same file. Existing include directives and
+dashboard membership are in the same file. A verified included page definition
+can instead be extended together with its dashboard membership in another file. Existing include directives and
 their files are preserved. Duplicating a page requires a complete safe copy
 of its layout and widgets.
 
@@ -998,12 +1002,64 @@ and reordered where the source is verified. A copy inherits page membership.
 New dashboards and copied dashboards require compatible access rules. Renaming
 or removing a dashboard that appears in a guest or named access rule would also
 require a policy edit, so those actions are unavailable in the editor. **Default**
-cannot be renamed or removed. Set up an explicit dashboard mapping in YAML to
-manage dashboards that currently use the implicit default.
+cannot be renamed or removed. For an omitted dashboard mapping, **Add dashboard**
+can materialize Default with all existing page routes in their original order
+and create a named dashboard from the selected page. It requires literal page
+identities (at most 256 pages) and a verified top-level insertion point in the
+root configuration.
+Explicit empty or ambiguous mappings remain restricted.
 
-Moves across files and entries with ambiguous comment ownership remain
-unavailable. Glance validates the entire candidate with the same rules as
-`config:validate`.
+Entries with ambiguous comment ownership remain unavailable. Glance validates
+the entire candidate with the same rules as `config:validate`.
+
+#### Include management
+
+Select a page definition, widget or literal template and stage **Extract to
+new include** with a sibling filename ending in `.yml` or `.yaml`. One Apply
+creates the fragment with mode `0600` and installs its `$include:` directive.
+The name may contain ASCII letters, digits, underscores and hyphens before the
+extension, beginning with a letter or digit. The parent directory must already
+exist within the qualified configuration tree and outside served assets. Include extraction preserves the
+selected definition and changes only the verified parent range.
+
+**Attach existing include** uses a qualified sibling fragment that expands to
+the same definition. Page and widget add controls create definitions inline
+by default. When the insertion and any dashboard membership change belong to
+one verified source file, the form can instead create the definition directly
+in a new sibling include. **Inline and keep include file** removes one verified
+directive by restoring its definition inline. The referenced file and its other
+uses remain in place. Review identifies affected sources and shows dashboard
+sharing when confirmation is required.
+
+The editor needs a complete literal block with a proven source boundary.
+A leaf fragment that contains an entire eligible definition can be inlined.
+Nested directives inside the moved block, flow definitions, variable
+expressions, unsafe paths and linked files require an operator-managed edit.
+The editor cannot change the configuration outside the approved source tree.
+
+#### Restricted template authoring
+
+An operator can opt in with
+`server.config-inspector.editor.restricted-templates: true`. This enables
+replacement of verified inline or included HTML widget source and ordinary
+Custom API templates, including expanded templates. It also enables static
+template input when creating these widgets. Existing template text remains
+private in the workspace. A missing template or an eligible inline literal
+block can be authored directly to a new sibling include. New content can use
+balanced text markup such as
+paragraphs, lists, emphasis and code. Tags with attributes, scripts, embedded
+resources, URL references and variable expressions are excluded.
+
+Ordinary Custom API templates may optionally place
+`{{ .EditorValue "public.name" }}` in the text. The operator must declare each
+exact path from the primary response on that widget, for example
+`editor-template-json-fields: [public.name]`. Grant only fields suitable for
+every dashboard viewer. Projections return escaped scalar JSON values. Objects,
+arrays, ungranted paths, request options, headers, subrequests, server request
+helpers and arbitrary template expressions are unavailable. The browser uses
+the same restricted validation for replacements, and Glance enforces declared
+paths at render time. Existing operator-authored templates retain their
+normal capabilities. Status bar Custom API widgets use their fixed JSON format.
 
 Ordered collections inside widgets can offer the same remove, duplicate and
 reorder controls. The editor derives them from the collection's configuration
@@ -1029,9 +1085,9 @@ the same source-proven controls as widget collections. Canonical validation
 still requires valid colors, dates, non-overlapping schedules and complete
 custom designs. Dependent settings may need to be staged together; an invalid
 intermediate candidate cannot be applied. Footer icon values are restricted to
-supported library references and safe local assets. Theme background images
-accept only the canonical safe `/assets/` paths, not remote URLs or filesystem
-paths. The footer capacity cannot be reduced below existing placements.
+supported library references and safe local assets. Theme background images and branding logo, favicon and app icon settings
+use existing safe `/assets/` image paths. Remote branding URLs and asset
+uploads remain operator-managed. The footer capacity cannot be reduced below existing placements.
 
 Cache schedules use the existing canonical five-field cron parser and wall-clock
 descriptors. Changing between `cache` and `cache-cron` at the same precedence
@@ -1058,7 +1114,8 @@ Custom API table, chart and column definitions on ordinary widgets, with
 canonical presentation choices and bounded literal names. Resetting a scalar
 must not implicitly delete a named definition; remove that definition explicitly
 when its source can be proved. Compact micro-widget presentation maps, arbitrary
-request or template data, and existing flow mappings remain restricted.
+request data and existing flow mappings remain restricted. Use the separate
+restricted template controls for eligible template replacements.
 
 Provision the recovery directory outside the configuration tree and served
 assets. It must belong to the Glance process UID with mode `0700`. It holds a
@@ -1066,8 +1123,39 @@ stable `transaction.lock`, at most one pending record, and one previously
 committed preimage. Recovery records have mode `0600` and can contain secrets.
 Keep the directory private. The browser API never serves recovery contents.
 Glance checks unresolved records against the current source at startup.
-Uncertain outcomes require operator review and can disable editor writes.
-Recovery never overwrites YAML.
+Single-file version-1 records retain their existing evidence-only recovery.
+For multiple existing files, a version-2 record holds the complete bounded
+preimages, replacement digests and physical identities, and the before/after
+configuration digests. Glance stages and syncs every replacement before
+publishing the journal. A crash before journal publication cannot change live
+files, but may leave unreferenced stage names for operator cleanup. Each individual replacement exchanges two verified
+names in the same directory and retains the original inode until the complete
+batch is durable. The generation coordinator prevents watcher activation of
+an intermediate configuration; only the fully persisted and verified candidate
+is published. This is not a filesystem-wide atomic rename: a noncooperating
+reader can observe a mixture of files.
+
+A version-3 journal records the absent preimage of a new fragment. Glance
+installs the fragment with an atomic no-replace rename before changing its
+reference. If publication fails partway, a verified rollback parks the new
+inode under its private staging name and cleans up that stage. A competing
+file at the new destination is preserved. Version 4 uses the same exchange
+and whole-graph verification for changes to existing include references.
+
+A verified interruption can roll back the exchanges in reverse order, retaining
+original file identities and metadata. At startup, readable version 2, 3 and 4 journals can be reconciled before an
+application generation starts. A mixed
+image must reproduce both complete, canonically valid source graphs before
+rollback is allowed. A complete preimage or postimage can retire the pending
+record without rewriting YAML. If any live or retained image differs from the
+journal, recovery preserves the evidence instead of guessing. While running,
+an uncertain batch blocks editor writes and automatic configuration activation;
+restart recovery requires the original operator policy and accessible recovery
+directory. On Linux, an enabled editor requires usable recovery storage at
+startup. If Glance cannot open or verify it, startup serves the configuration
+recovery page until the storage can be verified. Restore the original recovery
+directory and its journal, including the configured mount and permissions.
+The browser never returns journal bytes.
 
 Schedule manual changes outside browser Apply operations or have external
 tools take an exclusive advisory lock on the same `transaction.lock` for their
@@ -1084,6 +1172,8 @@ Subsequent scoped requests pass the current edit revision in
 in `X-Glance-Config-Retain`. Retained handles must already belong to that exact
 session and accepted revision. The response contains the requested `scope`;
 only its current fields and retained draft handles remain eligible for Apply.
+Capabilities identify affected physical source occurrences with `sources` and,
+for column movement choices, `optionSources`.
 An unscoped GET still returns the bounded aggregate view for diagnostics, not
 an inventory of all writable fields in a large configuration. Apply uses POST on `/transactions` with
 `Content-Type: application/json`, the `X-Glance-Config-CSRF` header, and a body
@@ -1100,8 +1190,12 @@ the request level. Request IDs should be random and use 16–64
 ASCII letters, digits, hyphens or underscores. A current writer can check their
 transaction with GET on `/transactions/{id}`, using the client request ID or the
 returned transaction ID. An identical retry from the same session returns the
-recorded result while it remains available. A stale draft requires a fresh
-capability and review.
+recorded result while it remains available. Transaction receipts are retained
+for ten minutes, with at most 64 per writer and 512 across the process. At
+capacity, a new Apply is refused before persistence; existing unexpired receipts
+remain available for status checks and identical retries. The editor explains
+the limit and requests a fresh review after earlier receipts expire. A stale
+draft requires a fresh capability and review.
 
 ## Analytics
 

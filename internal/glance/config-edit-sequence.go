@@ -81,6 +81,11 @@ func (d *configEditDocument) widgetEntry(node *yaml.Node, reorder, remove bool) 
 			return false
 		}
 		_, target := configEditMappingValue(node, key)
+		if target != nil && target.ShortTag() == "!!str" &&
+			(kind.Value == "html" && key == "source" || kind.Value == "custom-api" && (key == "template" || key == "expanded-template")) &&
+			validConfigEditTemplate(target.Value, kind.Value == "custom-api", nil) {
+			return true
+		}
 		allowed := func(fields map[string]configPropertyField) bool {
 			if fields == nil {
 				return true
@@ -200,7 +205,7 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 		entryFor = func(node *yaml.Node) (configEditToken, bool) {
 			itemType := configEditorValueType(collection.Type().Elem())
 			if selector.structure == configEditRemoveItem && itemType.Kind() == reflect.Struct {
-				if configEditCreationLiteral(node, configEditCreationFields(reflect.New(itemType)), 0) {
+				if configEditCreationLiteral(node, configEditCreationFields(reflect.New(itemType)), 0, false) {
 					return document.blockMappingEntry(node, true, func(string) bool { return true })
 				}
 				fields := configEditorFields()(itemType)
@@ -231,7 +236,8 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 				if token, ok := original(node); ok {
 					return token, true
 				}
-				if configEditCreationLiteralWidget(node, item.GetType(), configEditMicroDestination(config, selector), 0, selector.scope == configEditorFooterScope) {
+				if configEditCreationLiteralWidget(node, item.GetType(), configEditMicroDestination(config, selector), 0,
+					selector.scope == configEditorFooterScope, config.Server.ConfigInspector.Editor.RestrictedTemplates) {
 					return document.blockMappingEntry(node, true, func(string) bool { return true })
 				}
 				return configEditToken{}, false
@@ -421,7 +427,12 @@ func configEditWidgetCreation(c *config, selector configEditSelector, value any)
 	if !ok || !slices.Contains(configEditWidgetTypes(c, selector), kind) {
 		return nil, false
 	}
-	fields, ok := configEditCreationLines(configEditWidgetOwner(kind, configEditMicroDestination(c, selector)), settings)
+	if !validConfigEditCreationValue(settings) {
+		return nil, false
+	}
+	micro := configEditMicroDestination(c, selector)
+	restrictedTemplates := c.Server.ConfigInspector.Editor.RestrictedTemplates
+	fields, ok := configEditCreationLinesWithPolicy(configEditCreationWidgetFields(kind, micro, restrictedTemplates), settings, 0, restrictedTemplates)
 	if !ok {
 		return nil, false
 	}
@@ -559,19 +570,6 @@ func configEditColumnLabel(index int) string {
 	return "Column " + strconv.Itoa(index+1)
 }
 
-func configEditColumnMoveOptions(document *configEditDocument, c *config, before *yaml.Node, selector configEditSelector) ([]string, configEditToken) {
-	var options []string
-	var token configEditToken
-	for column := range c.Pages[selector.page].Columns {
-		plan, err := planConfigEditColumnMove(document, c, before, selector, column, false)
-		if err == nil {
-			token = plan.token
-			options = append(options, configEditColumnLabel(column))
-		}
-	}
-	return options, token
-}
-
 func planConfigEditColumnMove(d *configEditDocument, c *config, before *yaml.Node, selector configEditSelector, column int, stage bool) (configEditSequencePlan, error) {
 	if selector.scope != "" || selector.region != "widgets" || len(selector.widgets) != 1 ||
 		selector.page < 0 || selector.page >= len(c.Pages) || column == selector.column {
@@ -615,7 +613,7 @@ func planConfigEditColumnMove(d *configEditDocument, c *config, before *yaml.Nod
 	targetPath, list := destination.widgetRegion(c)
 	insert, err := d.planConfigEditListAppend(before, targetPath, len(list), lines,
 		func(node *yaml.Node) (configEditToken, bool) { return d.widgetEntry(node, true, false) }, stage)
-	if err != nil || insert.token.occurrence != entry.occurrence || insert.token.start >= entry.start && insert.token.start <= entry.end {
+	if err != nil || insert.token.occurrence == entry.occurrence && insert.token.start >= entry.start && insert.token.start <= entry.end {
 		return configEditSequencePlan{}, errConfigEditSource
 	}
 	plan := configEditSequencePlan{token: entry, sequence: expanded,
@@ -675,8 +673,33 @@ func configEditWidgetTypes(c *config, selector configEditSelector) []string {
 	return types
 }
 
+// The optional envelope uses the same typed creation value as inline creation.
+func configEditCreationIncludeAction(action string) bool {
+	return action == configEditAdd || action == configEditAppendWidget || action == configEditCreatePage
+}
+
+func configEditCreationIncludeValue(value any) (filename string, creation any, err error) {
+	form, ok := value.([]any)
+	if !ok || len(form) == 0 || form[0] != "new-include" {
+		return "", value, nil
+	}
+	if len(form) != 3 {
+		return "", nil, errConfigEditOperations
+	}
+	filename, ok = form[1].(string)
+	if !ok || !configEditIncludeFilename.MatchString(filename) {
+		return "", nil, errConfigEditOperations
+	}
+	return filename, form[2], nil
+}
+
 func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *frozenConfigEditInputs, baseline *compiledConfigEdit, before *yaml.Node, operation configEditOperation) (*configEditCandidate, error) {
 	selector := operation.selector
+	filename, value, err := configEditCreationIncludeValue(operation.value)
+	if err != nil || filename != "" && !configEditCreationIncludeAction(selector.structure) {
+		return nil, errConfigEditOperations
+	}
+	operation.value = value
 	if operation.value == nil || !configEditLayoutAction(selector.structure) && selector.structure != configEditAdd && selector.structure != configEditAppendWidget &&
 		selector.structure != configEditAddItem && selector.structure != configEditAppendCollection && selector.structure != configEditAddNamedEntry &&
 		selector.structure != configEditMoveColumn && operation.value != true {
@@ -689,23 +712,46 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 	if err != nil {
 		return nil, err
 	}
-	source := document.parsed.inspector.editFiles[plan.token.occurrence]
+	var creation *configEditChange
+	if filename != "" {
+		var fragment []byte
+		plan.post, fragment, err = configEditExtractCreatedEntry(plan.post, filename)
+		if err != nil {
+			return nil, err
+		}
+		source := document.parsed.inspector.editFiles[plan.token.occurrence]
+		creation, err = configEditCreateIncludeFile(inputs, baseline.config, source.path, filename, fragment)
+		if err != nil {
+			return nil, err
+		}
+	}
 	parts := append([]configEditSequencePlan{plan}, plan.extra...)
-	slices.SortFunc(parts, func(a, b configEditSequencePlan) int { return a.token.start - b.token.start })
-	post := make([]byte, 0, len(source.contents))
-	cursor := 0
+	slices.SortStableFunc(parts, func(a, b configEditSequencePlan) int {
+		if a.token.occurrence != b.token.occurrence {
+			return a.token.occurrence - b.token.occurrence
+		}
+		return a.token.start - b.token.start
+	})
+	splices := make([]configEditSplice, 0, len(parts))
 	changedLines := false
 	for _, part := range parts {
-		if part.token.occurrence != plan.token.occurrence || part.token.start < cursor {
-			return nil, errConfigEditSource
-		}
-		post = append(post, source.contents[cursor:part.token.start]...)
-		post = append(post, part.post...)
-		cursor = part.token.end
+		splices = append(splices, configEditSplice{part.token, string(part.post), true})
 		changedLines = changedLines || len(part.items) != len(part.sequence.Content)
 	}
-	post = append(post, source.contents[cursor:]...)
-	compiled, err := inputs.compileWithLayout(source.path, post, changedLines)
+	changes, err := document.spliceChanges(splices)
+	if err != nil {
+		return nil, err
+	}
+	if len(changes) == 0 {
+		return nil, errConfigEditOperations
+	}
+	if creation != nil {
+		if len(changes) != 1 {
+			return nil, errConfigEditSource
+		}
+		changes = append([]configEditChange{*creation}, changes...)
+	}
+	compiled, err := inputs.compileSourceGraph(changes, changedLines, creation != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -717,7 +763,9 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 	if err != nil || !sameInspectorYAMLNode(before, after) {
 		return nil, errConfigEditValidation
 	}
-	return &configEditCandidate{inputs: inputs, compiled: compiled, target: source, post: post, baseline: digest}, nil
+	candidate := newConfigEditCandidate(inputs, compiled, changes, digest)
+	candidate.graphEdit = creation != nil
+	return candidate, nil
 }
 
 func (plan configEditSequencePlan) applySyntax() {

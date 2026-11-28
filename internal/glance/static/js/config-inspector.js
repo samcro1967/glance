@@ -450,7 +450,7 @@ function renderProperties(entry) {
 
     const eligible = editor.alternateFields(entry.key);
     const actions = eligible.filter(field => isStructuralField(field) && !field.property.includes('.') &&
-        field.property !== 'add-widget-after' && field.property !== 'append-widget' && !isPageManagement(field));
+        field.property !== 'add-widget-after' && field.property !== 'append-widget' && !(entry.node.kind === 'page' && isPageManagement(field)));
     const toolbar = element('div', undefined, 'inspector-edit-property inspector-selection-actions');
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Actions for ' + node.label);
@@ -511,6 +511,14 @@ function renderProperties(entry) {
         properties.append(element('p', 'Management actions require a verified entry and compatible placement.', 'inspector-muted'));
     }
     if (node.kind === 'sources') inspection.append(sourceList());
+    if (['page', 'widget', 'micro'].includes(node.kind) && !editor.enumerationIncomplete() &&
+        !eligible.some(field => field.property.endsWith('-include'))) {
+        properties.append(element('p', 'Include actions require a verified literal block or a complete leaf include with a writable reference.', 'inspector-muted'));
+    }
+    if (['html', 'custom-api'].includes(node.type) && !editor.enumerationIncomplete() &&
+        !eligible.some(field => field.kind === 'template')) {
+        properties.append(element('p', 'Template authoring requires the operator’s restricted template policy and a verified literal source. Status bar Custom API uses its fixed JSON format.', 'inspector-muted'));
+    }
 
     const details = element('details', undefined, 'inspector-container inspector-source-details');
     details.append(element('summary', 'Advanced source information'), inspection);
@@ -533,15 +541,16 @@ function renderSettings(container, entry, settings, item) {
         if (item) rows.sort((a, b) => rank(a.name) - rank(b.name));
         for (const { field, name } of rows) {
             const label = fieldLabel(name);
-            if (isStructuralField(field)) {
-                const action = field.property.endsWith('.append-collection') ? 'Add item' : label;
-                const actionName = item ? action + ' · ' + item.label : group ? group + ' · ' + action : action;
+            if (isStructuralField(field) && field.kind !== 'template') {
+                const action = field.property.endsWith('.append-collection') ? 'Add item' :
+                    field.property.endsWith('-include') ? actionLabel(field, entry) : label;
+                const actionName = item ? action + ' · ' + item.label : group && !field.property.endsWith('-include') ? group + ' · ' + action : action;
                 itemActions.append(editor.control(entry.key, actionName, field.property, element, item?.context ?? entry.node.label, !item));
                 continue;
             }
             const inherited = entry.node.fields?.some(item => item.name === field.property && item.state === 'inherited');
             const defaultNote = inherited ? 'Inherited' : field.kind !== 'boolean' && 'Default';
-            const note = [field.help, field.state === 'default' && defaultNote].filter(Boolean).join(' · ');
+            const note = [field.help, field.kind === 'template' && field.options?.join(', '), field.state === 'default' && defaultNote].filter(Boolean).join(' · ');
             property(fields, label, '', note, editor.control(entry.key, label, field.property, element, item?.context));
             fields.lastElementChild.dataset.settingKind = field.kind;
         }
@@ -607,7 +616,7 @@ function layoutButton(entry) {
 
 function isPageManagement(field) {
     return ['create-page', 'duplicate-page', 'rename-page', 'remove-page', 'move-page-up', 'move-page-down',
-        'remove-from-dashboard', 'add-existing-page'].includes(field.property);
+        'remove-from-dashboard', 'add-existing-page', 'extract-include', 'attach-include', 'inline-include'].includes(field.property);
 }
 
 function renderManagement() {
@@ -661,10 +670,10 @@ function renderManagement() {
             }
             if (!editor.enumerationIncomplete() && currentPageActions.some(field => field.property === 'remove-from-dashboard') &&
                 !groups.some(([, fields]) => fields.some(field => field.property === 'remove-page'))) {
-                actions.append(element('small', 'Deleting this definition requires a verified write to it and every reference in one file.'));
+                actions.append(element('small', 'Deleting this definition requires a verified writes to it and every reference.'));
             }
             if (!editor.enumerationIncomplete() && !groups.some(([, fields]) => fields.some(field => field.property === 'create-page'))) {
-                actions.append(element('small', 'Adding a page requires a writable definition and reference in one file, plus compatible dashboard access rules.'));
+                actions.append(element('small', 'Adding a page requires writable definition and reference sources, plus compatible dashboard access rules.'));
             }
         }
         if (label === 'dashboard' && !editor.enumerationIncomplete() && !editor.alternateFields(visibleDashboardKey).some(field => field.property === 'rename-dashboard')) {
@@ -676,6 +685,13 @@ function renderManagement() {
 }
 
 function actionLabel(field, entry) {
+    const [destination, includeAction] = field.property.includes('.') ? field.property.split('.', 2) : ['', field.property];
+    const includeLabel = {
+        'extract-include': 'Extract to new include',
+        'attach-include': 'Attach existing include',
+        'inline-include': 'Inline and keep include file',
+    }[includeAction];
+    if (includeLabel) return destination ? fieldLabel(destination) + ' · ' + includeLabel : includeLabel;
     if (field.property === 'create-page') return 'Add page';
     if (field.property === 'create-dashboard') return 'Add dashboard';
     if (field.property === 'move-dashboard-up') return 'Move dashboard up';

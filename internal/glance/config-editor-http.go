@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"mime"
@@ -279,7 +280,20 @@ func (editor *configEditor) submit(active *application, request *http.Request, s
 	}
 	candidate, err := buildConfigEditCandidate(document, operations)
 	if err != nil {
-		return http.StatusUnprocessableEntity, configEditorStatus{Outcome: "rejected"}
+		status := configEditorStatus{Outcome: "rejected"}
+		if len(operations) == 1 {
+			switch action := operations[0].selector.structure; {
+			case action == configEditTemplate:
+				status.Reason = "restricted-template"
+			case configEditIncludeAction(action):
+				status.Reason = "include-source"
+			}
+		}
+		if errors.Is(err, errConfigEditConflict) {
+			status.Outcome = "conflict"
+			return http.StatusConflict, status
+		}
+		return http.StatusUnprocessableEntity, status
 	}
 	if !candidate.matchesAccepted(active, context.revision) {
 		return http.StatusConflict, configEditorStatus{Outcome: "conflict"}

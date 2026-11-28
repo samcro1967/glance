@@ -164,7 +164,12 @@ func TestConfigEditorCoverageInventory(t *testing.T) {
 		"theme.presets":                                                  editorContainer,
 		"pages[].columns":                                                editorContainer,
 		"pages[].name":                                                   editorRestricted,
-		"branding.logo-url":                                              editorPolicy,
+		"branding.logo-url":                                              editorCovered,
+		"branding.favicon-url":                                           editorCovered,
+		"branding.app-icon-url":                                          editorCovered,
+		"widgets.html.source":                                            editorRestricted,
+		"widgets.custom-api.template":                                    editorRestricted,
+		"widgets.custom-api.expanded-template":                           editorRestricted,
 		"branding.app-name":                                              editorCovered,
 		"decorations.enabled":                                            editorCovered,
 		"decorations.schedule[].footer-left-icon":                        editorCovered,
@@ -253,13 +258,15 @@ func classifyEditorCoverage(owner reflect.Type, key string, field configProperty
 	case path == "theme":
 		row.Status, row.Reason = editorContainer, "global theme contains reflected settings and presets"
 	case path == "dashboards":
-		row.Status, row.Reason = editorContainer, "dashboard keys and membership use verified single-file structural operations"
+		row.Status, row.Reason = editorContainer, "dashboard keys and membership use verified bounded structural operations"
 	case path == "pages", owner == reflect.TypeFor[page]() && key == "columns":
 		row.Status, row.Reason = editorContainer, "structural operations require a verified block and compatible layout or membership"
 	case owner == reflect.TypeFor[page]() && key == "name":
 		row.Status, row.Reason = editorRestricted, "dedicated rename must preserve the route slug"
 	case typ == reflect.TypeFor[widgets](), typ == reflect.TypeFor[microWidgets]():
 		row.Status, row.Reason = editorContainer, "registry-backed structural edits require a proven source and destination"
+	case path == "widgets.html.source", path == "widgets.custom-api.template", path == "widgets.custom-api.expanded-template":
+		row.Status, row.Reason = editorRestricted, "replacement requires operator opt-in and an eligible literal source; existing content stays private"
 	case coverageSecurityProperty(path, key, typ):
 		row.Status, row.Reason = editorProtected, "credential, executable content or security configuration"
 		return row, row.Status, row.Reason

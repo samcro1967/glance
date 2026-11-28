@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,6 +138,7 @@ type customAPIWidget struct {
 	Subrequests              customAPISubrequests                  `yaml:"subrequests"`
 	Options                  customAPIOptions                      `yaml:"options"`
 	Template                 string                                `yaml:"template" editor-required:"true"`
+	EditorTemplateJSONFields []string                              `yaml:"editor-template-json-fields" editor:"protected"`
 	ExpandedTemplate         string                                `yaml:"expanded-template"`
 	Frameless                bool                                  `yaml:"frameless"`
 	Tables                   map[string]customAPIPresentationTable `yaml:"tables" editor-semantic:"named-settings"`
@@ -408,6 +410,7 @@ func (widget *customAPIWidget) update(ctx context.Context) {
 		return
 	}
 
+	data.editorTemplateFields = widget.EditorTemplateJSONFields
 	compiledHTML, err := renderCustomAPITemplate(
 		ctx,
 		data,
@@ -581,8 +584,26 @@ type customAPIResponseData struct {
 
 type customAPITemplateData struct {
 	*customAPIResponseData
-	subrequests map[string]*customAPIResponseData
-	Options     customAPIOptions
+	subrequests          map[string]*customAPIResponseData
+	Options              customAPIOptions
+	editorTemplateFields []string
+}
+
+// EditorValue returns scalar response text. The editor permits this method
+// only for exact operator-declared paths, and html/template escapes results.
+func (data *customAPITemplateData) EditorValue(path string) string {
+	if data.customAPIResponseData == nil || !configEditTemplateJSONPath.MatchString(path) || !slices.Contains(data.editorTemplateFields, path) {
+		return ""
+	}
+	value := data.JSON.Result.Get(path)
+	switch value.Type {
+	case gjson.String, gjson.Number, gjson.True, gjson.False:
+		text := value.String()
+		if len(text) <= 4096 {
+			return text
+		}
+	}
+	return ""
 }
 
 func (data *customAPITemplateData) JSONLines() []decoratedGJSONResult {

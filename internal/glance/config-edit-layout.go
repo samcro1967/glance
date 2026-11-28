@@ -11,24 +11,25 @@ import (
 )
 
 const (
-	configEditAddColumn       = "add-column"
-	configEditRemoveColumn    = "remove-column"
-	configEditColumnLeft      = "move-column-left"
-	configEditColumnRight     = "move-column-right"
-	configEditCreatePage      = "create-page"
-	configEditCopyPage        = "duplicate-page"
-	configEditRemovePage      = "remove-page"
-	configEditAttachPage      = "add-existing-page"
-	configEditDetachPage      = "remove-from-dashboard"
-	configEditDefinition      = "page-definition"
-	configEditDashboardScope  = "dashboard-layout"
-	configEditCreateDashboard = "create-dashboard"
-	configEditRemoveDashboard = "remove-dashboard"
-	configEditRenameDashboard = "rename-dashboard"
-	configEditCopyDashboard   = "duplicate-dashboard"
-	configEditDashboardUp     = "move-dashboard-up"
-	configEditDashboardDown   = "move-dashboard-down"
-	configEditRenamePage      = "rename-page"
+	configEditMaxImplicitPages = 256
+	configEditAddColumn        = "add-column"
+	configEditRemoveColumn     = "remove-column"
+	configEditColumnLeft       = "move-column-left"
+	configEditColumnRight      = "move-column-right"
+	configEditCreatePage       = "create-page"
+	configEditCopyPage         = "duplicate-page"
+	configEditRemovePage       = "remove-page"
+	configEditAttachPage       = "add-existing-page"
+	configEditDetachPage       = "remove-from-dashboard"
+	configEditDefinition       = "page-definition"
+	configEditDashboardScope   = "dashboard-layout"
+	configEditCreateDashboard  = "create-dashboard"
+	configEditRemoveDashboard  = "remove-dashboard"
+	configEditRenameDashboard  = "rename-dashboard"
+	configEditCopyDashboard    = "duplicate-dashboard"
+	configEditDashboardUp      = "move-dashboard-up"
+	configEditDashboardDown    = "move-dashboard-down"
+	configEditRenamePage       = "rename-page"
 )
 
 func configEditLayoutAction(action string) bool {
@@ -82,6 +83,9 @@ func planConfigEditLayout(d *configEditDocument, c *config, tree *yaml.Node, sel
 func planConfigEditDashboard(d *configEditDocument, c *config, tree *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
 	path := []configEditStep{{key: "dashboards"}}
 	raw, expanded := configEditOwner(d.root, path), configEditOwner(tree, path)
+	if len(c.Dashboards.keys) == 0 && raw == nil && expanded == nil {
+		return planConfigEditImplicitDashboard(d, c, tree, selector, value)
+	}
 	if !directConfigEditorMapping(raw) || !directConfigEditorMapping(expanded) || raw.Style != 0 || expanded.Style != 0 ||
 		len(raw.Content) == 0 || len(raw.Content) != len(expanded.Content) {
 		return configEditSequencePlan{}, errConfigEditSource
@@ -210,6 +214,58 @@ func planConfigEditDashboard(d *configEditDocument, c *config, tree *yaml.Node, 
 		plan.items = slices.Insert(plan.items, i+2, &newKey, list)
 	}
 	return plan, nil
+}
+
+// Materialize the implicit Default without changing any existing page route
+// or membership. Only literal source-proven page identities may be copied.
+func planConfigEditImplicitDashboard(d *configEditDocument, c *config, tree *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	if len(c.Pages) > configEditMaxImplicitPages || selector.structure != configEditCreateDashboard || selector.dashboard != "Default" || selector.page < 0 || selector.page >= len(c.Pages) || len(c.Auth.Access.Dashboards) != 0 || len(c.Auth.Guest.Dashboards) != 0 {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	title, ok := configEditLayoutText(value)
+	if value == nil {
+		title = "New dashboard"
+		for !configEditDashboardNameAvailable(c, title, selector) {
+			title += " new"
+		}
+	} else if !ok || !configEditDashboardNameAvailable(c, title, selector) {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	path := []configEditStep{{key: "pages"}}
+	raw, expanded := configEditWidgetSequence(d.root, path), configEditWidgetSequence(tree, path)
+	if raw == nil || expanded == nil || len(raw.Content) != len(c.Pages) || len(expanded.Content) != len(c.Pages) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	for i := range c.Pages {
+		key := "slug"
+		_, node := configEditMappingValue(raw.Content[i], key)
+		if node == nil {
+			key = "name"
+			_, node = configEditMappingValue(raw.Content[i], key)
+		}
+		_, effective := configEditMappingValue(expanded.Content[i], key)
+		if node == nil || effective == nil || !sameInspectorYAMLNode(node, effective) || !configEditScalarNode(node, node.Value) || !configEditorSafeText(c.Pages[i].Slug) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		if _, err := d.explicitScalar(raw.Content[i], key); err != nil || (key == "slug" && node.Value != c.Pages[i].Slug) || (key == "name" && titleToSlug(node.Value) != c.Pages[i].Slug) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+	}
+	token, indent, ending, ok := d.mappingInsertBefore(d.root, tree)
+	if !ok || token.occurrence != 1 || indent != "" {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	var text strings.Builder
+	text.WriteString("dashboards:" + ending + "  Default:" + ending)
+	for i := range c.Pages {
+		text.WriteString("    - " + strconv.Quote(c.Pages[i].Slug) + ending)
+	}
+	text.WriteString("  " + strconv.Quote(title) + ":" + ending + "    - " + strconv.Quote(c.Pages[selector.page].Slug) + ending)
+	var fragment yaml.Node
+	if yaml.Unmarshal([]byte(text.String()), &fragment) != nil || len(fragment.Content) != 1 || len(fragment.Content[0].Content) != 2 {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	return configEditSequencePlan{token: token, post: []byte(text.String()), sequence: tree, items: append(slices.Clone(fragment.Content[0].Content), tree.Content...)}, nil
 }
 
 func dashboardEntryBounds(d *configEditDocument, key, members *yaml.Node) (configEditToken, configEditToken, error) {
@@ -568,7 +624,7 @@ func planConfigEditPageDefinition(d *configEditDocument, c *config, tree *yaml.N
 				continue
 			}
 			member, err := planConfigEditMembership(d, c, tree, name, selector.structure, index, value)
-			if err != nil || member.token.occurrence != plan.token.occurrence {
+			if err != nil {
 				return configEditSequencePlan{}, errConfigEditSource
 			}
 			plan.extra = append(plan.extra, member)
@@ -625,7 +681,12 @@ func planConfigEditPageDefinition(d *configEditDocument, c *config, tree *yaml.N
 	}
 	if selector.structure == configEditCreatePage && membership.token.occurrence != 0 &&
 		(!ok || anchor.occurrence != membership.token.occurrence) {
-		return d.planPageInlineBeforeIncludes(raw, expanded, membership, title)
+		// Preserve the established inline creation workflow when it is
+		// available. Otherwise an eligible included page file may be edited
+		// together with the membership source.
+		if inline, err := d.planPageInlineBeforeIncludes(raw, expanded, membership, title); err == nil {
+			return inline, nil
+		}
 	}
 	if !ok || !insertBefore && !sameInspectorYAMLNode(original, expanded.Content[index]) {
 		return configEditSequencePlan{}, errConfigEditSource
@@ -682,7 +743,7 @@ func planConfigEditPageDefinition(d *configEditDocument, c *config, tree *yaml.N
 	}
 	plan.items = slices.Insert(plan.items[:last], destination, plan.items[last])
 	if membership.token.occurrence != 0 {
-		if membership.token.occurrence != plan.token.occurrence || membership.token.start == plan.token.start {
+		if membership.token.occurrence == plan.token.occurrence && membership.token.start == plan.token.start {
 			return configEditSequencePlan{}, errConfigEditSource
 		}
 		plan.extra = append(plan.extra, membership)

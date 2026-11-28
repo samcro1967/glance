@@ -81,6 +81,10 @@ func readConfigEditDocument(path string) (*configEditDocument, error) {
 // property, callers must also prove the semantic owner and its effective
 // value after variable expansion and canonical compilation.
 func (d *configEditDocument) token(node *yaml.Node) (configEditToken, error) {
+	return d.tokenInOccurrence(node, true)
+}
+
+func (d *configEditDocument) tokenInOccurrence(node *yaml.Node, requireUnique bool) (configEditToken, error) {
 	span, ok := d.spans[node]
 	if !ok || span.Decorated || span.Start.Line != span.End.Line ||
 		span.Start.Line < 1 || span.Start.Line > len(d.lines) ||
@@ -89,10 +93,10 @@ func (d *configEditDocument) token(node *yaml.Node) (configEditToken, error) {
 	}
 	index := span.Start.Line - 1
 	occurrence := int(d.parsed.inspectorOccurrences[index])
-	if !d.singlyOwned(occurrence) {
+	source, ok := d.parsed.inspector.editFiles[occurrence]
+	if !ok || requireUnique && !d.singlyOwned(occurrence) {
 		return configEditToken{}, errConfigEditSource
 	}
-	source := d.parsed.inspector.editFiles[occurrence]
 	line := d.lines[index]
 	edit := d.parsed.editLines[index]
 	initialBOM := index == 0 && bytes.HasPrefix(line, []byte("\xef\xbb\xbf"))
@@ -116,6 +120,10 @@ func (d *configEditDocument) token(node *yaml.Node) (configEditToken, error) {
 // Comments with uncertain ownership and decorated or interpolated nodes are
 // excluded before offering any structural operation.
 func (d *configEditDocument) blockSequenceEntry(node *yaml.Node, allowNested bool, allowKey func(string) bool) (configEditToken, bool) {
+	return d.blockSequenceEntryWithOwnership(node, allowNested, allowKey, true)
+}
+
+func (d *configEditDocument) blockSequenceEntryWithOwnership(node *yaml.Node, allowNested bool, allowKey func(string) bool, requireUnique bool) (configEditToken, bool) {
 	first := node.Content[0]
 	startIndex := first.Line - 1
 	last, ok := d.lastStructuralToken(node, allowNested, allowKey, 0)
@@ -124,10 +132,10 @@ func (d *configEditDocument) blockSequenceEntry(node *yaml.Node, allowNested boo
 	}
 	// Source geometry is stable for the captured document. Policy still runs
 	// for each operation, including those that can copy or remove content.
-	if token, found := d.entries[node]; found {
+	if token, found := d.entries[node]; found && (!requireUnique || d.singlyOwned(token.occurrence)) {
 		return token, true
 	}
-	startToken, err := d.token(first)
+	startToken, err := d.tokenInOccurrence(first, requireUnique)
 	if err != nil {
 		return configEditToken{}, false
 	}
@@ -157,6 +165,11 @@ func (d *configEditDocument) blockSequenceEntry(node *yaml.Node, allowNested boo
 	end := start
 	for i := startIndex; i <= lastIndex; i++ {
 		line, edit := d.lines[i], d.parsed.editLines[i]
+		if allowNested && i == lastIndex && int(d.parsed.inspectorOccurrences[i]) == startToken.occurrence &&
+			edit.offset == len(source) && len(line) == edit.indent && end == len(source) {
+			// The include walker emits an empty line after a trailing LF.
+			break
+		}
 		if int(d.parsed.inspectorOccurrences[i]) != startToken.occurrence || end != edit.offset ||
 			edit.indent > len(line) || end+len(line)-edit.indent >= len(source) ||
 			!bytes.Equal(line[edit.indent:], source[end:end+len(line)-edit.indent]) {
@@ -333,4 +346,8 @@ func configEditColumnOffset(line []byte, column int, initialBOM bool) int {
 		offset += width
 	}
 	return offset
+}
+
+func sameConfigEditSourceIdentity(a, b configEditSource) bool {
+	return a.info != nil && b.info != nil && os.SameFile(a.info, b.info)
 }

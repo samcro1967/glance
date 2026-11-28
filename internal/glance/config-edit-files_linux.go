@@ -39,6 +39,7 @@ type configEditFile struct {
 	parentName   string
 	name         string
 	preimage     []byte
+	absent       bool
 }
 
 func configEditIdentity(file *os.File) (configEditFileIdentity, error) {
@@ -87,16 +88,15 @@ func configEditMetadata(file *os.File) (configEditFileMetadata, error) {
 	return configEditFileMetadata{uint32(info.Mode) & 0o777, info.Uid, info.Gid}, nil
 }
 
-func openConfigEditFile(rootPath string, target configEditSource) (*configEditFile, error) {
-	relative, err := filepath.Rel(rootPath, target.path)
-	if err != nil || !filepath.IsLocal(relative) || relative == "." || inspectorHasParentTraversal(target.path) {
+func openConfigEditAnchors(rootPath, path string) (*configEditFile, error) {
+	relative, err := filepath.Rel(rootPath, path)
+	if err != nil || !filepath.IsLocal(relative) || relative == "." || inspectorHasParentTraversal(path) {
 		return nil, errConfigEditFilesystem
 	}
 	file := &configEditFile{
 		root:       openInspectorNoSymlinks(unix.AT_FDCWD, rootPath, unix.O_RDONLY|unix.O_DIRECTORY, 0),
 		parentName: filepath.Dir(relative),
 		name:       filepath.Base(relative),
-		preimage:   target.contents,
 	}
 	if file.root == nil {
 		return nil, errConfigEditFilesystem
@@ -116,6 +116,30 @@ func openConfigEditFile(rootPath string, target configEditSource) (*configEditFi
 	}
 	if file.parentID, err = configEditDirectory(file.parent); err != nil {
 		return nil, err
+	}
+	valid = true
+	return file, nil
+}
+
+func openConfigEditFile(rootPath string, target configEditSource) (*configEditFile, error) {
+	file, err := openConfigEditAnchors(rootPath, target.path)
+	if err != nil {
+		return nil, err
+	}
+	valid := false
+	defer func() {
+		if !valid {
+			file.close()
+		}
+	}()
+	file.preimage = target.contents
+	if target.info == nil {
+		if !file.nameAbsent(file.name) {
+			return nil, errConfigEditConflict
+		}
+		file.absent = true
+		valid = true
+		return file, nil
 	}
 	opened := file.openSource()
 	if opened == nil {
@@ -144,6 +168,12 @@ func (file *configEditFile) close() {
 		_ = file.parent.Close()
 	}
 	_ = file.root.Close()
+}
+
+func (file *configEditFile) nameAbsent(name string) bool {
+	var info unix.Stat_t
+	return file.anchorsCurrent() &&
+		errors.Is(unix.Fstatat(int(file.parent.Fd()), name, &info, unix.AT_SYMLINK_NOFOLLOW), unix.ENOENT)
 }
 
 func (file *configEditFile) openSource() *os.File {
@@ -218,6 +248,13 @@ func (file *configEditFile) stage() (*configEditStagedFile, error) {
 	if !configEditPrivateRecord(staged.handle) {
 		staged.close()
 		return nil, errConfigEditFilesystem
+	}
+	if file.absent {
+		file.metadata, err = configEditMetadata(staged.handle)
+		if err != nil {
+			staged.close()
+			return nil, err
+		}
 	}
 	return staged, nil
 }
@@ -295,6 +332,10 @@ func (staged *configEditStagedFile) replace(beforeRename ...func() error) error 
 			return err
 		}
 	}
+	if !file.sourceMatches(file.sourceID, file.preimage) ||
+		!file.stageMatches(staged.name, staged.id, staged.image) {
+		return errConfigEditConflict
+	}
 	// The recovery lock coordinates cooperating writers. A writer ignoring
 	// it can still replace the pathname between this check and rename.
 	if err := unix.Renameat(parent, staged.name, parent, file.name); err != nil {
@@ -310,4 +351,110 @@ func (staged *configEditStagedFile) replace(beforeRename ...func() error) error 
 		return errConfigEditUncertain
 	}
 	return nil
+}
+
+// Verify the other name in a batch exchange with the same metadata and byte
+// requirements as the live source. The original inode is retained until the
+// complete batch has been persisted or rolled back.
+func (file *configEditFile) stageMatches(name string, identity configEditFileIdentity, contents []byte) bool {
+	if !file.anchorsCurrent() {
+		return false
+	}
+	temp := openInspectorNoSymlinks(int(file.parent.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK, configEditResolve)
+	if temp == nil {
+		return false
+	}
+	defer func() { _ = temp.Close() }()
+	id, err := configEditIdentity(temp)
+	metadata, metaErr := configEditMetadata(temp)
+	return err == nil && metaErr == nil && id == identity && metadata == file.metadata && configEditBytesEqual(temp, contents)
+}
+
+// Exchange is atomic for one pair of names, not for a batch. Unlike an
+// ordinary replacement it retains the old inode under the private stage name,
+// making an exact inverse possible while all source evidence is still current.
+func (file *configEditFile) exchange(name string, liveID, tempID configEditFileIdentity, live, temp []byte, beforeRename ...func() error) error {
+	current := func() bool { return file.sourceMatches(liveID, live) && file.stageMatches(name, tempID, temp) }
+	if !current() {
+		return errConfigEditConflict
+	}
+	if len(beforeRename) != 0 {
+		if err := beforeRename[0](); err != nil {
+			return err
+		}
+	}
+	// The callback can take time; recheck immediately before the exchange.
+	if !current() {
+		return errConfigEditConflict
+	}
+	parent := int(file.parent.Fd())
+	if err := unix.Renameat2(parent, name, parent, file.name, unix.RENAME_EXCHANGE); err != nil {
+		if current() {
+			return errConfigEditFilesystem
+		}
+		return errConfigEditUncertain
+	}
+	if file.parent.Sync() != nil || !file.sourceMatches(tempID, temp) || !file.stageMatches(name, liveID, live) {
+		return errConfigEditUncertain
+	}
+	return nil
+}
+
+// relocateCreation publishes or parks the same verified inode. The
+// destination must be absent at the syscall, including for rollback.
+func (file *configEditFile) relocateCreation(name string, id configEditFileIdentity, image []byte, publish bool, beforeRename ...func() error) error {
+	from, to := name, file.name
+	moved := func() bool { return file.sourceMatches(id, image) && file.nameAbsent(name) }
+	current := func() bool { return file.stageMatches(name, id, image) && file.nameAbsent(file.name) }
+	if !publish {
+		from, to = to, from
+		current, moved = moved, current
+	}
+	if !current() {
+		return errConfigEditConflict
+	}
+	if len(beforeRename) != 0 {
+		if err := beforeRename[0](); err != nil {
+			return err
+		}
+	}
+	if !current() {
+		return errConfigEditConflict
+	}
+	parent := int(file.parent.Fd())
+	if err := unix.Renameat2(parent, from, parent, to, unix.RENAME_NOREPLACE); err != nil {
+		if errors.Is(err, unix.EEXIST) {
+			return errConfigEditConflict
+		}
+		if current() {
+			return errConfigEditFilesystem
+		}
+		return errConfigEditUncertain
+	}
+	if file.parent.Sync() != nil || !moved() {
+		return errConfigEditUncertain
+	}
+	return nil
+}
+
+func readConfigEditIncludeDependency(root, path string) (configEditSource, error) {
+	file, err := openConfigEditAnchors(root, path)
+	if err != nil {
+		return configEditSource{}, err
+	}
+	defer file.close()
+	active := file.openSource()
+	if active == nil {
+		return configEditSource{}, errConfigEditSource
+	}
+	defer func() { _ = active.Close() }()
+	if _, err := configEditMetadata(active); err != nil {
+		return configEditSource{}, err
+	}
+	info, err := active.Stat()
+	data, readErr := io.ReadAll(io.LimitReader(active, configInspectorMaxSourceBytes+1))
+	if err != nil || readErr != nil || len(data) > configInspectorMaxSourceBytes || !file.anchorsCurrent() {
+		return configEditSource{}, errConfigEditSource
+	}
+	return configEditSource{path, data, info}, nil
 }

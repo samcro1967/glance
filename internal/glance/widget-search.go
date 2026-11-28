@@ -51,7 +51,7 @@ type searchWidget struct {
 	SuggestionEngine   string              `yaml:"suggestion-engine"`
 	History            searchHistoryConfig `yaml:"history"`
 	UseLayout          bool                `yaml:"use-layout"`
-	FocusKey           string              `yaml:"focus-key"`
+	FocusKey           string              `yaml:"focus-key" editor-semantic:"focus-shortcut" config-choices:"none,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z"`
 	ResultsLimit       int                 `yaml:"results-limit"`
 	suggestionSlots    chan struct{}
 	suggestionEndpoint *url.URL

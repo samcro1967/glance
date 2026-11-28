@@ -466,9 +466,12 @@ differently. The isolated instance must already be running, so the target can
 preserve the current private config and reuse the existing Caddy route.
 
 Acceptance opens the management menus and creation pickers, stages and
-discards a draft, and applies and removes a uniquely named clock micro-widget.
-It checks activated revisions, original status bar ordering, and the isolated
-configuration’s byte and permissions restoration. On a browser failure it
+discards a draft, and applies a uniquely named clock micro-widget. The runner
+extracts that clock into a new include, verifies the new file and original
+source bytes, and inlines the reference while preserving the fragment. It
+then cleans up the disposable fragment and removes the clock. It checks
+activated revisions, original status bar ordering, and exact restoration of
+the isolated configuration bytes and permissions. On a browser failure it
 retries removal only when it can prove the remaining change is the disposable
 clock insertion. It retains the isolated instance for investigation if cleanup
 cannot be verified. The emitted diagnostic report contains stage results,
@@ -570,12 +573,26 @@ report truncation.
   destinations are not opened by these presentation controls. Route identity
   and security changes retain dedicated policies.
 - Verify dense individual-context limits as the supported surface grows, and
-  extend creation regression contracts. The inventory protects the 1,580
+  extend creation regression contracts. The inventory protects the 1,729
   previously host-validated supported paths as a regression floor; it is not
   an independent schema or proof that every path is source-writable.
 - Expand canonical mutation fixtures by shared validation rules and accepted
   runtime outcomes. Cover valid defaults, rejected values, and protected inputs
   together.
+
+### Bounded multi-source configuration transactions
+
+Existing-source transactions use the shared physical splice planner and one
+canonical compile. Ordinary drafts may span eight verified sources; structural
+operations remain exclusive, including cross-file column moves and page
+membership updates. A version-2 recovery journal retains the complete batch
+with per-file identities, preimages and metadata. Same-directory verified
+exchanges retain original inodes for safe rollback; the runtime coordinator
+publishes only the complete verified candidate. Version-1 records and the
+single-file persistence path are retained. Recovery never attempts to guess
+an external change. The implicit Default can be materialized when every page
+identity and the root insertion point are source-proven. This mechanism does
+not authorize include graph changes or executable template authoring.
 
 ## Security and dependency maintenance
 

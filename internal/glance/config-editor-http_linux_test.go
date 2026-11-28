@@ -19,7 +19,12 @@ func configEditorHTTPFixture(t *testing.T) (*configEditor, string, string) {
 	return configEditorHTTPFixtureWithContent(t, editPersistenceFixture)
 }
 
-func configEditorHTTPFixtureWithContent(t *testing.T, content string) (*configEditor, string, string) {
+func configEditorHTTPFixtureWithContent(t *testing.T, content string, additional ...map[string]string) (*configEditor, string, string) {
+	t.Helper()
+	return configEditorHTTPFixturePolicy(t, content, false, additional...)
+}
+
+func configEditorHTTPFixturePolicy(t *testing.T, content string, restrictedTemplates bool, additional ...map[string]string) (*configEditor, string, string) {
 	t.Helper()
 	root, configDir, recoveryDir := configEditDiskFixture(t)
 	secret := base64.StdEncoding.EncodeToString(make([]byte, AUTH_SECRET_KEY_LENGTH))
@@ -34,6 +39,7 @@ server:
       origin: https://editor.example
       recovery-directory: %s
       coordination: cooperative
+      restricted-templates: %t
 auth:
   secret-key: %s
   users:
@@ -42,8 +48,13 @@ auth:
     reader: {password: synthetic-password}
   config-inspector: {local-users: [writer, reader]}
   config-inspector-writers: {local-users: [writer, second]}
-`, recoveryDir, secret) + content
+`, recoveryDir, restrictedTemplates, secret) + content
 	writeEditSourceFixture(t, configDir, "glance.yml", source)
+	for _, files := range additional {
+		for name, image := range files {
+			writeEditSourceFixture(t, configDir, name, image)
+		}
+	}
 	parsed, configuration, err := readStartupConfig(root)
 	if err != nil {
 		t.Fatal(err)
@@ -561,5 +572,164 @@ func TestConfigEditorCapabilityEnumerationLimits(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestConfigEditorMultiFileScopedActivation(t *testing.T) {
+	firstPage := "pages:\n  - name: First\n    center-vertically: false # first\n    columns: [{size: full}]\n  $include: second.yml\n"
+	secondPage := "- name: Second\r\n  center-vertically: false # second\r\n  columns: [{size: full}]\r\n"
+	editor, root, source := configEditorHTTPFixtureWithContent(t, firstPage, map[string]string{"second.yml": secondPage})
+	handler := editor.server.handler
+	writer := editorTestCookie(t, editor, "writer", time.Now())
+	first := requestTestScopedCapability(t, handler, writer, "page:0:0", "")
+	field := requireTestEditorPageField(t, first, 0, "center-vertically")
+	later := requestTestScopedCapability(t, handler, writer, "page:0:1", first.Revision, field.Handle)
+	other := requireTestEditorPageField(t, later, 1, "center-vertically")
+	if field.File == other.File || len(field.Sources) != 1 || len(other.Sources) != 1 || field.Sources[0] == other.Sources[0] || later.Revision != first.Revision {
+		t.Fatal("expected distinct sources in one retained draft")
+	}
+	body := fmt.Sprintf(`{"requestId":"multi-file-activation-test","baseRevision":%q,"operations":[{"handle":%q,"value":true},{"handle":%q,"value":true}]}`, first.Revision, field.Handle, other.Handle)
+	response := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", writer, first.CSRF, body)
+	var result configEditorStatus
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Outcome != "activated" {
+		t.Fatalf("multi-file activation returned %d", response.Code)
+	}
+	active := editor.generation.runtime.app
+	if !active.Config.Pages[0].CenterVertically || !active.Config.Pages[1].CenterVertically || result.Revision != active.configInspector.Load().Revision {
+		t.Fatal("complete batch was not activated")
+	}
+	for name, image := range map[string]string{root: source, filepath.Join(filepath.Dir(root), "second.yml"): secondPage} {
+		actual, err := os.ReadFile(name)
+		if err != nil || string(actual) != strings.Replace(image, "center-vertically: false", "center-vertically: true", 1) {
+			t.Fatal("multi-file activation changed unrelated bytes")
+		}
+	}
+	replay := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", writer, first.CSRF, body)
+	if replay.Code != 200 || editor.generation.runtime.app != active {
+		t.Fatal("replay published another generation")
+	}
+}
+
+func TestConfigEditorReadOnlyMoveDestination(t *testing.T) {
+	content := "pages:\n  - name: Home\n    columns:\n      - size: small\n        widgets:\n          - type: clock\n      - size: full\n        widgets:\n          $include: widgets.yml\n"
+	editor, root, _ := configEditorHTTPFixtureWithContent(t, content, map[string]string{"widgets.yml": "- type: clock\n"})
+	active := editor.generation.runtime.app
+	state := active.configInspector.Load()
+	scope := configEditorScope{kind: "page", page: 0, dashboard: 0}
+	_, fields, before, code := editor.describeFieldsForScope(active, state, scope)
+	if code != http.StatusOK || before.FieldLimit || before.SelectorLimit {
+		t.Fatalf("unexpected writable fixture enumeration: %d %+v", code, before)
+	}
+	findMove := func(fields []describedConfigEditorField) *configEditorField {
+		for _, described := range fields {
+			field := described.field
+			if field.Column == 0 && len(field.Widgets) == 1 && field.Widgets[0] == 0 && field.Property == configEditMoveColumn {
+				return &field
+			}
+		}
+		return nil
+	}
+	move := findMove(fields)
+	if move == nil || len(move.OptionSources["Column 2"]) != 2 {
+		t.Fatal("expected verified two-source move before the destination became read-only")
+	}
+	if err := os.Chmod(filepath.Join(filepath.Dir(root), "widgets.yml"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	_, fields, after, code := editor.describeFieldsForScope(active, state, scope)
+	if code != http.StatusOK || len(fields) == 0 || after.sourceProven != before.sourceProven || after.SelectorsChecked != before.SelectorsChecked {
+		t.Fatalf("filesystem eligibility changed source proof: %d %+v -> %+v", code, before, after)
+	}
+	if findMove(fields) != nil {
+		t.Fatal("move capability issued despite an ineligible destination")
+	}
+	for _, described := range fields {
+		if described.field.Column == 0 && described.field.Property == "hide-header" && len(described.field.Widgets) == 1 {
+			return
+		}
+	}
+	t.Fatal("unrelated writable widget control disappeared")
+}
+
+func TestConfigEditorReceiptCapacityAndReplay(t *testing.T) {
+	editor, root, source := configEditorHTTPFixture(t)
+	now := time.Now()
+	writer := editorTestCookie(t, editor, "writer", now)
+	second := editorTestCookie(t, editor, "second", now)
+	handler := editor.server.handler
+	path := configEditorPath + "/transactions"
+	post := func(token string, cap configEditorCapability, id string, value bool) (string, *httptest.ResponseRecorder) {
+		body := fmt.Sprintf(`{"requestId":%q,"baseRevision":%q,"operations":[{"handle":%q,"value":%t}]}`,
+			id, cap.Revision, requireTestEditorPageField(t, cap, 0, "center-vertically").Handle, value)
+		return body, configEditorTestRequest(handler, http.MethodPost, path, token, cap.CSRF, body)
+	}
+	// Complete more actual edits than the previous 16-receipt ceiling.
+	var first configEditorCapability
+	var firstBody string
+	for i := 0; i < 18; i++ {
+		cap := requestTestEditorCapability(t, handler, writer)
+		body, response := post(writer, cap, fmt.Sprintf("receipt-test-%06d", i), i%2 == 0)
+		var status configEditorStatus
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &status) != nil || status.Outcome != "activated" {
+			t.Fatalf("ordinary Apply %d did not activate: %d", i+1, response.Code)
+		}
+		if i == 0 {
+			first, firstBody = cap, body
+		}
+	}
+	data, err := os.ReadFile(root)
+	if err != nil || string(data) != source {
+		t.Fatal("paired edits did not restore the original source")
+	}
+	// Fill the remaining receipt slots without doing unnecessary runtime
+	// work. No unexpired receipt may be evicted to accept a new transaction.
+	actor := editor.fingerprint("actor:"+string([]byte{byte(authMethodLocal)}), "writer")
+	editor.resultsMu.Lock()
+	for i := 18; i < configEditorMaxActorResults; i++ {
+		editor.results[configEditorRequestKey{actor, fmt.Sprintf("capacity-test-%06d", i)}] = configEditorResult{expiry: now.Add(configEditorLifetime)}
+	}
+	editor.resultsMu.Unlock()
+	cap := requestTestEditorCapability(t, handler, writer)
+	active := editor.generation.runtime.app
+	_, response := post(writer, cap, "receipt-capacity-rejected", true)
+	var status configEditorStatus
+	if response.Code != http.StatusTooManyRequests || json.Unmarshal(response.Body.Bytes(), &status) != nil || status.Outcome != "busy" || editor.generation.runtime.app != active {
+		t.Fatal("receipt capacity did not refuse the new Apply before publication")
+	}
+	if data, err := os.ReadFile(root); err != nil || string(data) != source {
+		t.Fatal("capacity refusal modified source")
+	}
+	if replay := configEditorTestRequest(handler, http.MethodPost, path, writer, first.CSRF, firstBody); replay.Code != http.StatusOK || editor.generation.runtime.app != active {
+		t.Fatal("receipt capacity prevented an identical retry or activated again")
+	}
+	if lookup := configEditorTestRequest(handler, http.MethodGet, path+"/receipt-test-000000", writer, "", ""); lookup.Code != http.StatusOK {
+		t.Fatal("receipt capacity prevented status lookup")
+	}
+	other := requestTestEditorCapability(t, handler, second)
+	if _, response := post(second, other, "receipt-second-writer", false); response.Code != http.StatusOK {
+		t.Fatal("per-writer receipt limit blocked another writer")
+	}
+	// The global ceiling is independent of the per-writer ceiling. Fill
+	// it with synthetic receipts from distinct authenticated principals.
+	editor.resultsMu.Lock()
+	for i := len(editor.results); i < configEditorMaxResults; i++ {
+		otherActor := editor.fingerprint("capacity-test", fmt.Sprint(i))
+		editor.results[configEditorRequestKey{otherActor, "global-capacity-test"}] = configEditorResult{expiry: now.Add(configEditorLifetime)}
+	}
+	editor.resultsMu.Unlock()
+	other = requestTestEditorCapability(t, handler, second)
+	active = editor.generation.runtime.app
+	if _, response := post(second, other, "receipt-global-capacity", true); response.Code != http.StatusTooManyRequests || editor.generation.runtime.app != active {
+		t.Fatal("global receipt capacity did not refuse a new Apply")
+	}
+	if replay := configEditorTestRequest(handler, http.MethodPost, path, writer, first.CSRF, firstBody); replay.Code != http.StatusOK || editor.generation.runtime.app != active {
+		t.Fatal("global receipt capacity prevented an identical retry")
+	}
+	// Expiration, not eviction, releases capacity. Reissue a capability
+	// because the same expiry policy also applies to editing contexts.
+	editor.generation.coordinate(func() { editor.prune(now.Add(2 * configEditorLifetime)) })
+	cap = requestTestEditorCapability(t, handler, writer)
+	if _, response := post(writer, cap, "receipt-after-expiration", true); response.Code != http.StatusOK {
+		t.Fatal("expired receipts did not release capacity")
 	}
 }

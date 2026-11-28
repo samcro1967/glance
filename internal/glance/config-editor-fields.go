@@ -111,7 +111,7 @@ func configEditorScalarField(owner reflect.Type, key string, field configPropert
 		return "cron"
 	case "decoration-icon":
 		return "decoration-icon"
-	case "theme-background-image":
+	case "theme-background-image", "branding-asset-image":
 		return "asset-image"
 	}
 	switch t {
@@ -158,6 +158,8 @@ func configEditorFieldAllowed(key string, field configPropertyField) bool {
 			return (key == "footer-left-icon" || key == "footer-right-icon") && typ == reflect.TypeFor[string]()
 		case "theme-background-image":
 			return key == "background-image" && typ == reflect.TypeFor[string]()
+		case "branding-asset-image":
+			return (key == "logo-url" || key == "favicon-url" || key == "app-icon-url") && typ == reflect.TypeFor[string]()
 		case "place-name":
 			// The declared location is data for a fixed geocoding provider,
 			// not a filesystem location or a configurable request destination.
@@ -169,6 +171,8 @@ func configEditorFieldAllowed(key string, field configPropertyField) bool {
 			// widget lists. Child fields still use their own policy.
 			return typ.Kind() == reflect.Struct && typ.PkgPath() == reflect.TypeFor[themeProperties]().PkgPath() &&
 				(typ == reflect.TypeFor[themeHeaderProperties]() || typ == reflect.TypeFor[themeSurfaceProperties]() || typ == reflect.TypeFor[themeWidgetHeaderProperties]())
+		case "focus-shortcut":
+			return key == "focus-key" && typ == reflect.TypeFor[string]() && len(field.choices) != 0
 		case "presentation-kind":
 			return key == "type" && typ == reflect.TypeFor[string]() && len(field.choices) != 0
 		case "named-settings":

@@ -87,6 +87,10 @@
     max-inline-size: 100%;
 }
 
+.inspector-include-field {
+    display: grid;
+}
+
 .inspector-settings-group select {
     inline-size: 100%;
 }
@@ -247,13 +251,16 @@
     border-block-end: 1px solid var(--color-widget-content-border);
 }
 
-.inspector-edit-field input {
+.inspector-edit-field input,
+.inspector-edit-field textarea {
     accent-color: var(--color-primary);
     min-inline-size: 0;
     max-inline-size: 100%;
 }
 
-.inspector-edit-field input:not([type="checkbox"]) {
+.inspector-edit-field input:not([type="checkbox"]),
+.inspector-edit-field textarea,
+.inspector-creation-form textarea {
     inline-size: 100%;
     padding: 0.45rem 0.65rem;
     font: inherit;
@@ -261,6 +268,10 @@
     background: var(--color-widget-background);
     border: 1px solid var(--color-widget-content-border);
     border-radius: var(--border-radius);
+}
+
+.inspector-edit-field textarea {
+    resize: vertical;
 }
 
 .inspector-edit-property {

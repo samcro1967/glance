@@ -87,11 +87,11 @@ type config struct {
 		HideFooter         bool          `yaml:"hide-footer"`
 		CustomFooter       template.HTML `yaml:"custom-footer"`
 		LogoText           string        `yaml:"logo-text"`
-		LogoURL            string        `yaml:"logo-url"`
-		FaviconURL         string        `yaml:"favicon-url"`
+		LogoURL            string        `yaml:"logo-url" editor-semantic:"branding-asset-image"`
+		FaviconURL         string        `yaml:"favicon-url" editor-semantic:"branding-asset-image"`
 		FaviconType        string        `yaml:"-"`
 		AppName            string        `yaml:"app-name"`
-		AppIconURL         string        `yaml:"app-icon-url"`
+		AppIconURL         string        `yaml:"app-icon-url" editor-semantic:"branding-asset-image"`
 		AppBackgroundColor string        `yaml:"app-background-color"`
 	} `yaml:"branding"`
 

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -346,6 +347,7 @@ type configInspectorProjection struct {
 type configInspectorBuilder struct {
 	input          *parsedYAMLConfig
 	scalarEnds     map[*yaml.Node]int
+	scalarSpans    map[*yaml.Node]yaml.ScalarSpan
 	occurrenceEnds []uint32
 	defaults       *yaml.Node
 	config         *config
@@ -403,8 +405,15 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 	// The unexpanded tree supplies literal fields and ownership. A variable
 	// that supplies structure can make this view ambiguous. In that case the
 	// projection stays opaque instead of falling back to expanded values.
-	var document yaml.Node
-	if err := yaml.Unmarshal(input.Contents, &document); err != nil || len(document.Content) != 1 {
+	document := &yaml.Node{}
+	var spans map[*yaml.Node]yaml.ScalarSpan
+	var err error
+	if a.Config.Server.ConfigInspector.Editor.Enabled {
+		document, spans, err = yaml.ParseScalarSpans(input.Contents)
+	} else {
+		err = yaml.Unmarshal(input.Contents, document)
+	}
+	if err != nil || document == nil || len(document.Content) != 1 {
 		return fail("yaml-syntax", 0, 0)
 	}
 	root := document.Content[0]
@@ -412,8 +421,14 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 	if diagnostic.Code != "" {
 		return nil
 	}
+	// Scanner line positions agree with the include map only for the mapped
+	// line separators. Keep the existing conservative rule for other inputs.
+	if !utf8.Valid(input.Contents) || bytes.ContainsAny(input.Contents, "\u0085\u2028\u2029") ||
+		bytes.Count(input.Contents, []byte{'\r'}) != bytes.Count(input.Contents, []byte("\r\n")) {
+		spans = nil
+	}
 	b := configInspectorBuilder{input: input, defaults: inspectorValue(root, "widget-defaults"),
-		scalarEnds: scalarEnds, occurrenceEnds: inspectorOccurrenceEnds(input.inspectorOccurrences),
+		scalarEnds: scalarEnds, scalarSpans: spans, occurrenceEnds: inspectorOccurrenceEnds(input.inspectorOccurrences),
 		config: &a.Config, remaining: configInspectorMaxNodes}
 	view := configInspectorProjection{Sources: input.inspector.occurrences, Schema: configInspectorSchema()}
 	pageNodes := inspectorValue(root, "pages")
@@ -581,7 +596,14 @@ func (b *configInspectorBuilder) safeScalar(node *yaml.Node) bool {
 		return false
 	}
 	end := b.scalarEnds[node]
-	return end >= node.Line && end <= int(b.occurrenceEnds[node.Line-1])
+	if end >= node.Line && end <= int(b.occurrenceEnds[node.Line-1]) {
+		return true
+	}
+	// A final scalar in a leaf include can be followed by a token in its
+	// parent source. Trust the exact, undecorated single-line scanner span.
+	span, ok := b.scalarSpans[node]
+	return ok && !span.Decorated && span.Start.Line == node.Line && span.Start.Column == node.Column &&
+		span.End.Line == node.Line && span.End.Column > span.Start.Column
 }
 
 // yaml.Node reports the start of a scalar but has no end mark. The next

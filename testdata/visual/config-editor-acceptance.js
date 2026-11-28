@@ -553,6 +553,53 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
         'The accepted status bar lost or changed an existing item.');
         checkInsertion(baseline, await capture(config), title);
         report.pass({ activated: true, changedYAMLFiles: 1, unrelatedBytesPreserved: true });
+
+        report.begin('New include persistence and detachment');
+        const inserted = await capture(config);
+        const [source] = changedFiles(baseline, inserted);
+        const filename = 'phase5-acceptance-' + randomUUID().slice(0, 12) + '.yml';
+        const fragment = path.join(path.dirname(source), filename);
+        requireCheck(!inserted.has(fragment), 'The disposable include name already exists.');
+        const selectClock = async () => {
+            await selectPage(news.number);
+            const parent = keyOf(newsBar().field);
+            await reveal(parent);
+            if (await row(parent).getAttribute('aria-expanded') === 'false') await own(parent).locator('[data-tree-toggle]').click();
+            await row(parent).getByRole('treeitem', { name: title + ', clock', exact: true })
+                .locator(':scope > .inspector-tree-line .inspector-tree-label').click();
+        };
+        await selectClock();
+        await page.getByRole('textbox', { name: 'Extract to new include', exact: true }).fill(filename);
+        await apply(state.revision);
+        await refresh();
+        const extracted = await capture(config);
+        const generated = extracted.get(fragment);
+        requireCheck(changedFiles(inserted, extracted).sort().join('|') === [source, fragment].sort().join('|') &&
+            generated?.content && (Number(generated.metadata.split(':')[0]) & 0o777) === 0o600 &&
+            Number(generated.metadata.split(':')[3]) === 1, 'Extraction did not create one qualified private fragment.');
+        const before = inserted.get(source);
+        const parent = extracted.get(source);
+        const lines = before.content.toString('latin1').match(/[^\n]*\n|[^\n]+$/g) ?? [];
+        const position = lines.findIndex(line => line.trim() === 'title: "' + title + '"') - 1;
+        requireCheck(position >= 0 && parent.metadata === before.metadata, 'The extraction parent could not be verified.');
+        const [, indent, ending] = /^( *)- type: clock(\r?\n)$/.exec(lines[position]) ?? [];
+        requireCheck(indent !== undefined &&
+            generated.content.equals(Buffer.from(lines.slice(position, position + 2).map(line => line.slice(indent.length)).join(''), 'latin1')),
+            'Extraction changed the clock definition bytes.');
+        lines.splice(position, 2, indent + '$include: ' + filename + ending);
+        requireCheck(parent.content.equals(Buffer.from(lines.join(''), 'latin1')) &&
+            microItems(newsBar().bar).some(item => item.label === title), 'Extraction changed unrelated bytes or lost the runtime item.');
+        await selectClock();
+        await page.getByRole('button', { name: 'Inline and keep include file', exact: true }).click();
+        await apply(state.revision);
+        await refresh();
+        const detached = await capture(config);
+        requireCheck(changedFiles(inserted, detached).join('|') === fragment && changedFiles(extracted, detached).join('|') === source,
+            'Inlining did not restore the reference bytes and preserve the fragment.');
+        await identity(container, reference, config, recovery, local, id);
+        await fs.unlink(path.join(config, fragment));
+        requireCheck(changedFiles(inserted, await capture(config)).length === 0, 'The disposable fragment was not cleaned up.');
+        report.pass({ activated: true, createdFragment: true, detachedWithoutDeletion: true });
         report.begin('News clock removal and exact restoration');
         await removeClock();
     } catch (failure) {

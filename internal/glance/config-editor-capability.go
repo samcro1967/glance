@@ -213,7 +213,7 @@ func (editor *configEditor) capability(active *application, actor, session [32]b
 		field.Handle, field.File = hex.EncodeToString(fingerprint[:]), group
 		if field.Catalog != "" {
 			for _, choice := range field.Options {
-				configEditAddCreationCatalog(context.view.Creation, field.Catalog, choice)
+				configEditAddCreationCatalog(context.view.Creation, field.Catalog, choice, active.Config.Server.ConfigInspector.Editor.RestrictedTemplates)
 			}
 		}
 		context.handles[field.Handle] = described.selector
@@ -279,6 +279,37 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 	var scan configEditorScan
 	writable := make(map[int]bool)
 	root := filepath.Dir(inputs.root.path)
+	eligibleSource := func(occurrence int) bool {
+		eligible, checked := writable[occurrence]
+		if !checked {
+			eligible = document.singlyOwned(occurrence) && configEditorWritableFile(root, document.parsed.inspector.editFiles[occurrence])
+			writable[occurrence] = eligible
+		}
+		return eligible
+	}
+	planSources := func(plan configEditSequencePlan) []int {
+		sources := []int{plan.token.occurrence}
+		for _, part := range plan.extra {
+			if !slices.Contains(sources, part.token.occurrence) {
+				sources = append(sources, part.token.occurrence)
+			}
+		}
+		if len(sources) > configEditMaxFiles {
+			return nil
+		}
+		slices.Sort(sources)
+		return sources
+	}
+	// Source proof describes a valid physical edit plan, independently of
+	// the filesystem's current writability. A capability requires both.
+	sourcesEligible := func(sources []int) bool {
+		for _, source := range sources {
+			if !eligibleSource(source) {
+				return false
+			}
+		}
+		return len(sources) != 0
+	}
 	selectors := configEditorSelectorsForScope(baseline.config, configEditorDashboardOrderSelectors(active, configEditorSelectorProbeLimit, scope), scope)
 	scan.SelectorLimit = len(selectors) > configEditorMaxSelectors
 	for _, selector := range selectors[:min(len(selectors), configEditorMaxSelectors)] {
@@ -290,9 +321,55 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 			field.Dashboard = &selector.dashboardID
 		}
 		if selector.structure != "" {
-			if selector.structure == configEditMoveColumn {
-				field.Options, token = configEditColumnMoveOptions(document, baseline.config, tree, selector)
+			if selector.structure == configEditTemplate {
+				plan, err := describeConfigEditTemplate(document, baseline.config, tree, selector)
+				if err != nil {
+					continue
+				}
+				token = plan.token
+				field.Kind, field.Value = "template", ""
+				field.CreateInclude = plan.canCreateInclude()
+				field.Help = "Replace with restricted markup. The configured text is private."
+				if len(plan.fields) > 0 {
+					field.Help += " Match operator-approved JSON paths with {{ .EditorValue \"path\" }}."
+					field.Options = plan.fields
+				}
+			} else if configEditIncludeAction(selector.structure) {
+				plan, err := describeConfigEditInclude(document, baseline.config, tree, selector)
+				if err != nil {
+					continue
+				}
+				token = plan.token
+				field.Kind, field.Value = "add-item", ""
+				if selector.structure == configEditInlineInclude {
+					field.Kind, field.Value = "action", false
+					field.Reference = plan.reference
+				}
+			} else if selector.structure == configEditMoveColumn {
+				field.OptionSources = make(map[string][]int)
+				proven := false
+				for column := range baseline.config.Pages[selector.page].Columns {
+					plan, err := planConfigEditColumnMove(document, baseline.config, tree, selector, column, false)
+					if err != nil {
+						continue
+					}
+					sources := planSources(plan)
+					if len(sources) == 0 {
+						continue
+					}
+					proven = true
+					if !sourcesEligible(sources) {
+						continue
+					}
+					token = plan.token
+					label := configEditColumnLabel(column)
+					field.Options = append(field.Options, label)
+					field.OptionSources[label] = sources
+				}
 				if len(field.Options) == 0 {
+					if proven {
+						scan.sourceProven++
+					}
 					continue
 				}
 				field.Kind, field.Value = "move-column", ""
@@ -302,6 +379,11 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 					continue
 				}
 				token, field.Kind, field.Value = plan.token, "action", false
+				field.Sources = planSources(plan)
+				field.CreateInclude = configEditCreationIncludeAction(selector.structure) && len(field.Sources) == 1
+				if len(field.Sources) == 0 {
+					continue
+				}
 				if selector.structure == configEditAdd || selector.structure == configEditAppendWidget {
 					field.Kind, field.Value = "add-widget", ""
 					field.Options = configEditWidgetTypes(baseline.config, selector)
@@ -362,14 +444,18 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 				field.State = "default"
 			}
 		}
-		scan.sourceProven++
-		eligible, checked := writable[token.occurrence]
-		if !checked {
-			eligible = configEditorWritableFile(root, document.parsed.inspector.editFiles[token.occurrence])
-			writable[token.occurrence] = eligible
+		if field.CreateInclude {
+			source := document.parsed.inspector.editFiles[token.occurrence]
+			field.CreateInclude = configEditIncludeCreationAllowed(baseline.config, source.path)
 		}
-		if !eligible {
-			continue
+		scan.sourceProven++
+		if len(field.OptionSources) == 0 {
+			if len(field.Sources) == 0 {
+				field.Sources = []int{token.occurrence}
+			}
+			if !sourcesEligible(field.Sources) {
+				continue
+			}
 		}
 		if len(fields) == configEditorMaxFields {
 			scan.FieldLimit = true
@@ -390,6 +476,17 @@ func configEditorDashboardOrderSelectors(active *application, limit int, scope c
 		pageIndex[&active.Config.Pages[i]] = i
 	}
 	var result []configEditSelector
+	if len(active.dashboards) == 0 && scope.includesDashboard(0) && len(active.Config.Pages) <= configEditMaxImplicitPages {
+		for i := range active.Config.Pages {
+			if scope.includesPage(i) {
+				result = append(result, configEditSelector{page: i, dashboard: "Default", dashboardID: 0, property: configEditCreateDashboard, structure: configEditCreateDashboard})
+				if len(result) == limit || scope.kind == "" {
+					break
+				}
+			}
+		}
+		return result
+	}
 	for index, dashboard := range active.dashboards {
 		if !scope.includesDashboard(index) {
 			continue
@@ -518,13 +615,38 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 			child := selector
 			child.widgets = append(append([]int(nil), selector.widgets...), i)
 			appendFields(child, reflect.ValueOf(widget), nil)
-			for _, action := range []string{configEditMoveUp, configEditMoveDown, configEditDuplicate, configEditRemove, configEditAdd} {
+			actions := []string{configEditMoveUp, configEditMoveDown, configEditDuplicate, configEditRemove, configEditAdd}
+			if scope.kind != "" {
+				actions = append(actions, configEditExtractInclude, configEditAttachInclude, configEditInlineInclude)
+			}
+			for _, action := range actions {
 				if len(selectors) >= configEditorSelectorProbeLimit {
 					break
 				}
 				structure := child
 				structure.property, structure.structure = action, action
 				selectors = append(selectors, structure)
+			}
+			var templates []string
+			switch widget.GetType() {
+			case "html":
+				templates = []string{"source"}
+			case "custom-api":
+				templates = []string{"template", "expanded-template"}
+			}
+			if scope.kind == "" {
+				templates = nil
+			}
+			for _, template := range templates {
+				for _, action := range []string{configEditExtractInclude, configEditAttachInclude, configEditInlineInclude, configEditTemplate} {
+					if len(selectors) >= configEditorSelectorProbeLimit {
+						break
+					}
+					structure := child
+					structure.property, structure.structure = action, action
+					structure.parts = []configEditStep{{key: template}}
+					selectors = append(selectors, structure)
+				}
 			}
 			if len(selectors) < configEditorSelectorProbeLimit && child.scope == "" && child.region == "widgets" &&
 				len(child.widgets) == 1 && len(configuration.Pages[child.page].Columns) > 1 {
@@ -582,6 +704,9 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 		}
 		page := &configuration.Pages[pageIndex]
 		actions := []string{configEditRemovePage, configEditRenamePage, configEditAddColumn}
+		if scope.kind != "" {
+			actions = append(actions, configEditExtractInclude, configEditAttachInclude, configEditInlineInclude)
+		}
 		if len(configuration.Dashboards.keys) == 0 {
 			actions = append(actions, configEditCreatePage, configEditCopyPage, configEditPageUp, configEditPageDown)
 		}

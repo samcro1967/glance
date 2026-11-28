@@ -17,8 +17,10 @@ const (
 	configEditorLifetime        = 10 * time.Minute
 	configEditorAvailabilityTTL = 30 * time.Second
 	configEditorMaxContexts     = 16
-	configEditorMaxResults      = 128
-	configEditorMaxActorResults = 16
+	// Retain all recent receipts without evicting an unexpired replay or
+	// status result. Allow a normal dashboard construction session.
+	configEditorMaxResults      = 512
+	configEditorMaxActorResults = 64
 )
 
 // Drafts and writes are serialized by the generation coordinator. Transaction
@@ -100,9 +102,14 @@ type configEditorField struct {
 	CreationFields []configEditorCreationField `json:"creationFields,omitempty"`
 	Handle         string                      `json:"handle"`
 	File           string                      `json:"file"`
+	CreateInclude  bool                        `json:"createInclude,omitempty"`
+	Reference      int                         `json:"includeReference,omitempty"`
+	Sources        []int                       `json:"sources,omitempty"`
+	OptionSources  map[string][]int            `json:"optionSources,omitempty"`
 }
 
 type configEditorStatus struct {
+	Reason   string `json:"reason,omitempty"`
 	ID       string `json:"id,omitempty"`
 	Outcome  string `json:"outcome"`
 	Revision string `json:"revision,omitempty"`

@@ -200,8 +200,18 @@ func TestConfigEditMoveWidgetAcrossColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	move := configEditSelector{region: "widgets", widgets: []int{0}, structure: configEditMoveColumn}
-	if _, err := buildConfigEditCandidate(document, []configEditOperation{{move, "Column 2"}}); !errors.Is(err, errConfigEditSource) {
+	batch, err := buildConfigEditCandidate(document, []configEditOperation{{move, "Column 2"}})
+	if err != nil || len(batch.changes) != 2 {
 		t.Fatalf("cross-file move returned %v", err)
+	}
+	for _, change := range batch.changes {
+		want := start + left + other + right + "        $include: widgets.yml\r\n"
+		if strings.HasSuffix(change.source.path, "/widgets.yml") {
+			want = "- type: clock\r\n- type: clock\r\n  title: Left # stays with the clock\r\n"
+		}
+		if string(change.post) != want {
+			t.Fatal("cross-file movement did not preserve source bytes")
+		}
 	}
 }
 
@@ -393,8 +403,18 @@ func TestConfigEditPageColumnAndMembershipSingleFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildConfigEditCandidate(document, []configEditOperation{{addPage, "New page"}}); !errors.Is(err, errConfigEditSource) {
+	batch, err := buildConfigEditCandidate(document, []configEditOperation{{addPage, "New page"}})
+	if err != nil || len(batch.changes) != 2 {
 		t.Fatalf("cross-file page creation returned %v", err)
+	}
+	for _, change := range batch.changes {
+		want := "$include: separate-pages.yml\n" + end + "    - \"new-page\"\n"
+		if strings.HasSuffix(change.source.path, "/separate-pages.yml") {
+			want = prefix + "  - name: \"New page\"\n    columns:\n      - size: full\n"
+		}
+		if string(change.post) != want {
+			t.Fatal("cross-file page creation changed unrelated bytes")
+		}
 	}
 	withInclude := prefix + "        widgets:\n          $include: widgets.yml\n" + end
 	root = writeEditSourceFixture(t, dir, "glance.yml", withInclude)
