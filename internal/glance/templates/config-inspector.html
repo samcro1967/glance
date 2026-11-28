@@ -47,17 +47,34 @@
                     <input type="checkbox" data-inspector-review-confirm>
                     <span data-inspector-review-text></span>
                 </label>
-                <div class="inspector-actions">
+                <div class="inspector-actions inspector-dialog-footer">
                     <button type="button" data-inspector-review-close>Back to settings</button>
                     <button type="button" data-inspector-review-submit>Apply changes</button>
                 </div>
             </dialog>
             <dialog class="inspector-dialog" aria-labelledby="inspector-library-heading" data-inspector-library>
-                <h2 id="inspector-library-heading" data-inspector-library-heading>Widget library</h2>
-                <label for="inspector-widget-search" data-inspector-library-search-label>Search widgets</label>
-                <input id="inspector-widget-search" type="search" autocomplete="off" data-inspector-library-search autofocus>
+                <div class="inspector-library-header">
+                    <h2 id="inspector-library-heading" data-inspector-library-heading>Widget library</h2>
+                    <label for="inspector-widget-search" data-inspector-library-search-label>Search widgets</label>
+                    <input id="inspector-widget-search" type="search" autocomplete="off" data-inspector-library-search autofocus>
+                </div>
                 <div class="inspector-library-list" data-inspector-library-list></div>
-                <button type="button" data-inspector-library-close>Cancel</button>
+                <div class="inspector-actions inspector-dialog-footer">
+                    <button type="button" data-inspector-library-close>Cancel</button>
+                </div>
+            </dialog>
+            <dialog class="inspector-dialog" aria-labelledby="inspector-include-heading" data-inspector-include-dialog>
+                <h2 id="inspector-include-heading" data-inspector-include-heading></h2>
+                <p id="inspector-include-help" data-inspector-include-help></p>
+                <form class="inspector-include-form" data-inspector-include-form>
+                    <label for="inspector-include-name">Include filename</label>
+                    <input id="inspector-include-name" data-inspector-include-name aria-describedby="inspector-include-help"
+                        placeholder="example.yml" maxlength="85" autocomplete="off" spellcheck="false" required autofocus>
+                    <div class="inspector-actions">
+                        <button type="button" data-inspector-include-cancel>Cancel</button>
+                        <button type="submit">Stage file change</button>
+                    </div>
+                </form>
             </dialog>
             {{ end }}
             <nav class="inspector-controls" aria-label="Configuration navigation">

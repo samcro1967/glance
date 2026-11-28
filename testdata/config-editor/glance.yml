@@ -50,6 +50,11 @@ pages:
             title: Fixture template
             source: |
               <p>Original fixture content</p>
+          - type: custom-api
+            title: Fixture JSON template
+            editor-template-json-fields: [public.name]
+            template: |
+              <p>Fixture private template</p>
 
 dashboards:
   Default:

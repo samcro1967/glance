@@ -569,7 +569,10 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
                 .locator(':scope > .inspector-tree-line .inspector-tree-label').click();
         };
         await selectClock();
-        await page.getByRole('textbox', { name: 'Extract to new include', exact: true }).fill(filename);
+        await page.getByRole('button', { name: 'Extract to new include', exact: true }).click();
+        const fileDialog = page.getByRole('dialog', { name: 'Extract to new include', exact: true });
+        await fileDialog.getByRole('textbox', { name: 'Include filename' }).fill(filename);
+        await fileDialog.getByRole('button', { name: 'Stage file change' }).click();
         await apply(state.revision);
         await refresh();
         const extracted = await capture(config);

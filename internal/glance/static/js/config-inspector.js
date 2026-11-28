@@ -59,6 +59,12 @@ const editor = createInspectorEditor({
         (item?.firstElementChild ?? heading).focus();
     },
     create: element,
+    describeSource: id => {
+        const source = sources.get(id);
+        return !source || source.opaque ? 'Configuration file' : source.parent ? 'Included file' : 'Root configuration';
+    },
+    sharedDashboardLabels: field => field.scope ? [] :
+        view.dashboards.filter(item => item.pages.includes(field.page)).map(item => item.label),
     selectionLabel: field => field.dashboard === undefined ? heading.textContent :
         view.dashboards[field.dashboard].label + ' · ' + heading.textContent,
 });
@@ -449,7 +455,9 @@ function renderProperties(entry) {
     properties.append(back);
 
     const eligible = editor.alternateFields(entry.key);
-    const actions = eligible.filter(field => isStructuralField(field) && !field.property.includes('.') &&
+    const fileActions = eligible.filter(field => field.property.endsWith('-include') &&
+        !(node.kind === 'page' && isPageManagement(field)));
+    const actions = eligible.filter(field => isStructuralField(field) && !field.property.endsWith('-include') && !field.property.includes('.') &&
         field.property !== 'add-widget-after' && field.property !== 'append-widget' && !(entry.node.kind === 'page' && isPageManagement(field)));
     const toolbar = element('div', undefined, 'inspector-edit-property inspector-selection-actions');
     toolbar.setAttribute('role', 'group');
@@ -459,17 +467,78 @@ function renderProperties(entry) {
     }
     if (toolbar.childElementCount) properties.append(toolbar);
 
-    const settings = eligible.filter(field => !isStructuralField(field) || field.property.includes('.'));
+    const templates = eligible.filter(field => field.kind === 'template');
+    const settings = eligible.filter(field => field.kind !== 'template' && !field.property.endsWith('-include') &&
+        (!isStructuralField(field) || field.property.includes('.')));
     const display = settingsCollections(settings);
     const visible = display.fields.filter(field => isStructuralField(field) || field.state !== 'default' ||
         field.help || editor.isStaged(field.handle));
     const additional = display.fields.filter(field => !visible.includes(field));
     renderSettings(properties, entry, visible);
+    for (const template of templates) {
+        const section = element('section', undefined, 'inspector-settings-group inspector-file-section');
+        const expanded = template.property.startsWith('expanded-template.');
+        section.append(element('h4', expanded ? 'Expanded template content' : 'Template content'));
+        const fields = element('dl');
+        const label = expanded ? 'Write expanded template' : 'Write template';
+        property(fields, label, '', [template.help, template.options?.join(', ')].filter(Boolean).join(' · '),
+            editor.control(entry.key, label, template.property, element, node.label));
+        section.append(fields);
+        properties.append(section);
+    }
+    if (fileActions.length || templates.length) {
+        const section = element('section', undefined, 'inspector-settings-group inspector-file-section');
+        section.append(element('h4', 'File location'));
+        const targets = new Map();
+        for (const field of fileActions) {
+            const target = field.property.includes('.') ? field.property.split('.')[0] : '';
+            if (!targets.has(target)) targets.set(target, []);
+            targets.get(target).push(field);
+        }
+        for (const [target, actions] of targets) {
+            const name = !target ? (node.kind === 'micro' ? 'Micro-widget definition' : 'Widget definition') :
+                target === 'expanded-template' ? 'Expanded template file' : 'Template file';
+            const location = actions.some(field => field.property.endsWith('inline-include')) ? 'Included file' : 'Inline';
+            const controls = element('div', undefined, 'inspector-edit-property');
+            for (const field of actions) {
+                controls.append(editor.control(entry.key, actionLabel(field, entry), field.property, element, node.label));
+            }
+            const group = element('div', undefined, 'inspector-file-target');
+            group.append(element('h5', name), element('p', location, 'inspector-muted'), controls);
+            section.append(group);
+        }
+        if (!fileActions.length) {
+            section.append(element('p', 'Moving the content requires a verified writable source.', 'inspector-muted'));
+        }
+        properties.append(section);
+    }
     if (additional.length) {
         const more = element('details', undefined, 'inspector-more-settings');
         more.open = openSettings.has(entry.key);
         more.append(element('summary', 'Show all settings (' + additional.length + ' more)'));
-        renderSettings(more, entry, additional);
+        const filter = element('input', undefined, 'inspector-settings-filter');
+        filter.type = 'search';
+        filter.placeholder = 'Find an optional setting';
+        filter.setAttribute('aria-label', 'Find an optional setting');
+        const results = element('div');
+        const empty = element('p', 'No optional settings match.', 'inspector-muted');
+        empty.hidden = true;
+        renderSettings(results, entry, additional);
+        filter.addEventListener('input', () => {
+            const query = filter.value.trim().toLowerCase();
+            let matched = false;
+            for (const section of results.children) {
+                let visible = false;
+                for (const row of section.querySelectorAll('[data-setting-kind]')) {
+                    row.hidden = !row.querySelector('dt').textContent.toLowerCase().includes(query);
+                    visible ||= !row.hidden;
+                }
+                section.hidden = !visible;
+                matched ||= visible;
+            }
+            empty.hidden = matched;
+        });
+        more.append(filter, empty, results);
         more.addEventListener('toggle', () => {
             if (more.open) openSettings.add(entry.key);
             else openSettings.delete(entry.key);
@@ -484,7 +553,7 @@ function renderProperties(entry) {
         }
         properties.append(element('h4', 'Pages in this dashboard'), members);
     }
-    if (!toolbar.childElementCount && !settings.length && node.kind !== 'dashboard') {
+    if (!toolbar.childElementCount && !settings.length && !templates.length && !fileActions.length && node.kind !== 'dashboard') {
         let explanation = 'No editable settings or actions for this item.';
         if (node.kind === 'sources') explanation = 'Source relationships are available under Advanced source information.';
         else if (editor.enumerationIncomplete()) explanation = 'No settings were listed for this item. Its capabilities may not have been checked.';
@@ -656,13 +725,19 @@ function renderManagement() {
             heading.focus();
         });
         actions.replaceChildren(configure);
+        const fileActions = element('div', undefined, 'inspector-management-files');
         let count = 0;
         for (const [key, fields] of groups) {
             for (const field of fields) {
-                actions.append(editor.control(key, actionLabel(field, entry), field.property, element, entry.node.label,
+                const destination = field.property.endsWith('-include') ? fileActions : actions;
+                destination.append(editor.control(key, actionLabel(field, entry), field.property, element, entry.node.label,
                     false, dashboardEntry?.node.label));
                 count++;
             }
+        }
+        if (fileActions.childElementCount) {
+            fileActions.prepend(element('strong', 'File location'));
+            actions.append(fileActions);
         }
         if (label === 'page') {
             if (groups.some(([, fields]) => fields.some(field => field.property === 'remove-from-dashboard' || field.property === 'remove-page'))) {
@@ -670,7 +745,7 @@ function renderManagement() {
             }
             if (!editor.enumerationIncomplete() && currentPageActions.some(field => field.property === 'remove-from-dashboard') &&
                 !groups.some(([, fields]) => fields.some(field => field.property === 'remove-page'))) {
-                actions.append(element('small', 'Deleting this definition requires a verified writes to it and every reference.'));
+                actions.append(element('small', 'Deleting this definition requires verified write access to it and every reference.'));
             }
             if (!editor.enumerationIncomplete() && !groups.some(([, fields]) => fields.some(field => field.property === 'create-page'))) {
                 actions.append(element('small', 'Adding a page requires writable definition and reference sources, plus compatible dashboard access rules.'));

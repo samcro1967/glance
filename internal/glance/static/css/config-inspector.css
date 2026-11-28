@@ -817,3 +817,103 @@
         min-block-size: 3.6rem;
     }
 }
+
+.inspector-dialog-footer {
+    position: sticky;
+    bottom: 0;
+    padding-block: 0.5rem;
+    background: var(--color-widget-background, Canvas);
+    z-index: 1;
+}
+
+.inspector-file-section {
+    border-block-start: 1px solid var(--color-widget-content-border);
+    padding-block-start: 0.7rem;
+}
+
+.inspector-file-section h4 {
+    margin-block-end: 0.45rem;
+}
+
+.inspector-file-section .inspector-edit-field:has(textarea) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    inline-size: 100%;
+}
+
+.inspector-file-section textarea {
+    inline-size: 100%;
+}
+
+.inspector-template-file,
+.inspector-review-provenance {
+    color: var(--color-text-base);
+    font-size: 0.9em;
+}
+
+.inspector-template-file > summary,
+.inspector-review-provenance > summary {
+    cursor: pointer;
+}
+
+.inspector-template-file[open] > summary {
+    margin-block-end: 0.5rem;
+}
+
+.inspector-include-form,
+.inspector-management-files {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.inspector-management-files {
+    border-block-start: 1px solid var(--color-widget-content-border);
+    padding-block-start: 0.5rem;
+}
+
+.inspector-settings-filter,
+.inspector-include-form > input {
+    inline-size: 100%;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    background: var(--color-background);
+}
+
+.inspector-settings-filter {
+    margin-block: 0.5rem;
+}
+
+.inspector-more-settings [data-setting-kind][hidden] {
+    display: none;
+}
+
+.inspector-file-target + .inspector-file-target {
+    margin-block-start: 0.8rem;
+}
+
+.inspector-file-target h5 {
+    font-weight: 650;
+}
+
+[data-inspector-library][open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+}
+
+.inspector-library-header > :not([hidden]) {
+    display: block;
+    margin-block-end: 0.35rem;
+}
+
+[data-inspector-library] .inspector-library-list {
+    overflow: auto;
+    align-content: start;
+    padding: 2px;
+}
+
+[data-inspector-library] .inspector-dialog-footer {
+    position: static;
+    padding-block-end: 0;
+}

@@ -141,7 +141,7 @@ function fieldKind(field) {
     }
 }
 
-export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel, contextScope }) {
+export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel, contextScope, describeSource, sharedDashboardLabels }) {
     if (!endpoint) return {
         snapshot() {}, navigate() {}, reset() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
     };
@@ -167,7 +167,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     const fields = new Map();
     const fieldsByNode = new Map();
     const draft = new Map();
-    let libraryChoice;
+    let libraryChoice, includeChoice;
+    const includeDialog = find('include-dialog');
+    const includeInput = find('include-name');
 
     function draftFiles() {
         return new Set([...draft.values()].map(change => change.field.file));
@@ -215,6 +217,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     function clearCapability() {
         if (review.open) review.close();
         if (library.open) library.close();
+        if (includeDialog.open) includeDialog.close();
         libraryChoice = undefined;
         capability = loadedScope = undefined;
         fields.clear();
@@ -377,16 +380,36 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         let templateInclude;
         const kind = fieldKind(field);
         const includeFile = field.property.endsWith('extract-include') || field.property.endsWith('attach-include');
-        if (includeFile) {
-            row.classList.add('inspector-include-field');
-            row.append(create('span', label));
-        }
         const stage = change => draft.set(field.handle, { field, label, context: context ?? selectionLabel?.(field), dashboardLabel, ...change });
+        if (includeFile) {
+            const trigger = create('button', proposed ? label + ' · ' + proposed.value : label);
+            trigger.type = 'button';
+            trigger.setAttribute('aria-label', label);
+            trigger.dataset.editorHandle = field.handle;
+            trigger.dataset.editorFile = field.file;
+            trigger.dataset.editorAction = 'true';
+            trigger.addEventListener('click', () => {
+                find('include-heading').textContent = label;
+                find('include-help').textContent = field.property.endsWith('attach-include')
+                    ? 'Enter a sibling YAML file that already contains the same definition.'
+                    : 'Create a sibling YAML file from this definition and reference it here.';
+                includeInput.pattern = includeFilename.source;
+                includeInput.value = draft.get(field.handle)?.value ?? '';
+                includeChoice = filename => {
+                    stage({ value: filename });
+                    message = '';
+                    trigger.textContent = label + ' · ' + filename;
+                    update();
+                };
+                includeDialog.showModal();
+            });
+            return trigger;
+        }
         if (field.kind === 'add-widget') {
             const trigger = create('button');
             const showChoice = staged => {
                 const text = staged ? 'Change ' + label.toLowerCase() + ' choice' : label;
-                trigger.textContent = compact ? (staged ? '…' : '+') : '+ ' + text;
+                trigger.textContent = compact ? (staged ? '…' : '+') : /^(Add|Reference) /.test(label) && !staged ? '+ ' + text : text;
                 trigger.setAttribute('aria-label', text);
                 trigger.title = text;
             };
@@ -479,8 +502,13 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             input.value = newInclude ? value[2] : value;
             row.append(input);
             if (field.createInclude) {
-                templateInclude = includeFilenameField(row);
+                const storage = create('details', undefined, 'inspector-template-file');
+                storage.append(create('summary', 'Save replacement in a new include'));
+                storage.open = newInclude;
+                templateInclude = includeFilenameField(storage);
                 templateInclude.value = newInclude ? value[1] : '';
+                storage.append(create('small', 'Leave blank to replace the content at its current location.'));
+                row.append(storage);
             }
         } else {
             input.type = ['text', 'url'].includes(kind) ? kind : 'number';
@@ -493,11 +521,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             if (field.kind === 'asset-image') input.placeholder = '/assets/background.png';
             if (field.kind === 'cron') input.placeholder = '15 6 * * *';
             if (field.kind === 'add-item') input.placeholder = label;
-            if (includeFile) {
-                input.placeholder = 'example.yml';
-                input.autocomplete = 'off';
-                input.spellcheck = false;
-            }
             row.append(input);
         }
         const reset = field.canReset ? create('button') : undefined;
@@ -516,7 +539,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 return;
             }
             const filename = templateInclude?.value ?? '';
-            if ((includeFile && next !== '' && !includeFilename.test(next)) || (filename && !includeFilename.test(filename))) {
+            if (filename && !includeFilename.test(filename)) {
                 draft.delete(field.handle);
                 message = 'Enter a filename in this source directory ending in .yml or .yaml.';
                 update();
@@ -566,6 +589,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         case 'activated':
         case 'no-change':
             pending = undefined;
+            clearCapability();
             message = '';
             await reload({
                 preserveRevision: result.revision,
@@ -575,13 +599,30 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             return;
         case 'busy':
             pending = undefined;
+            clearCapability();
             await reload({ message: 'No changes were applied. Too many recent Apply operations. Wait for earlier transaction receipts to expire (up to 10 minutes), then stage changes again.' });
             focusSelection();
             return;
-        case 'rejected':
+        case 'rejected': {
+            const retry = result.reason === 'restricted-template'
+                ? 'Template rejected. Use permitted markup and only the JSON paths granted for this widget.'
+                : result.reason === 'include-source'
+                    ? 'Include rejected. Enter a safe sibling filename with an equivalent definition when attaching.'
+                    : '';
+            if (retry && capability && Date.parse(capability.expires) > Date.now()) {
+                pending = undefined;
+                message = retry + ' Your draft is still staged.';
+                render();
+                update();
+                status.focus();
+                return;
+            }
+        }
+            // Fall through to reload when a rejection cannot be retried.
         case 'conflict':
         case 'unavailable':
             pending = undefined;
+            clearCapability();
             await reload({ message: result.outcome === 'conflict'
                 ? 'Configuration changed. Review the refreshed snapshot and stage changes again.'
                 : result.reason === 'restricted-template'
@@ -946,7 +987,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     ' → ' + reviewValue(value);
             row.append(create('span', description));
             const sources = field.optionSources?.[value] ?? field.sources;
-            if (sources?.length) row.append(create('small', sources.map(source => 'Source ' + source).join(', ')));
             const action = field.property.split('.').at(-1);
             if (Array.isArray(value) && value[0] === 'new-include') {
                 row.append(create('small', 'Create ' + value[1] + ' and reference it from the selected source.'));
@@ -955,7 +995,15 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             } else if (action === 'attach-include') {
                 row.append(create('small', 'Reference ' + value + ' if it defines the same configuration. Its file is kept.'));
             } else if (action === 'inline-include') {
-                row.append(create('small', 'Inline Source ' + field.includeReference + ' at this reference. Its file is kept.'));
+                row.append(create('small', 'Copy the definition inline. Its file is kept.'));
+            }
+            if (sources?.length) {
+                const labels = [...new Set(sources.map(source => describeSource?.(source) ?? 'Configuration file'))];
+                row.append(create('small', 'Affected source: ' + labels.join(', ')));
+                const provenance = create('details', undefined, 'inspector-review-provenance');
+                provenance.append(create('summary', 'Source details'),
+                    create('small', sources.map(source => 'Source ' + source).join(', ')));
+                row.append(provenance);
             }
             list.append(row);
             if (field.property === 'remove-from-dashboard') {
@@ -970,7 +1018,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 impacts.push('Remove this item from the configuration.');
             }
             if (field.sharedDashboards > 1 && field.property !== 'remove-from-dashboard') {
-                impacts.push((context || 'This selection') + ' affects ' + field.sharedDashboards + ' dashboards.');
+                const names = sharedDashboardLabels?.(field) ?? [];
+                impacts.push((context || 'This selection') + ' affects ' + field.sharedDashboards + ' dashboards' +
+                    (names.length === field.sharedDashboards ? ' (' + names.join(', ') + ').' : '.'));
             }
         }
         find('review-text').textContent = [...new Set(impacts)].join(' ');
@@ -987,7 +1037,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const shared = changes.some(({ field }) => field.sharedDashboards > 1);
         const operations = changes.map(({ field, value, reset }) => reset ? { handle: field.handle, reset } : { handle: field.handle, value });
         pending = crypto.randomUUID();
-        clearCapability();
+        review.close();
         busy = true;
         message = 'Applying changes…';
         render();
@@ -1013,6 +1063,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     reviewConfirm.addEventListener('change', () => { reviewSubmit.disabled = !reviewConfirm.checked; });
     librarySearch.addEventListener('input', populateLibrary);
     find('library-close').addEventListener('click', () => library.close());
+    find('include-cancel').addEventListener('click', () => includeDialog.close());
+    find('include-form').addEventListener('submit', event => {
+        event.preventDefault();
+        if (!includeChoice || !includeFilename.test(includeInput.value)) return;
+        includeChoice(includeInput.value);
+        includeDialog.close();
+    });
+    includeDialog.addEventListener('close', () => { includeChoice = undefined; });
     library.addEventListener('close', () => { libraryChoice = undefined; });
     check.addEventListener('click', checkStatus);
     discard.addEventListener('click', () => {

@@ -290,12 +290,20 @@ async function writer(browser, directory, mobile) {
         await hide.setChecked(!batchHide);
         await apply.click();
         const multiReview = page.getByRole('dialog', { name: 'Review changes' });
-        assert.equal((await multiReview.locator('li small').allTextContents()).length, 2);
-        assert.equal(new Set(await multiReview.locator('li small').allTextContents()).size, 2);
+        assert.deepEqual(await multiReview.locator('li > small').allTextContents(),
+            ['Affected source: Root configuration', 'Affected source: Included file']);
+        assert.equal(await multiReview.locator('li details[open]').count(), 0);
         await screenshot(page, mobile ? 'mobile-multi-file-review.png' : 'desktop-multi-file-review.png');
         await multiReview.getByRole('button', { name: 'Apply changes', exact: true }).click();
         await status.filter({ hasText: 'Changes applied.' }).waitFor();
-        await hide.waitFor();
+        try {
+            await hide.waitFor();
+        } catch (error) {
+            console.error({ status: await status.textContent(), editing: await message.textContent(),
+                selection: await page.locator('#inspector-selection').textContent() });
+            await screenshot(page, mobile ? 'mobile-batch-failure.png' : 'desktop-batch-failure.png');
+            throw error;
+        }
         assert.equal(await hide.isChecked(), !batchHide);
         assert.equal(await fs.readFile(root, 'utf8'), rootBefore.replace('center-vertically: ' + initialCenter, 'center-vertically: ' + !initialCenter));
         assert.equal(await fs.readFile(leaf, 'utf8'), leafBefore.replace('hide-header: ' + batchHide, 'hide-header: ' + !batchHide));
@@ -416,7 +424,18 @@ async function propertyLifecycle(browser, directory) {
         const libraryList = library.locator('.inspector-library-list');
         assert.equal(await libraryList.evaluate(list => getComputedStyle(list).gridTemplateColumns.split(' ').length), 2);
         await library.getByRole('button', { name: 'Environment', exact: true }).waitFor();
+        const cancel = library.getByRole('button', { name: 'Cancel', exact: true });
+        const bounds = await cancel.boundingBox();
+        assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 740, 'Cancel must be visible without scrolling');
         await screenshot(page, 'widget-library-narrow.png');
+        await cancel.click();
+        await library.waitFor({ state: 'hidden' });
+        const trigger = await treeAdd(page, 'Daily clocks, stack', 'Add widget');
+        await trigger.click();
+        await page.keyboard.press('Escape');
+        await library.waitFor({ state: 'hidden' });
+        assert.equal(await trigger.evaluate(button => document.activeElement === button), true);
+        await trigger.click();
         await page.setViewportSize({ width: 1366, height: 900 });
         await search.fill('no such widget');
         await library.getByText('No matching widgets.').waitFor();
@@ -760,6 +779,11 @@ async function collectionWorkspace(browser, directory) {
                 await page.setViewportSize({ width: 1440, height: 650 });
                 const more = page.getByText(/^Show all settings \(/);
                 await more.click();
+                const filter = page.getByRole('searchbox', { name: 'Find an optional setting' });
+                await filter.fill('no matching setting');
+                await page.getByText('No optional settings match.', { exact: true }).waitFor();
+                await filter.clear();
+                await page.getByText('No optional settings match.', { exact: true }).waitFor({ state: 'hidden' });
                 await page.evaluate(async () => {
                     window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
                     await new Promise(resolve => requestAnimationFrame(resolve));
@@ -829,7 +853,16 @@ async function includeAndTemplateLifecycle(browser, directory) {
             const filename = mobile ? 'fixture-mobile-content.yml' : 'fixture-desktop-content.yml';
             const file = path.join(path.dirname(root), filename);
             const review = page.getByRole('button', { name: 'Review & apply', exact: true });
-            const apply = async (reviewText, capture) => {
+            const stageFile = async (label, filename) => {
+                const trigger = page.getByRole('button', { name: label, exact: true });
+                await trigger.click();
+                const dialog = page.getByRole('dialog', { name: label, exact: true });
+                const input = dialog.getByRole('textbox', { name: 'Include filename' });
+                await input.fill(filename);
+                await dialog.getByRole('button', { name: 'Stage file change' }).click();
+                await dialog.waitFor({ state: 'hidden' });
+            };
+            const apply = async (reviewText, capture, outcome = 'activated') => {
                 await review.click();
                 const dialog = page.getByRole('dialog', { name: 'Review changes' });
                 await dialog.getByText(reviewText, { exact: false }).waitFor();
@@ -838,13 +871,16 @@ async function includeAndTemplateLifecycle(browser, directory) {
                 if (await tick.isVisible()) await tick.check();
                 const response = page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST');
                 await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
-                assert.equal((await (await response).json()).outcome, 'activated');
-                await page.getByText('Changes applied.', { exact: true }).waitFor();
+                assert.equal((await (await response).json()).outcome, outcome);
+                if (outcome === 'activated') await page.getByText('Changes applied.', { exact: true }).waitFor();
             };
+            await page.getByRole('heading', { name: 'Template content', exact: true }).waitFor();
+            await page.getByRole('heading', { name: 'File location', exact: true }).waitFor();
             if (mobile) {
-                await page.getByRole('textbox', { name: 'Source · Extract to new include', exact: true }).fill(filename);
+                await stageFile('Source · Extract to new include', filename);
             } else {
                 await page.getByRole('textbox', { name: 'Write template', exact: true }).fill('<p>Authored directly into a new include</p>');
+                await page.getByText('Save replacement in a new include', { exact: true }).click();
                 await page.getByRole('textbox', { name: 'New include filename (optional)', exact: true }).fill(filename);
             }
             await apply('Create ' + filename, mobile ? 'mobile-include-review.png' : 'desktop-include-review.png');
@@ -870,7 +906,20 @@ async function includeAndTemplateLifecycle(browser, directory) {
             assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
             assert.equal(await fs.readFile(file, 'utf8'), fragment);
             await selectItem(page, 'Fixture template, html', ['Second fixture', 'Column 1 · full']);
-            await page.getByRole('textbox', { name: 'Source · Attach existing include', exact: true }).fill(filename);
+            const attach = 'Source · Attach existing include';
+            await page.getByRole('button', { name: attach, exact: true }).click();
+            const attachDialog = page.getByRole('dialog', { name: attach });
+            await attachDialog.getByRole('textbox').evaluate(input => {
+                if (document.activeElement !== input) throw new Error('Include filename did not receive focus');
+            });
+            await page.keyboard.press('Escape');
+            await attachDialog.waitFor({ state: 'hidden' });
+            assert.equal(await page.getByRole('button', { name: attach, exact: true }).evaluate(button => document.activeElement === button), true);
+            await stageFile(attach, 'missing-include.yml');
+            await apply('Reference missing-include.yml', undefined, 'rejected');
+            await page.getByText(/Include rejected.*draft is still staged/).waitFor();
+            assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
+            await stageFile(attach, filename);
             await apply('Reference ' + filename);
             assert.equal(await fs.readFile(root, 'utf8'), parent);
             assert.equal(await fs.readFile(file, 'utf8'), fragment);
@@ -911,6 +960,22 @@ async function includeAndTemplateLifecycle(browser, directory) {
             await apply('Remove this item');
             assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
             assert.equal(await fs.readFile(widgetPath, 'utf8'), widgetFragment);
+            if (!mobile) {
+                await selectItem(page, 'Fixture JSON template, custom-api', ['Second fixture', 'Column 1 · full']);
+                await page.getByRole('heading', { name: 'Expanded template content' }).waitFor();
+                const compact = page.getByRole('textbox', { name: 'Write template', exact: true });
+                assert.equal(await compact.inputValue(), '');
+                const invalid = '<p>{{ .EditorValue "ungranted" }}</p>';
+                await compact.fill(invalid);
+                await apply('Replace template content', undefined, 'rejected');
+                await page.getByText(/Template rejected.*draft is still staged/).waitFor();
+                assert.equal(await compact.inputValue(), invalid);
+                assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
+                const valid = '<p>{{ .EditorValue "public.name" }}</p>';
+                await compact.fill(valid);
+                await apply('Replace template content');
+                assert.equal(await fs.readFile(root, 'utf8'), inlineImage.replace('<p>Fixture private template</p>', valid));
+            }
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         } finally {
             await context.close();

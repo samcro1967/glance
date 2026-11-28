@@ -647,7 +647,8 @@ test('review names both sources and submits their changes in one transaction', a
         control.dispatch('change');
     }
     await find('apply').dispatch('click');
-    assert.deepEqual(find('review-list').children.map(row => row.children.at(-1).textContent), ['Source 1', 'Source 2']);
+    assert.deepEqual(find('review-list').children.map(row => row.children.at(-1).children.at(-1).textContent),
+        ['Source 1', 'Source 2']);
     await find('review-submit').dispatch('click');
     assert.deepEqual(reloads, [{ preserveRevision: 'accepted', message: 'Changes applied.' }]);
 });

@@ -2,15 +2,19 @@ package glance
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const batchRootImage = "pages:\n  - name: Home\n    center-vertically: false # preserve\n    columns:\n      - size: full\n        widgets:\n          $include: clock.yml\n"
@@ -309,12 +313,55 @@ func TestConfigEditBatchStartupRecoveryUnavailable(t *testing.T) {
 	readImage(root, mixedRoot)
 	readImage(filepath.Join(dir, "clock.yml"), batchClockImage)
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	addresses := make(chan string, 1)
+	type startupResult struct {
+		parsed *parsedYAMLConfig
+		cfg    *config
+		err    error
+	}
+	results := make(chan startupResult, 1)
+	go func() {
+		parsed, cfg, err := recoverStartupConfig(ctx, root, errConfigEditStartupRecovery, 10*time.Millisecond, func(handler http.Handler) (*processServer, error) {
+			server, err := newProcessServer("127.0.0.1", 0, handler)
+			if err == nil {
+				addresses <- server.listener.Addr().String()
+			}
+			return server, err
+		})
+		results <- startupResult{parsed, cfg, err}
+	}()
+	var address string
+	select {
+	case address = <-addresses:
+	case <-ctx.Done():
+		t.Fatal("recovery listener did not start")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, readErr := io.ReadAll(response.Body)
+	closeErr := response.Body.Close()
+	if readErr != nil || closeErr != nil || response.StatusCode != http.StatusServiceUnavailable ||
+		!bytes.Contains(body, []byte("original recovery directory")) {
+		t.Fatalf("wrong recovery response: %d %v %v", response.StatusCode, readErr, closeErr)
+	}
 	if err := os.Rename(offline, journal); err != nil {
 		t.Fatal(err)
 	}
-	parsed, cfg, err = readStartupConfig(root)
-	if err != nil || parsed == nil || cfg == nil || cfg.Pages[0].CenterVertically {
-		t.Fatalf("startup did not restore the verified generation: %v", err)
+	select {
+	case result := <-results:
+		if result.err != nil || result.parsed == nil || result.cfg == nil || result.cfg.Pages[0].CenterVertically {
+			t.Fatalf("startup did not restore the verified generation: %v", result.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("startup did not resume after restoring the original journal")
 	}
 	readImage(root, original)
 	readImage(filepath.Join(dir, "clock.yml"), batchClockImage)
