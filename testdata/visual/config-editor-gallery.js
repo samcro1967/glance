@@ -76,12 +76,14 @@ function gallery(output, revision) {
         const main = page.locator('[data-inspector-content]');
         const dialog = main.locator('dialog[open]');
         const settings = main.locator('[data-inspector-properties]').locator('..');
-        const focus = await dialog.count() ? dialog : settings;
+        const focus = await dialog.count()
+            ? dialog.locator('.inspector-dialog-body, .inspector-library-list').or(dialog.locator(':scope:not(:has(.inspector-dialog-body, .inspector-library-list))'))
+            : settings;
         const context = (await page.locator('#inspector-selection').textContent() ?? '').trim();
         const findings = await page.evaluate(() => {
             const visible = element => element.checkVisibility() && element.getClientRects().length > 0;
             const scope = document.querySelector('dialog[open]') ?? document.querySelector('[data-inspector-content]');
-            const controls = [...scope.querySelectorAll('button, input, select, textarea, summary, a[href]')]
+            const controls = [...scope.querySelectorAll('button, input, select, textarea, summary, a[href], [role="separator"], [data-tree-toggle]')]
                 .filter(el => visible(el) && !el.disabled);
             const small = controls.filter(el => {
                 const { width, height } = el.getBoundingClientRect();

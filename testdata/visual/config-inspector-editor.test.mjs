@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, settingsCollections, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
+import { collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, reviewScalar, settingsCollections, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
+
+test('review distinguishes a blank override from omitted, zero and disabled', () => {
+    assert.equal(reviewScalar(''), 'Empty string');
+    assert.equal(reviewScalar(null), 'Not set');
+    assert.equal(reviewScalar(false), 'Disabled');
+    assert.equal(reviewScalar(0), '0');
+});
 
 test('global sections keep named settings and decoration schedules identifiable', () => {
     assert.equal(globalSettingSection('widget-defaults.types.rss.limit'), 'widget-defaults.types.rss.');
@@ -674,7 +681,9 @@ test('review names both sources and submits their changes in one transaction', a
         control.dispatch('change');
     }
     await find('apply').dispatch('click');
-    assert.deepEqual(find('review-list').children.map(row => row.children.at(-1).textContent), ['Affected source: Configuration file', 'Affected source: Configuration file']);
+    assert.deepEqual(find('review-list').children.map(group => [group.children[0].textContent, group.children[1].children.length]),
+        [['Configuration file', 1], ['Configuration file', 1]]);
+    assert.equal(find('review-summary').textContent, '2 changes in 2 configuration files');
     await find('review-submit').dispatch('click');
     assert.deepEqual(reloads, [{ preserveRevision: 'accepted', message: 'Changes applied.' }]);
 });

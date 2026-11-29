@@ -5,6 +5,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const { O_NOFOLLOW, O_RDONLY, O_NONBLOCK } = require('node:fs').constants;
 const os = require('node:os');
+const { parseEnv } = require('node:util');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 
@@ -170,7 +171,17 @@ async function restoreOwnedChange(baseline, current, title, remove) {
 }
 
 function configuredURL(value, local = false) {
-    const url = new URL(value);
+    requireCheck(value, local
+        ? "The HTTP loopback URL is required."
+        : "TEST_EDITOR_URL is required.");
+    let url;
+    try {
+        url = new URL(value);
+    } catch {
+        throw new AcceptanceError(local
+            ? "The HTTP loopback URL is invalid."
+            : "TEST_EDITOR_URL is invalid.");
+    }
     requireCheck(!url.username && !url.password && !url.search && !url.hash &&
         (local ? url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && url.pathname === '/' : url.protocol === 'https:'),
     'Use an HTTPS test editor URL and an explicit HTTP loopback port.');
@@ -222,6 +233,31 @@ async function run(deps) {
 
 async function acceptance({ chromium, signIn, openManagement, submitReview }, report, openBrowser, holdLock) {
     const [directory, container, reference, loopback] = process.argv.slice(3);
+    report.begin("acceptance prerequisites");
+    const settings = [
+        "TEST_EDITOR_URL",
+        "TEST_EDITOR_USERNAME",
+        "TEST_EDITOR_PASSWORD",
+    ];
+    if (settings.some(key => !process.env[key])) {
+        let privateSettings;
+        try {
+            privateSettings = parseEnv(await fs.readFile(".env.test", "utf8"));
+        } catch (error) {
+            if (error.code !== "ENOENT") {
+                throw new AcceptanceError("Could not read or parse the private acceptance environment.");
+            }
+            privateSettings = {};
+        }
+        for (const key of settings) {
+            if (!process.env[key] && privateSettings[key]) {
+                process.env[key] = privateSettings[key];
+            }
+        }
+    }
+    for (const key of settings) {
+        requireCheck(process.env[key], "Missing acceptance setting: " + key);
+    }
     const remote = configuredURL(process.env.TEST_EDITOR_URL);
     const local = configuredURL(loopback, true);
     const base = remote.href.replace(/\/$/, '');
@@ -234,6 +270,7 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
     const user = process.env.TEST_EDITOR_USERNAME;
     const password = process.env.TEST_EDITOR_PASSWORD;
     requireCheck(user && password, 'Configure the local acceptance account in .env.test.');
+    report.pass();
     report.begin('runtime isolation');
     const id = await identity(container, reference, config, recovery, local);
     const lock = path.resolve(directory, 'acceptance.lock');
@@ -454,7 +491,7 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
         for (const input of await inputs.all()) {
             requireCheck(await input.isVisible(), 'A management capability was rendered as a hidden control.');
         }
-        const pageOps = new Set(['create-page', 'duplicate-page', 'rename-page', 'remove-page', 'move-page-up', 'move-page-down', 'remove-from-dashboard', 'add-existing-page']);
+        const pageOps = new Set(['create-page', 'duplicate-page', 'rename-page', 'change-page-route', 'remove-page', 'move-page-up', 'move-page-down', 'remove-from-dashboard', 'add-existing-page']);
         const applicable = caps.filter(field => {
             const key = keyOf(field);
             const onPage = field.page === news.number;
@@ -569,12 +606,20 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
                 .locator(':scope > .inspector-tree-line .inspector-tree-label').click();
         };
         await selectClock();
-        await page.getByRole('button', { name: 'Extract to new include', exact: true }).click();
+        report.begin("New include: open extraction controls");
+        const extract = page.getByRole("button", { name: "Extract to new include", exact: true });
+        if (!await extract.isVisible()) {
+            await page.getByText("Include options", { exact: true }).click();
+        }
+        await extract.click();
+        report.begin("New include: configure extraction");
         const fileDialog = page.getByRole('dialog', { name: 'Extract to new include', exact: true });
         await fileDialog.getByRole('textbox', { name: 'Include filename' }).fill(filename);
-        await fileDialog.getByRole('button', { name: 'Stage file change' }).click();
+        await fileDialog.getByRole("button", { name: "Stage file change" }).click();
+        report.begin("New include: Apply extraction");
         await apply(state.revision);
         await refresh();
+        report.begin("New include: verify persisted fragment and YAML bytes");
         const extracted = await capture(config);
         const generated = extracted.get(fragment);
         requireCheck(changedFiles(inserted, extracted).sort().join('|') === [source, fragment].sort().join('|') &&
@@ -593,15 +638,24 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
         requireCheck(parent.content.equals(Buffer.from(lines.join(''), 'latin1')) &&
             microItems(newsBar().bar).some(item => item.label === title), 'Extraction changed unrelated bytes or lost the runtime item.');
         await selectClock();
-        await page.getByRole('button', { name: 'Inline and keep include file', exact: true }).click();
+        report.begin("New include: open detachment controls");
+        const inline = page.getByRole("button", { name: "Inline and keep include file", exact: true });
+        if (!await inline.isVisible()) {
+            await page.getByText("Include options", { exact: true }).click();
+        }
+        await inline.click();
+        report.begin("New include: Apply detachment");
         await apply(state.revision);
         await refresh();
+        report.begin("New include: verify detachment and retained fragment");
         const detached = await capture(config);
         requireCheck(changedFiles(inserted, detached).join('|') === fragment && changedFiles(extracted, detached).join('|') === source,
             'Inlining did not restore the reference bytes and preserve the fragment.');
         await identity(container, reference, config, recovery, local, id);
+        report.begin("New include: clean up disposable fragment");
         await fs.unlink(path.join(config, fragment));
         requireCheck(changedFiles(inserted, await capture(config)).length === 0, 'The disposable fragment was not cleaned up.');
+        report.begin("New include persistence and detachment");
         report.pass({ activated: true, createdFragment: true, detachedWithoutDeletion: true });
         report.begin('News clock removal and exact restoration');
         await removeClock();

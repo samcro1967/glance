@@ -3,6 +3,12 @@ const maxFiles = 8;
 const maxCreationDepth = 4;
 const includeFilename = /^[A-Za-z0-9][A-Za-z0-9_\-]{0,79}\.ya?ml$/;
 
+export function reviewScalar(value) {
+    if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
+    if (value === '') return 'Empty string';
+    return value == null ? 'Not set' : String(value);
+}
+
 export function isStructuralField(field) {
     return ['action', 'add-widget', 'add-item', 'move-column', 'template'].includes(field?.kind);
 }
@@ -212,13 +218,13 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     function update() {
         const editable = capability && (fields.size || draft.size) && !blocked && !pending;
         mode.textContent = loading ? 'Loading' : editable ? 'Editable' : 'Read only';
+        mode.dataset.display = editable && !loading ? 'editable' : 'status';
         mode.dataset.editorScope = loading ? '' : loadedScope ?? '';
         limits.hidden = loading || !enumerationIncomplete();
         limits.textContent = limits.hidden ? '' :
             'Editing options are incomplete because this configuration context reached an editor enumeration limit. Shown controls are available. Other controls may not have been checked.';
-        bar.hidden = !loading && !editable && !pending && !blocked && !message;
-        bar.dataset.idle = String(!draft.size && !loading && !busy && !pending && !blocked && !message);
-        apply.hidden = discard.hidden = !editable;
+        bar.hidden = !loading && !draft.size && !pending && !blocked && !message;
+        apply.hidden = discard.hidden = !editable || !draft.size;
         check.hidden = !pending || Boolean(blocked);
         apply.disabled = discard.disabled = loading || busy || !draft.size;
         check.disabled = Boolean(busy);
@@ -230,12 +236,19 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             input.disabled = loading || busy || (files.size >= maxFiles && !files.has(input.dataset.editorFile)) ||
                 ((stagedAction || input.dataset.editorAction === 'true' || draft.size === maxOperations) &&
                     draft.size > 0 && !draft.has(input.dataset.editorHandle));
+            const row = input.closest?.('[data-setting-kind]');
+            const staged = row?.querySelector('[data-setting-staged]');
+            if (staged) {
+                const change = draft.get(input.dataset.editorHandle);
+                staged.hidden = !change;
+                staged.textContent = change?.reset ? 'Reset staged' : 'Change staged';
+            }
         }
         const staged = draft.values().next().value;
         const draftStatus = !staged ? (message ? '' : 'No staged changes.')
             : stagedAction ? staged.label + ' staged. Apply or discard it to make other edits.'
                 : draft.size === maxOperations ? draft.size + ' changes staged. Apply or discard to stage more.'
-                : draft.size + (draft.size === 1 ? ' change staged across ' : ' changes staged across ') + files.size + (files.size === 1 ? ' source.' : ' sources.');
+            : draft.size + (draft.size === 1 ? ' change staged across ' : ' changes staged across ') + files.size + (files.size === 1 ? ' source.' : ' sources.');
         status.textContent = loading ? 'Loading editing controls…' : [message, editable && draftStatus].filter(Boolean).join(' ');
     }
 
@@ -464,9 +477,13 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 searchLabel.textContent = field.catalog === 'widget-defaults' ? 'Find a widget type' : field.catalog === 'micro' ? 'Search micro-widgets' : 'Search widgets';
                 librarySearch.value = '';
                 searchLabel.hidden = librarySearch.hidden = field.options.length === 1;
+                find('library-context').textContent = context ?? '';
+                find('library-context').hidden = !context;
+                showLibraryForm(false);
                 populateLibrary();
                 if (field.options.length === 1) configureCreation(field.options[0]);
                 library.showModal();
+                if (field.options.length === 1 && !find('library-form-heading').hidden) find('library-form-heading').focus();
             });
             return trigger;
         }
@@ -509,6 +526,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (booleanState) {
             const usingDefault = proposed?.reset || (!proposed && field.state === 'default');
             input.type = 'checkbox';
+            row.classList?.add('inspector-checkbox-label');
             input.checked = !proposed?.reset && value === true;
             input.indeterminate = value === null || Boolean(proposed?.reset);
             booleanState.textContent = usingDefault ? resetLabel : input.checked ? 'Enabled' : 'Disabled';
@@ -701,6 +719,13 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         }
     }
 
+    function showLibraryForm(active) {
+        library.dataset.step = active ? 'settings' : 'types';
+        find('library-form-heading').hidden = !active || Boolean(libraryChoice?.field.creationFields);
+        find('library-back').hidden = !active || libraryChoice.field.options.length <= 1;
+        find('library-submit').hidden = !active;
+    }
+
     function populateLibrary() {
         libraryList.replaceChildren();
         if (!libraryChoice) return;
@@ -741,31 +766,34 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const metadata = choice.field.creationFields ?? capability.creation?.[choice.field.catalog + ':' + kind] ?? [];
         libraryList.replaceChildren();
         find('library-search-label').hidden = librarySearch.hidden = true;
+        showLibraryForm(true);
+        const formHeading = find('library-form-heading');
+        formHeading.textContent = 'Configure ' + kind.replaceAll('-', ' ');
         const form = create('form', undefined, 'inspector-creation-form');
-        if (!choice.field.creationFields) form.append(create('h3', 'Configure ' + kind.replaceAll('-', ' ')));
+        form.id = 'inspector-create-form';
         if (choice.field.catalog === 'widget-defaults') {
             form.append(create('p', 'Select at least one setting. The available settings depend on the widget type.', 'inspector-muted'));
         }
         // Each nested form emits the same name/value pairs as the root.
         // Optional containers are disabled until explicitly included, so
         // required child inputs never force an omitted parent into YAML.
-        const fields = renderCreationFields(metadata, form);
-        const include = choice.field.createInclude ? includeFilenameField(form) : undefined;
-        const buttons = create('div', undefined, 'inspector-actions');
-        if (choice.field.options.length > 1) {
-            const back = create('button', 'Back to types');
-            back.type = 'button';
-            back.addEventListener('click', () => {
-                find('library-search-label').hidden = librarySearch.hidden = false;
-                populateLibrary();
-                librarySearch.focus();
-            });
-            buttons.append(back);
+        const mainFields = new Set();
+        if (['widget', 'micro'].includes(choice.field.catalog) && !choice.field.creationFields) {
+            mainFields.add('title');
+            const collection = metadata.find(field => !field.required && ['collection', 'widget-list', 'named-list'].includes(field.kind));
+            if (collection) mainFields.add(collection.name);
         }
-        const submit = create('button', choice.field.property.startsWith('rename-') ? 'Stage rename' : 'Stage creation');
-        submit.type = 'submit';
-        buttons.append(submit);
-        form.append(buttons);
+        const fields = renderCreationFields(metadata, form, 0, mainFields);
+        let include;
+        if (choice.field.createInclude) {
+            const storage = create('details', undefined, 'inspector-creation-storage');
+            storage.append(create('summary', 'Save in a separate YAML file'));
+            include = includeFilenameField(storage);
+            form.append(storage);
+            include.addEventListener('invalid', () => { storage.open = true; });
+        }
+        const submit = find('library-submit');
+        submit.textContent = choice.field.property.startsWith('rename-') ? 'Stage rename' : 'Stage creation';
         form.addEventListener('submit', event => {
             event.preventDefault();
             const values = fields.collect();
@@ -784,10 +812,10 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         }
         updateSubmit();
         libraryList.append(form);
-        (fields.firstRequired ?? submit).focus();
+        (fields.firstRequired ?? (formHeading.hidden ? submit : formHeading)).focus();
     }
 
-    function renderCreationFields(metadata, container, depth = 0) {
+    function renderCreationFields(metadata, container, depth = 0, mainFields) {
         const optional = create('details');
         optional.append(create('summary', 'Optional settings'));
         const fields = [];
@@ -795,6 +823,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         let unavailable = false;
         for (const field of metadata) {
             const labelText = field.name.replaceAll('-', ' ') + (field.required ? ' (required)' : '');
+            const featured = !field.required && mainFields?.has(field.name);
+            const optionalSection = featured ? container : optional;
             if (field.kind === 'unavailable') {
                 container.append(create('p', labelText + '. ' + (field.reason || 'This setting is unavailable in the editor.')));
                 unavailable = unavailable || field.required;
@@ -903,7 +933,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     // Put the opt-in outside the disabled fieldset.
                     const section = create('div', undefined, 'inspector-creation-nested');
                     section.append(includeLabel, group);
-                    optional.append(section);
+                    if (featured) section.dataset.creationFeatured = field.name;
+                    optionalSection.append(section);
                 } else {
                     container.append(group);
                 }
@@ -963,7 +994,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 container.append(label);
                 firstRequired ??= input;
             } else if (optionalBoolean) {
-                optional.append(label);
+                if (featured) label.dataset.creationFeatured = field.name;
+                optionalSection.append(label);
                 included = () => input.value !== '';
             } else {
                 const row = create('div', undefined, 'inspector-creation-option');
@@ -982,7 +1014,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     }
                 });
                 row.append(label, includeLabel);
-                optional.append(row);
+                if (featured) row.dataset.creationFeatured = field.name;
+                optionalSection.append(row);
                 included = () => include.checked;
             }
             fields.push({ field, included, collect() {
@@ -1024,8 +1057,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             return value[0].replaceAll('-', ' ') + (count ? ' with ' + count +
                 (count === 1 ? ' configured setting' : ' configured settings') : '');
         }
-        if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
-        return value === null || value === '' ? 'Not set' : String(value);
+        return reviewScalar(value);
     }
 
     function openReview() {
@@ -1033,15 +1065,18 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const list = find('review-list');
         list.replaceChildren();
         const impacts = [];
+        const groups = new Map();
+        const files = new Set();
         for (const { field, label, context, dashboardLabel, value, reset } of draft.values()) {
             const row = create('li');
             row.append(create('strong', [context, label].filter(Boolean).join(' · ')));
-            const description = reset ? 'Use default'
+            const previous = field.state !== 'default' ? reviewValue(field.value)
+                : field.value == null || field.value === '' ? 'Not set' : 'Default (' + reviewValue(field.value) + ')';
+            const description = reset ? (field.scope !== 'global' && field.property.startsWith('theme.') ? 'Use inherited value' : 'Use default')
                 : field.kind === 'action' ? 'Staged action'
                 : field.kind === 'template' ? 'Replace template content'
                 : isStructuralField(field) ? reviewValue(value)
-                : (field.state === 'default' ? 'Default (' + reviewValue(field.value) + ')' : reviewValue(field.value)) +
-                    ' → ' + reviewValue(value);
+                : previous + ' → ' + reviewValue(value);
             row.append(create('span', description));
             const sources = field.optionSources?.[value] ?? field.sources;
             const action = field.property.split('.').at(-1);
@@ -1062,11 +1097,20 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             } else if (action === 'inline-include') {
                 row.append(create('small', 'Copy the definition inline. Its file is kept.'));
             }
-            if (sources?.length) {
-                const labels = [...new Set(sources.map(source => describeSource?.(source) ?? 'Configuration file'))];
-                row.append(create('small', 'Affected source: ' + labels.join(', ')));
+            const groupSources = sources?.length ? [...new Set(sources)].sort() : [];
+            for (const source of groupSources) files.add(source);
+            if (!groupSources.length) files.add(field.file);
+            const groupKey = JSON.stringify(groupSources.length ? ['sources', ...groupSources] : ['target', field.file]);
+            if (!groups.has(groupKey)) {
+                const group = create('li', undefined, 'inspector-review-group');
+                const labels = [...new Set(groupSources.map(source => describeSource?.(source) ?? 'Configuration file'))];
+                const title = create('h3', labels.join(', ') || 'Configuration file', 'inspector-review-source');
+                const rows = create('ul', undefined, 'inspector-review-operations');
+                group.append(title, rows);
+                groups.set(groupKey, rows);
+                list.append(group);
             }
-            list.append(row);
+            groups.get(groupKey).append(row);
             if (field.property === 'remove-page-include') {
                 const dashboards = field.affectedDashboards ?? [];
                 impacts.push('Remove the page reference and keep its file.' + (dashboards.length ?
@@ -1099,11 +1143,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     (names.length === field.sharedDashboards ? ' (' + names.join(', ') + ').' : '.'));
             }
         }
+        find('review-summary').textContent = draft.size + (draft.size === 1 ? ' change' : ' changes') +
+            ' in ' + files.size + (files.size === 1 ? ' configuration file' : ' configuration files');
         find('review-text').textContent = [...new Set(impacts)].join(' ');
         reviewImpact.hidden = !impacts.length;
         reviewConfirm.checked = false;
         reviewSubmit.disabled = !reviewImpact.hidden;
         review.showModal();
+        find('review-summary').previousElementSibling?.focus();
     }
 
     reviewSubmit.addEventListener('click', async () => {
@@ -1138,6 +1185,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     find('review-close').addEventListener('click', () => review.close());
     reviewConfirm.addEventListener('change', () => { reviewSubmit.disabled = !reviewConfirm.checked; });
     librarySearch.addEventListener('input', populateLibrary);
+    find('library-back').addEventListener('click', () => {
+        showLibraryForm(false);
+        find('library-search-label').hidden = librarySearch.hidden = false;
+        populateLibrary();
+        librarySearch.focus();
+    });
     find('library-close').addEventListener('click', () => library.close());
     find('include-cancel').addEventListener('click', () => includeDialog.close());
     find('include-form').addEventListener('submit', event => {

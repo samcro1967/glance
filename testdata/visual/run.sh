@@ -115,10 +115,18 @@ elif [[ "$MODE" == config-editor* ]]; then
     source testdata/visual/config-editor-fixture.sh
     prepare_config_editor_fixture "$fixture_dir"
     RUNNER_ARGS=("$fixture_dir")
+    if [ "$MODE" = "config-editor-gallery" ] || [ "$MODE" = "config-editor-registry" ]; then
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_ARR=visual-fixture-arr-token
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_MEDIA=visual-fixture-media-token
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_SEERR=visual-fixture-seerr-token
+    fi
     if [ "$MODE" = "config-editor-gallery" ]; then
         GLANCE_EDITOR_CREATION_AUDIT_PATH="$(realpath -- "$GLANCE_EDITOR_GALLERY")/creation.json" \
             GLANCE_EDITOR_REGISTRY_FIXTURE="$fixture_dir/config/gallery-registry.yml" \
-            make test-focused TEST_PACKAGE=./internal/glance TEST_RUN="^TestConfigEditorRegistryCreationAudit\$"
+            GLANCE_EDITOR_PROVIDER_FIXTURE_DIR="$fixture_dir" \
+            make test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditor(RegistryCreation|ProviderProfileRegistry)Audit$'
+        cp -- "$GLANCE_EDITOR_GALLERY/creation.json" "$fixture_dir/creation.json"
+        node testdata/visual/config-editor-registry.js "$fixture_dir" --gallery
         sed -i '/^dashboards:$/i\  $include: gallery-registry.yml' "$fixture_dir/config/glance.yml"
         {
             printf '  Registry:\n'
@@ -126,9 +134,6 @@ elif [[ "$MODE" == config-editor* ]]; then
                 tr 'A-Z ' 'a-z-' | sed 's/^/    - /'
         } >> "$fixture_dir/config/glance.yml"
     elif [ "$MODE" = "config-editor-registry" ]; then
-        export GLANCE_EDITOR_PROVIDER_FIXTURE_ARR=visual-fixture-arr-token
-        export GLANCE_EDITOR_PROVIDER_FIXTURE_MEDIA=visual-fixture-media-token
-        export GLANCE_EDITOR_PROVIDER_FIXTURE_SEERR=visual-fixture-seerr-token
         GLANCE_EDITOR_CREATION_AUDIT_PATH="$fixture_dir/creation.json" \
             GLANCE_EDITOR_PROVIDER_FIXTURE_DIR="$fixture_dir" \
             make test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditor(RegistryCreation|ProviderProfileRegistry)Audit$'

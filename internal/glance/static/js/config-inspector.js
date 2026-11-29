@@ -26,13 +26,9 @@ const properties = find('properties');
 const workspace = find('workspace');
 const panelSwitch = workspace.parentElement.querySelector('.inspector-panel-switch');
 const heading = document.getElementById('inspector-selection');
-const narrow = matchMedia('(max-width: 900px)');
-const editBar = find('edit-bar');
-if (editBar) {
-    new ResizeObserver(() => {
-        root.style.setProperty('--inspector-edit-bar-height', editBar.offsetHeight + 'px');
-    }).observe(editBar);
-}
+const narrow = matchMedia(editing ? '(max-width: 739px)' : '(max-width: 900px)');
+const wideEditor = matchMedia('(min-width: 1100px)');
+const layoutSwitch = panelSwitch.querySelector('[data-panel-target="layout"]');
 const initialLocation = new URLSearchParams(location.search);
 let view, revision, selection, treeFocus, pageKey, layoutKey, lastCollectionKey;
 let entries = new Map();
@@ -73,8 +69,11 @@ const editor = createInspectorEditor({
 });
 
 function selectPanel(panel) {
+    if (panel === 'layout' && layoutSwitch.hidden) panel = 'structure';
+    if (editing && (panel === 'layout' || panel === 'structure')) workspace.dataset.navigator = panel;
     workspace.dataset.panel = panel;
-    for (const button of panelSwitch.children) button.setAttribute('aria-pressed', String(button.dataset.panelTarget === panel));
+    const current = editing && !narrow.matches ? workspace.dataset.navigator ?? 'structure' : panel;
+    for (const button of panelSwitch.children) button.setAttribute('aria-pressed', String(button.dataset.panelTarget === current));
     ensureLayout(entries.get(selection));
     editor.update?.();
 }
@@ -247,7 +246,7 @@ function appendTreeBranch(container, entry, level) {
     const line = element('div', undefined, 'inspector-tree-line');
     line.append(toggle, icon, element('span', entry.node.label, 'inspector-tree-label'));
     if (entry.node.type && entry.node.type !== entry.node.label) {
-        line.append(element('small', entry.node.type, 'inspector-tree-type'));
+        line.append(document.createTextNode(' '), element('small', entry.node.type, 'inspector-tree-type'));
     }
     if (editing) {
         const add = editor.alternateFields(entry.key).filter(field =>
@@ -272,6 +271,7 @@ function appendTreeBranch(container, entry, level) {
         }
     }
     row.append(line);
+    setTreeTabStop(row, entry.key === treeFocus);
     container.append(row);
     if (open && children.length) {
         const group = element('div');
@@ -359,16 +359,22 @@ function renderTree(focus = false) {
         const row = outline.querySelector('[data-tree-key]');
         if (row) {
             treeFocus = row.dataset.treeKey;
-            row.tabIndex = 0;
+            setTreeTabStop(row, true);
         }
     }
     if (focus) outline.querySelector('[tabindex="0"]')?.focus();
 }
 
+function setTreeTabStop(row, active) {
+    row.tabIndex = active ? 0 : -1;
+    for (const action of row.firstElementChild.querySelectorAll('button, summary')) action.tabIndex = row.tabIndex;
+}
+
 function focusRow(row) {
-    outline.querySelector('[tabindex="0"]')?.setAttribute('tabindex', '-1');
+    const previous = outline.querySelector('[data-tree-key][tabindex="0"]');
+    if (previous) setTreeTabStop(previous, false);
     treeFocus = row.dataset.treeKey;
-    row.tabIndex = 0;
+    setTreeTabStop(row, true);
     row.focus();
 }
 
@@ -394,7 +400,9 @@ function selectEntry(key, origin) {
     if (origin === 'layout') {
         for (let parent = entries.get(key).parent; parent; parent = parent.parent) expanded.add(parent.key);
         renderTree();
-        outline.querySelector('[tabindex="0"]')?.scrollIntoView({ block: 'nearest' });
+        const current = outline.querySelector('[tabindex="0"] > .inspector-tree-line');
+        if (editing) revealInPane(outline, current);
+        else current?.scrollIntoView({ block: 'nearest' });
     } else {
         outline.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected', 'false');
         outline.querySelector('[tabindex="0"]')?.setAttribute('aria-selected', 'true');
@@ -407,9 +415,17 @@ function selectEntry(key, origin) {
     } else if (!editing && narrow.matches && referencePanelLabels.has(entry.node.kind)) {
         selectPanel('layout');
         layoutHeading.focus();
-    } else if (editing && heading.getBoundingClientRect().top < editBar.getBoundingClientRect().bottom) {
-        heading.scrollIntoView({ block: 'start' });
+    } else if (editing) {
+        properties.parentElement.scrollTop = 0;
     }
+}
+
+function revealInPane(pane, item) {
+    if (!item || !pane.clientHeight || pane.scrollHeight <= pane.clientHeight) return;
+    const bounds = pane.getBoundingClientRect();
+    const target = item.getBoundingClientRect();
+    if (target.top < bounds.top) pane.scrollTop += target.top - bounds.top - 5;
+    else if (target.bottom > bounds.bottom) pane.scrollTop += target.bottom - bounds.bottom + 5;
 }
 
 treeSearch?.addEventListener('input', () => renderTree());
@@ -486,47 +502,55 @@ function fieldLabel(name) {
 function renderProperties(entry) {
     heading.textContent = entry?.node.label ?? 'Selection';
     properties.replaceChildren();
+    if (editing) {
+        const context = find('selection-context');
+        const trail = [];
+        for (let parent = entry?.parent; parent; parent = parent.parent) trail.unshift(parent.node.label);
+        if (!trail.length && dashboard.value === globalChoice) trail.push('Global settings');
+        if (entry?.node.type && entry.node.type !== entry.node.label) trail.push(fieldLabel(entry.node.type));
+        context.textContent = trail.join(' / ');
+        context.hidden = !trail.length;
+    }
     if (!entry) return;
     const { node } = entry;
-    const kind = isColumn(node) ? 'Column' : kindLabels[node.kind];
-    const type = node.type ? kind + ' · ' + node.type : kind;
-    const inspection = element('div');
-    inspection.append(element('p', type, 'inspector-muted'));
-    const summary = element('dl');
-    if (node.kind === 'dashboard') {
-        const count = view.dashboards[Number(dashboard.value)]?.pages.length ?? 0;
-        property(summary, 'Pages', String(count));
-    } else if (node.kind === 'page') {
-        const count = view.dashboards.filter(item => item.pages.includes(Number(page.value))).length;
-        property(summary, 'Dashboard membership', count > 1 ? 'Shared page · ' + count + ' dashboards' : 'One dashboard');
-    }
-    const width = isColumn(node) ? columnWidth(node.label) : undefined;
-    if (width) property(summary, 'Column size', width);
-    if (node.source || node.reason) property(summary, 'Source', locationLabel(node.source), node.reason);
-    if (node.kind === 'diagnostics') property(summary, 'Messages', String(view.diagnostics?.length ?? 0));
-    if (node.kind === 'schema') property(summary, 'Widget types', String(view.schema.length));
-    if (summary.childElementCount) inspection.append(summary);
     const projectedFields = node.fields ?? [];
-    if (projectedFields.length) {
-        const fields = element('dl', undefined, 'inspector-fields');
-        for (const field of projectedFields) {
-            const state = fieldState(field);
-            const value = field.value === '' ? 'Empty string' : field.value ?? state;
-            const notes = [field.value === undefined ? '' : state, field.effective === undefined ? '' : 'Effective: ' + field.effective];
-            if (field.origin && field.origin !== 'Built-in widget default') notes.push(field.origin);
-            if (field.source) notes.push(locationLabel(field.source));
-            property(fields, fieldLabel(field.name), value, notes.filter(Boolean).join(' · '));
-        }
-        inspection.append(fields);
-    }
-
     if (!editing) {
+        const kind = isColumn(node) ? 'Column' : kindLabels[node.kind];
+        const inspection = element('div');
+        inspection.append(element('p', node.type ? kind + ' · ' + node.type : kind, 'inspector-muted'));
+        const summary = element('dl');
+        if (node.kind === 'dashboard') {
+            const count = view.dashboards[Number(dashboard.value)]?.pages.length ?? 0;
+            property(summary, 'Pages', String(count));
+        } else if (node.kind === 'page') {
+            const count = view.dashboards.filter(item => item.pages.includes(Number(page.value))).length;
+            property(summary, 'Dashboard membership', count > 1 ? 'Shared page · ' + count + ' dashboards' : 'One dashboard');
+        }
+        const width = isColumn(node) ? columnWidth(node.label) : undefined;
+        if (width) property(summary, 'Column size', width);
+        if (node.source || node.reason) property(summary, 'Source', locationLabel(node.source), node.reason);
+        if (node.kind === 'diagnostics') property(summary, 'Messages', String(view.diagnostics?.length ?? 0));
+        if (node.kind === 'schema') property(summary, 'Widget types', String(view.schema.length));
+        if (summary.childElementCount) inspection.append(summary);
+        if (projectedFields.length) {
+            const fields = element('dl', undefined, 'inspector-fields');
+            for (const field of projectedFields) {
+                const state = fieldState(field);
+                const value = field.value === '' ? 'Empty string' : field.value ?? state;
+                const notes = [field.value === undefined ? '' : state, field.effective === undefined ? '' : 'Effective: ' + field.effective];
+                if (field.origin && field.origin !== 'Built-in widget default') notes.push(field.origin);
+                if (field.source) notes.push(locationLabel(field.source));
+                property(fields, fieldLabel(field.name), value, notes.filter(Boolean).join(' · '));
+            }
+            inspection.append(fields);
+        }
         properties.append(inspection);
         return;
     }
 
-    const back = element('button', 'Back to configuration tree', 'inspector-back-to-tree');
+    const back = element('button', '‹ Structure', 'inspector-back-to-tree');
     back.type = 'button';
+    back.setAttribute('aria-label', 'Back to configuration tree');
     back.addEventListener('click', () => {
         selectPanel('structure');
         outline.querySelector('[tabindex="0"]')?.focus();
@@ -553,12 +577,15 @@ function renderProperties(entry) {
         (!field.property.includes('.') || field.property.endsWith('.add-named-entry') && sectionIndex ||
             field.property.endsWith('.remove-named-entry') && entry.settingPrefix ||
             field.property === 'theme.remove-page-theme') &&
-        field.property !== 'add-widget-after' && (field.property !== 'append-widget' || footerSide) && !(entry.node.kind === 'page' && isPageManagement(field)));
+        field.property !== 'add-widget-after' && !(entry.node.kind === 'page' && isPageManagement(field)));
     const toolbar = element('div', undefined, 'inspector-edit-property inspector-selection-actions');
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Actions for ' + node.label);
     for (const field of actions) {
-        toolbar.append(editor.control(controlKey, actionLabel(field, entry), field.property, element, node.label, false));
+        const control = editor.control(controlKey, actionLabel(field, entry), field.property, element, node.label, false);
+        if (/^remove-|\.remove-/.test(field.property)) control.classList.add('inspector-destructive');
+        if (field.property === 'append-widget') control.classList.add('inspector-add-action');
+        toolbar.append(control);
     }
     if (toolbar.childElementCount) properties.append(toolbar);
     if (sectionIndex) renderSectionIndex(entry, node.scope === 'widget-defaults' ? 'Find widget defaults' : 'Find a theme preset');
@@ -590,10 +617,11 @@ function renderProperties(entry) {
     const pageSource = ['page', 'widget', 'micro'].includes(node.kind) && file?.name;
     if (!pageSource && file?.name) properties.append(element('p', locationLabel(node.source), 'inspector-object-source'));
     if (fileActions.length || templates.length || pageSource) {
-        const section = element('section', undefined, 'inspector-settings-group inspector-file-section');
+        const section = element('section', undefined, 'inspector-settings-group inspector-file-section inspector-source-block');
         section.append(element('h4', 'File location'));
         if (pageSource) {
             section.append(navigationButton(file.name, () => openSourceFile(file)));
+            if (node.source.line > 0) section.append(element('small', 'Line ' + node.source.line));
         }
         for (const id of new Set(node.templateIncludes ?? [])) {
             const templateSource = sources.get(id);
@@ -609,6 +637,11 @@ function renderProperties(entry) {
             if (!targets.has(target)) targets.set(target, []);
             targets.get(target).push(field);
         }
+        const detail = element('details', undefined, 'inspector-source-actions');
+        if (targets.size) {
+            detail.open = templates.length > 0;
+            detail.append(element('summary', 'Include options'));
+        }
         for (const [target, actions] of targets) {
             const name = !target ? (node.kind === 'micro' ? 'Micro-widget definition' : 'Widget definition') :
                 target === 'expanded-template' ? 'Expanded template file' : 'Template file';
@@ -619,13 +652,15 @@ function renderProperties(entry) {
             }
             const group = element('div', undefined, 'inspector-file-target');
             group.append(element('h5', name), element('p', location, 'inspector-muted'), controls);
-            section.append(group);
+            detail.append(group);
         }
+        if (targets.size) section.append(detail);
         if (!fileActions.length && templates.length) {
             section.append(element('p', 'Moving the content requires a verified writable source.', 'inspector-muted'));
         }
         properties.append(section);
     }
+    renderCollections(properties, entry, display.collections);
     if (additional.length) {
         const more = element('details', undefined, 'inspector-more-settings');
         more.open = openSettings.has(entry.key);
@@ -660,7 +695,6 @@ function renderProperties(entry) {
         });
         properties.append(more);
     }
-    renderCollections(properties, entry, display.collections);
     if (node.kind === 'dashboard' && view.dashboards[Number(dashboard.value)]?.pages.length) {
         const members = element('ul', undefined, 'inspector-reference-list');
         for (const id of view.dashboards[Number(dashboard.value)].pages) {
@@ -735,11 +769,25 @@ function renderSettings(container, entry, settings, item) {
                 itemActions.append(editor.control(entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key), actionName, field.property, element, item?.context ?? entry.node.label, !item));
                 continue;
             }
-            const inherited = entry.node.fields?.some(item => item.name === field.property && item.state === 'inherited');
-            const defaultNote = inherited || entry.node.scope === 'page-theme' ? 'Inherited' : field.kind !== 'boolean' && 'Default';
-            const note = [field.help, field.kind === 'template' && field.options?.join(', '), field.state === 'default' && defaultNote].filter(Boolean).join(' · ');
+            const projected = entry.node.fields?.find(item => item.name === field.property);
+            const inherited = projected?.state === 'inherited' && projected.origin !== 'Built-in widget default';
+            let origin = '';
+            if (field.state === 'default') {
+                if (inherited) origin = projected.origin || 'Inherited';
+                else if (entry.node.scope === 'page-theme') origin = 'Inherited from the active theme';
+                else if (field.value == null || field.value === '') origin = 'Not set';
+                else origin = 'Built-in default';
+                if (field.kind === 'boolean' && typeof field.value === 'boolean') origin += field.value ? ' · On' : ' · Off';
+            } else if (field.value === '') {
+                origin = 'Configured · Empty string';
+            }
+            const note = [origin, field.help, field.kind === 'template' && field.options?.join(', ')].filter(Boolean).join(' · ');
             property(fields, label, '', note, editor.control(entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key), label, field.property, element, item?.context ?? entry.node.label));
             fields.lastElementChild.dataset.settingKind = field.kind;
+            const staged = element('small', undefined, 'inspector-staged-value');
+            staged.dataset.settingStaged = '';
+            staged.hidden = true;
+            fields.lastElementChild.lastElementChild.append(staged);
         }
         if (fields.childElementCount) section.append(fields);
         if (itemActions.childElementCount) section.append(itemActions);
@@ -776,8 +824,8 @@ function renderCollections(container, entry, collections, parentLabel = entry.no
                 if (card.isConnected) collectionDisclosure.set(key, card.open);
             });
             const body = element('div', undefined, 'inspector-collection-body');
-            renderSettings(body, entry, item.fields, { path: item.path, label: itemLabel, context });
             renderCollections(body, entry, item.collections, context);
+            renderSettings(body, entry, item.fields, { path: item.path, label: itemLabel, context });
             card.append(body);
             section.append(card);
         }
@@ -796,7 +844,7 @@ function layoutButton(entry) {
     icon.setAttribute('aria-hidden', 'true');
     const label = element('span', node.label);
     button.append(icon, label);
-    if (node.type && node.type !== node.label) label.append(element('small', node.type));
+    if (node.type && node.type !== node.label) label.append(document.createTextNode(' '), element('small', node.type));
     layoutCards.set(key, button);
     return button;
 }
@@ -946,6 +994,7 @@ function isColumn(node) {
 function layoutRegion(entry) {
     const region = element('section', undefined, 'inspector-region');
     if (isColumn(entry.node)) region.dataset.width = columnWidth(entry.node.label) ?? 'unknown';
+    else region.dataset.region = entry.node.label === 'Head widgets' ? 'head' : 'bottom';
     region.append(layoutButton(entry));
     if (region.dataset.width === 'unknown') region.append(element('small', 'Column width unavailable', 'inspector-muted'));
     if (entry.children.length) region.append(layoutWidgets(entry.children, entry));
@@ -1216,15 +1265,24 @@ function ensureLayout(entry) {
     if (!layout || !view) return;
     const globalEntry = entry?.key.startsWith('global.') ? entry : null;
     let globalRoot = globalEntry;
-    while (globalRoot?.parent) globalRoot = globalRoot.parent;
-    const panelLabel = referencePanelLabels.get(globalRoot?.node.kind) ?? 'Layout';
-    panelSwitch.querySelector('[data-panel-target="layout"]').textContent = panelLabel;
-    if (narrow.matches && workspace.dataset.panel !== 'layout') return;
+    while (globalRoot?.parent && (!editing || !globalRoot.node.scope?.startsWith('footer-'))) globalRoot = globalRoot.parent;
+    const unavailable = editing && Boolean(globalRoot) && !globalRoot.node.scope?.startsWith('footer');
+    workspace.toggleAttribute('data-layout-unavailable', unavailable);
+    layoutSwitch.hidden = unavailable;
+    if (unavailable && workspace.dataset.navigator === 'layout') {
+        workspace.dataset.navigator = 'structure';
+        if (workspace.dataset.panel === 'layout') workspace.dataset.panel = 'structure';
+        layoutSwitch.setAttribute('aria-pressed', 'false');
+        panelSwitch.querySelector('[data-panel-target="structure"]').setAttribute('aria-pressed', 'true');
+    }
+    layoutSwitch.textContent = referencePanelLabels.get(globalRoot?.node.kind) ?? 'Layout';
+    if (unavailable || (editing ? !wideEditor.matches : narrow.matches) && workspace.dataset.panel !== 'layout' &&
+        (!editing || narrow.matches || workspace.dataset.navigator !== 'layout')) return;
     const key = globalRoot?.key ?? pageKey ?? 'empty';
     if (layoutKey !== key) {
         layoutKey = key;
         layoutCards.clear();
-        layoutHeading.textContent = globalRoot?.node.label ?? 'Page layout';
+        layoutHeading.textContent = globalRoot ? globalRoot.node.label + (editing ? ' layout' : '') : 'Page layout';
         layout.replaceChildren(globalRoot ? globalLayout(globalRoot) : pageLayout());
     }
     // When the tree selects a nested widget, open just its layout ancestors.
@@ -1238,6 +1296,7 @@ function ensureLayout(entry) {
         }
     }
     updateCards();
+    if (editing) revealInPane(layout, layoutCards.get(selection));
 }
 
 function updateCards() {
@@ -1319,10 +1378,76 @@ if (editing) {
     });
 }
 
-find('sizing')?.addEventListener('change', event => {
+const sizing = find('sizing');
+const dividers = [...workspace.querySelectorAll('[data-inspector-divider]')];
+const pane = name => workspace.querySelector('[data-panel-name="' + name + '"]');
+
+function dividerBounds(divider) {
+    const name = divider.dataset.inspectorDivider;
+    const other = pane(name === 'structure' ? 'properties' : 'structure').offsetWidth;
+    const gap = dividers.reduce((total, item) => total + item.offsetWidth, 0);
+    const min = name === 'structure' ? 210 : 360;
+    const limit = name === 'structure' ? 400 : 720;
+    return [min, Math.max(min, Math.min(limit, workspace.clientWidth - other - gap - 260))];
+}
+
+function syncDividerValues() {
+    if (!wideEditor.matches || workspace.hasAttribute('data-layout-unavailable')) return;
+    for (const divider of dividers) {
+        const [min, max] = dividerBounds(divider);
+        divider.setAttribute('aria-valuemin', min);
+        divider.setAttribute('aria-valuemax', max);
+        divider.setAttribute('aria-valuenow', pane(divider.dataset.inspectorDivider).offsetWidth);
+    }
+}
+
+function setPaneWidth(divider, width) {
+    const [min, max] = dividerBounds(divider);
+    workspace.style.setProperty('--editor-' + divider.dataset.inspectorDivider, Math.min(max, Math.max(min, width)) + 'px');
+    syncDividerValues();
+}
+
+for (const divider of dividers) {
+    const name = divider.dataset.inspectorDivider;
+    const direction = name === 'structure' ? 1 : -1;
+    let drag;
+    divider.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return;
+        drag = { x: event.clientX, width: pane(name).offsetWidth };
+        divider.setPointerCapture(event.pointerId);
+        divider.focus({ preventScroll: true });
+        event.preventDefault();
+    });
+    divider.addEventListener('pointermove', event => {
+        if (drag) setPaneWidth(divider, drag.width + (event.clientX - drag.x) * direction);
+    });
+    divider.addEventListener('lostpointercapture', () => { drag = undefined; });
+    divider.addEventListener('keydown', event => {
+        const width = pane(name).offsetWidth;
+        const [min, max] = dividerBounds(divider);
+        const offsets = { ArrowLeft: width - 16 * direction, ArrowRight: width + 16 * direction, Home: min, End: max };
+        if (!Object.hasOwn(offsets, event.key)) return;
+        event.preventDefault();
+        setPaneWidth(divider, offsets[event.key]);
+    });
+}
+
+sizing?.addEventListener('change', event => {
+    for (const { dataset } of dividers) workspace.style.removeProperty('--editor-' + dataset.inspectorDivider);
     workspace.dataset.sizing = event.target.value;
+    syncDividerValues();
 });
-narrow.addEventListener('change', () => ensureLayout(entries.get(selection)));
+if (editing) {
+    let previousWidth;
+    new ResizeObserver(() => {
+        if (workspace.clientWidth === previousWidth) return;
+        previousWidth = workspace.clientWidth;
+        for (const { dataset } of dividers) workspace.style.removeProperty('--editor-' + dataset.inspectorDivider);
+        syncDividerValues();
+    }).observe(workspace);
+}
+narrow.addEventListener('change', () => selectPanel(workspace.dataset.panel));
+if (editing) wideEditor.addEventListener('change', () => selectPanel(workspace.dataset.panel));
 function rememberPage() {
     const selectedDashboard = view.dashboards[Number(dashboard.value)];
     const selectedPage = page.value === '' ? undefined : view.pages[Number(page.value)];

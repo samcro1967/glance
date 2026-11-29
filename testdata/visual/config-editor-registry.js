@@ -40,9 +40,7 @@ async function readAudit(directory) {
     return audit;
 }
 
-async function prepare(directory) {
-    const audit = await readAudit(directory);
-    const writers = Array.from({ length: Math.ceil(audit.length / casesPerPrincipal) }, (_, index) => registryWriter(index));
+async function prepare(directory, gallery = false) {
     const profiles = await fs.readFile(path.join(directory, 'provider-profiles.yml'), 'utf8');
     const root = path.join(directory, 'config', 'glance.yml');
     let yaml = await fs.readFile(root, 'utf8');
@@ -50,14 +48,18 @@ async function prepare(directory) {
         assert.equal(yaml.split(before).length, 2, 'Registry fixture anchor changed');
         yaml = yaml.replace(before, after);
     };
-    replace('\n  users:\n', '\n  users:\n' + writers
-        .map(writer => '    ' + writer + ': {password: editor-fixture-password}\n').join(''));
-    replace(/^  config-inspector-writers: \{local-users: \[[^\]\n]+\]\}$/m,
-        line => line.slice(0, -2) + ', ' + writers.join(', ') + ']}');
+    if (!gallery) {
+        const audit = await readAudit(directory);
+        const writers = Array.from({ length: Math.ceil(audit.length / casesPerPrincipal) }, (_, index) => registryWriter(index));
+        replace('\n  users:\n', '\n  users:\n' + writers
+            .map(writer => '    ' + writer + ': {password: editor-fixture-password}\n').join(''));
+        replace(/^  config-inspector-writers: \{local-users: \[[^\]\n]+\]\}$/m,
+            line => line.slice(0, -2) + ', ' + writers.join(', ') + ']}');
+        // Preserve a footer anchor on removal, like the canonical registry audit.
+        replace('  left: [] # keep the region comment', '  left:\n    - type: clock\n      position: 1');
+    }
     assert.ok(profiles.startsWith('provider-profiles:\n'), 'Generated profile map is missing');
     replace('\n      provider-profiles:\n', '\n' + profiles.trimEnd().split('\n').map(line => '      ' + line).join('\n') + '\n');
-    // Preserve a footer anchor on removal, like the canonical registry audit.
-    replace('  left: [] # keep the region comment', '  left:\n    - type: clock\n      position: 1');
     await fs.writeFile(root, yaml);
 }
 
@@ -91,8 +93,9 @@ async function fillFields(scope, fields, values, creation) {
         assert.ok(field, 'Live form is missing generated field ' + name);
         const label = name.replaceAll('-', ' ');
         const fieldLabel = label + (field.required ? ' (required)' : '');
-        const parent = field.required ? scope : scope.locator(':scope > details');
-        if (!field.required && !await parent.evaluate(details => details.open)) {
+        const direct = scope.locator(':scope > [data-creation-featured="' + name + '"]');
+        const parent = field.required || await direct.count() ? scope : scope.locator(':scope > details:not(.inspector-creation-storage)');
+        if (parent !== scope && !await parent.evaluate(details => details.open)) {
             await parent.locator(':scope > summary').click();
         }
         if (!collectionKinds.has(field.kind)) {
@@ -162,10 +165,11 @@ function assertRootInsertion(before, after) {
         'Create modified bytes outside the insertion');
 }
 
-async function runBatch({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview }, actor, batch) {
+async function runBatch({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview, captureSettings }, actor, batch) {
     const expected = new Set(batch.map(row => row.Catalog + '/' + row.Type));
     const report = [];
-    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const context = await browser.newContext({ ignoreHTTPSErrors: true,
+        ...(captureSettings ? { viewport: { width: 1440, height: 980 } } : {}) });
     try {
         await signIn(context, actor);
         const page = await context.newPage();
@@ -268,6 +272,13 @@ async function runBatch({ browser, directory, base, workspace, signIn, selectIte
                     assert.ok(label === row.Type || label?.endsWith(', ' + row.Type), 'Activated tree showed unexpected type ' + label);
                     await added.locator(':scope > .inspector-tree-line .inspector-tree-label').click();
                     const removeLabel = row.Profile ? 'Remove profiled widget' : 'Remove widget';
+                    if (captureSettings) {
+                        await properties.getByRole('button', { name: removeLabel, exact: true }).waitFor();
+                        const more = properties.locator('.inspector-more-settings > summary');
+                        if (await more.isVisible()) await more.click();
+                        assertCredentialsHidden(await properties.innerText());
+                        await captureSettings(page, row);
+                    }
                     await properties.getByRole('button', { name: removeLabel, exact: true }).click();
                     await apply();
                     assert.deepEqual(await snapshotFiles(sourceDir), original, 'Removal did not restore every source byte');
@@ -282,6 +293,33 @@ async function runBatch({ browser, directory, base, workspace, signIn, selectIte
     } finally {
         await context.close();
     }
+}
+
+async function captureProviderSettings(options, missingTypes, evidence) {
+    const profiles = await readProfileAudit(options.directory);
+    const rows = profiles.filter(row => row.Catalog !== 'footer' && missingTypes.has(
+        (row.Catalog === 'widget' ? 'widget:' : 'micro:') + row.Type));
+    assert.equal(rows.length, missingTypes.size, 'Missing approved profile fixture for settings gallery');
+    const ordinary = await options.browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+        await options.signIn(ordinary, 'fixture-writer');
+        const page = await ordinary.newPage();
+        await page.goto(options.base + options.workspace + '?dashboard=0&page=1');
+        await page.locator('[data-inspector-mode]').getByText('Editable', { exact: true }).waitFor();
+        await options.selectItem(page, 'Head widgets', ['Second fixture']);
+        assert.equal(await page.getByRole('combobox', { name: profileAction, exact: true }).count(), 0);
+    } finally {
+        await ordinary.close();
+    }
+    const captureSettings = async (page, row) => {
+        const catalog = row.Catalog === 'widget' ? 'widget' : 'micro';
+        const id = 'settings-' + catalog + '-' + row.Type;
+        evidence.expect(id, 'Provider settings');
+        await evidence.capture(page, id, { walk: true, catalog, type: row.Type, approvedFixture: row.Profile });
+    };
+    const outcomes = await runBatch({ ...options, captureSettings }, profileWriter, rows);
+    assert.ok(outcomes.every(row => row.outcome === 'profile-created-activated-removed'));
+    console.log('Verified ' + outcomes.length + ' approved-provider settings captures with byte-exact restoration.');
 }
 
 async function run(options) {
@@ -306,10 +344,10 @@ async function run(options) {
 }
 
 if (require.main === module) {
-    prepare(process.argv[2]).catch(error => {
+    prepare(process.argv[2], process.argv.includes('--gallery')).catch(error => {
         console.error(error);
         process.exitCode = 1;
     });
 }
 
-module.exports = { run };
+module.exports = { run, captureProviderSettings };
