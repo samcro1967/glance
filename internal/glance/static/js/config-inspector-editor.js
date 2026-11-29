@@ -60,7 +60,19 @@ export function settingsCollections(fields) {
     return root;
 }
 
+export function globalSettingSection(property) {
+    const match = /^(widget-defaults\.global|widget-defaults\.types\.[^.]+|theme\.presets\.[^.]+)\./.exec(property);
+    return match ? match[1] + '.' : '';
+}
+
 export function collectionItemName(item) {
+    if (item.path.startsWith('decorations.schedule[')) {
+        const value = key => item.fields.find(field => field.property === item.path + '.' + key && field.state === 'configured')?.value;
+        const theme = value('theme');
+        const start = value('start');
+        const end = value('end');
+        if (theme && start && end) return theme.charAt(0).toUpperCase() + theme.slice(1) + ' · ' + start + '–' + end;
+    }
     for (const key of ['title', 'name', 'label', 'timezone', 'value']) {
         const field = item.fields.find(field => field.property === item.path + '.' + key);
         if (typeof field?.value === 'string' && field.value.trim()) return field.value.trim();
@@ -71,6 +83,10 @@ export function collectionItemName(item) {
 // only the synthetic "Child widgets" section around nested widgets.
 export function editorFieldKey(field, snapshot) {
     if (!/^[a-z][a-z0-9-]*(?:\[\d+\])?(?:\.[a-z0-9][a-z0-9-]*(?:\[\d+\])?)*$/.test(field.property) || !fieldKind(field)) return undefined;
+    if (field.scope === 'root-page-file') {
+        return Number.isSafeInteger(field.includeReference) && field.includeReference > 1 ?
+            'root-file.' + field.includeReference + ':' + field.property : undefined;
+    }
     if (field.scope === 'global') {
         const scope = field.property.startsWith('theme.presets.') ? 'theme-presets' : field.property.split('.', 1)[0];
         const index = snapshot.global?.findIndex(node => node.scope === scope);
@@ -898,6 +914,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             } else {
                 input.type = field.kind === 'url' ? 'url' : 'text';
                 input.maxLength = 160;
+                if (field.kind === 'page-file') {
+                    input.pattern = '(?:pages/)?' + includeFilename.source.slice(1, -1);
+                    input.placeholder = 'pages/example.yml';
+                    input.spellcheck = false;
+                    input.autocomplete = 'off';
+                }
             }
             if (input.type !== 'checkbox') input.value = optionalBoolean ? '' : field.default ?? '';
             label.append(input);
@@ -988,6 +1010,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             row.append(create('span', description));
             const sources = field.optionSources?.[value] ?? field.sources;
             const action = field.property.split('.').at(-1);
+            if (['add-page-include', 'create-page-include', 'retarget-page-include'].includes(action)) {
+                const filename = value[value.indexOf('filename', 1) + 1];
+                const destination = action === 'create-page-include' ? 'Create and include ' :
+                    action === 'retarget-page-include' ? 'Change the target to ' : 'Include ';
+                row.append(create('small', destination + filename + '.'));
+                const dashboardIndex = value.indexOf('dashboard', 1);
+                if (dashboardIndex >= 0) row.append(create('small', 'Add to ' + value[dashboardIndex + 1] + '.'));
+            }
             if (Array.isArray(value) && value[0] === 'new-include') {
                 row.append(create('small', 'Create ' + value[1] + ' and reference it from the selected source.'));
             } else if (action === 'extract-include') {
@@ -1006,7 +1036,11 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 row.append(provenance);
             }
             list.append(row);
-            if (field.property === 'remove-from-dashboard') {
+            if (field.property === 'remove-page-include') {
+                const dashboards = field.affectedDashboards ?? [];
+                impacts.push('Remove the page reference and keep its file.' + (dashboards.length ?
+                    ' Remove membership from ' + dashboards.join(', ') + '.' : ''));
+            } else if (field.property === 'remove-from-dashboard') {
                 impacts.push('Remove ' + (context || 'this page') + ' from ' + (dashboardLabel || 'this dashboard') + '. The page definition will be kept.');
             } else if (field.property === 'remove-page') {
                 impacts.push('Delete ' + (context || 'this page') + ' and its dashboard references.');
@@ -1034,7 +1068,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (busy || loading || !capability || !draft.size || pending || !review.open || (!reviewImpact.hidden && !reviewConfirm.checked)) return;
         const { revision, csrf } = capability;
         const changes = [...draft.values()];
-        const shared = changes.some(({ field }) => field.sharedDashboards > 1);
+        const shared = changes.some(({ field }) => field.sharedDashboards > 1 || field.affectedDashboards?.length);
         const operations = changes.map(({ field, value, reset }) => reset ? { handle: field.handle, reset } : { handle: field.handle, value });
         pending = crypto.randomUUID();
         review.close();

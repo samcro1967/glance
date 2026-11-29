@@ -1,4 +1,4 @@
-import { collectionItemName, createInspectorEditor, isStructuralField, settingsCollections, settingsGroups } from './config-inspector-editor.js';
+import { collectionItemName, createInspectorEditor, globalSettingSection, isStructuralField, settingsCollections, settingsGroups } from './config-inspector-editor.js';
 
 const root = document.querySelector('[data-config-inspector]');
 const find = name => root.querySelector('[data-inspector-' + name + ']');
@@ -36,6 +36,8 @@ if (editBar) {
 const initialLocation = new URLSearchParams(location.search);
 let view, revision, selection, treeFocus, pageKey, layoutKey, lastCollectionKey;
 let entries = new Map();
+let requestedFile;
+const openFiles = new Set();
 let sources = new Map();
 let sourceUses = new Map();
 const expanded = new Set();
@@ -61,7 +63,8 @@ const editor = createInspectorEditor({
     create: element,
     describeSource: id => {
         const source = sources.get(id);
-        return !source || source.opaque ? 'Configuration file' : source.parent ? 'Included file' : 'Root configuration';
+        return !source || source.opaque ? 'Configuration file' : source.name ||
+            (source.parent ? 'Included file' : 'Root configuration');
     },
     sharedDashboardLabels: field => field.scope ? [] :
         view.dashboards.filter(item => item.pages.includes(field.page)).map(item => item.label),
@@ -141,9 +144,25 @@ function rebuildPage(keepSelection) {
     if (!editing || inGlobal) {
         const globals = [...view.global, ...globalTools];
         globals.forEach((node, index) => {
-            if (!editing || node.kind !== 'diagnostics' && node.kind !== 'schema') indexEntry(node, 'global.' + index);
+            if (!editing || node.kind !== 'diagnostics' && node.kind !== 'schema') {
+                indexEntry(editing && node.kind === 'sources' ? { ...node, label: 'Files & includes' } : node, 'global.' + index);
+            }
         });
+        if (editing) {
+            const footer = indexEntry({ label: 'Footer', kind: 'section', scope: 'footer' }, 'global.footer');
+            for (const child of entries.values()) {
+                if (child.node.scope === 'footer-micro-widgets') {
+                    child.parent = footer;
+                    footer.controlKey = child.key;
+                } else if (['footer-left', 'footer-right'].includes(child.node.scope)) {
+                    child.parent = footer;
+                    footer.children.push(child);
+                }
+            }
+            expanded.add(footer.key);
+        }
     }
+    if (editing) syncGlobalSections();
     if (keepSelection) selection = recoverSelection(keepSelection);
     if (!entries.has(selection)) selection = inGlobal ? entries.keys().next().value : pageKey ?? 'dashboard';
     for (let ancestor = entries.get(selection)?.parent; ancestor; ancestor = ancestor.parent) expanded.add(ancestor.key);
@@ -257,7 +276,57 @@ function appendTreeBranch(container, entry, level) {
     }
 }
 
+function syncGlobalSections() {
+    for (const entry of [...entries.values()]) {
+        const scope = entry.node.scope;
+        if (!['widget-defaults', 'theme-presets'].includes(scope)) continue;
+        const defaults = scope === 'widget-defaults';
+        for (const child of entry.children) {
+            const type = /^([a-z0-9-]+) defaults$/.exec(child.node.label)?.[1];
+            child.settingPrefix ||= child.node.settingPrefix || (child.node.label === 'Global defaults' ?
+                'widget-defaults.global.' : type ? 'widget-defaults.types.' + type + '.' : '');
+        }
+        const existing = new Set(entry.children.map(child => child.settingPrefix));
+        for (const field of editor.alternateFields(entry.key)) {
+            const prefix = globalSettingSection(field.property);
+            if (!prefix || existing.has(prefix)) continue;
+            const name = prefix.slice(0, -1).split('.').at(-1);
+            const label = defaults ? name + ' defaults' : name;
+            const child = indexEntry({ kind: 'section', label }, entry.key + '.' + name, entry);
+            child.settingPrefix = prefix;
+            entry.children.push(child);
+            existing.add(prefix);
+        }
+    }
+}
+
+function renderSectionIndex(entry, searchLabel) {
+    const search = element('input', undefined, 'inspector-settings-filter');
+    search.type = 'search';
+    search.placeholder = searchLabel;
+    search.setAttribute('aria-label', searchLabel);
+    const list = element('ul', undefined, 'inspector-reference-list');
+    const empty = element('p', 'No matching sections.', 'inspector-muted');
+    for (const child of entry.children) {
+        const row = element('li');
+        const button = layoutButton(child);
+        delete button.dataset.layoutKey;
+        button.addEventListener('click', () => selectEntry(child.key, 'layout'));
+        row.append(button);
+        list.append(row);
+    }
+    const filter = () => {
+        const query = search.value.trim().toLowerCase();
+        for (const row of list.children) row.hidden = !row.textContent.toLowerCase().includes(query);
+        empty.hidden = [...list.children].some(row => !row.hidden);
+    };
+    search.addEventListener('input', filter);
+    properties.append(search, list, empty);
+    filter();
+}
+
 function renderTree(focus = false) {
+    if (editing) syncGlobalSections();
     const tree = element('div');
     tree.setAttribute('role', 'tree');
     tree.setAttribute('aria-label', 'Configuration structure');
@@ -453,12 +522,20 @@ function renderProperties(entry) {
         outline.querySelector('[tabindex="0"]')?.focus();
     });
     properties.append(back);
+    if (node.kind === 'sources') {
+        properties.append(fileBrowser());
+        return;
+    }
 
-    const eligible = editor.alternateFields(entry.key);
+    const sectionIndex = ['widget-defaults', 'theme-presets'].includes(node.scope);
+    const footerSide = ['footer-left', 'footer-right'].includes(node.scope);
+    const controlKey = entry.settingPrefix ? entry.parent.key : entry.controlKey ?? entry.key;
+    const eligible = editor.alternateFields(controlKey).filter(field => entry.settingPrefix ?
+        field.property.startsWith(entry.settingPrefix) : !sectionIndex || !globalSettingSection(field.property));
     const fileActions = eligible.filter(field => field.property.endsWith('-include') &&
         !(node.kind === 'page' && isPageManagement(field)));
     const actions = eligible.filter(field => isStructuralField(field) && !field.property.endsWith('-include') && !field.property.includes('.') &&
-        field.property !== 'add-widget-after' && field.property !== 'append-widget' && !(entry.node.kind === 'page' && isPageManagement(field)));
+        field.property !== 'add-widget-after' && (field.property !== 'append-widget' || footerSide) && !(entry.node.kind === 'page' && isPageManagement(field)));
     const toolbar = element('div', undefined, 'inspector-edit-property inspector-selection-actions');
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Actions for ' + node.label);
@@ -466,6 +543,8 @@ function renderProperties(entry) {
         toolbar.append(editor.control(entry.key, actionLabel(field, entry), field.property, element, node.label, true));
     }
     if (toolbar.childElementCount) properties.append(toolbar);
+    if (sectionIndex) renderSectionIndex(entry, node.scope === 'widget-defaults' ? 'Find widget defaults' : 'Find a theme preset');
+    if (footerSide || node.scope === 'footer') renderSectionIndex(entry, 'Find a footer item');
 
     const templates = eligible.filter(field => field.kind === 'template');
     const settings = eligible.filter(field => field.kind !== 'template' && !field.property.endsWith('-include') &&
@@ -486,9 +565,22 @@ function renderProperties(entry) {
         section.append(fields);
         properties.append(section);
     }
-    if (fileActions.length || templates.length) {
+    const file = sources.get(node.source?.occurrence);
+    const pageSource = ['page', 'widget', 'micro'].includes(node.kind) && file?.name;
+    if (fileActions.length || templates.length || pageSource) {
         const section = element('section', undefined, 'inspector-settings-group inspector-file-section');
         section.append(element('h4', 'File location'));
+        if (pageSource) {
+            section.append(navigationButton(file.name, () => openSourceFile(file)));
+        }
+        for (const id of new Set(node.templateIncludes ?? [])) {
+            const templateSource = sources.get(id);
+            if (templateSource?.name) {
+                const uses = sourceUses.get(templateSource.definition) ?? 1;
+                section.append(navigationButton(templateSource.name + ' · ' + uses + (uses === 1 ? ' use' : ' uses'),
+                    () => openSourceFile(templateSource)));
+            }
+        }
         const targets = new Map();
         for (const field of fileActions) {
             const target = field.property.includes('.') ? field.property.split('.')[0] : '';
@@ -507,7 +599,7 @@ function renderProperties(entry) {
             group.append(element('h5', name), element('p', location, 'inspector-muted'), controls);
             section.append(group);
         }
-        if (!fileActions.length) {
+        if (!fileActions.length && templates.length) {
             section.append(element('p', 'Moving the content requires a verified writable source.', 'inspector-muted'));
         }
         properties.append(section);
@@ -553,7 +645,8 @@ function renderProperties(entry) {
         }
         properties.append(element('h4', 'Pages in this dashboard'), members);
     }
-    if (!toolbar.childElementCount && !settings.length && !templates.length && !fileActions.length && node.kind !== 'dashboard') {
+    if (!sectionIndex && !footerSide && node.scope !== 'footer' &&
+        !toolbar.childElementCount && !settings.length && !templates.length && !fileActions.length && node.kind !== 'dashboard') {
         let explanation = 'No editable settings or actions for this item.';
         if (node.kind === 'sources') explanation = 'Source relationships are available under Advanced source information.';
         else if (editor.enumerationIncomplete()) explanation = 'No settings were listed for this item. Its capabilities may not have been checked.';
@@ -579,7 +672,6 @@ function renderProperties(entry) {
     if (node.kind === 'micro' && !actions.length && !editor.enumerationIncomplete()) {
         properties.append(element('p', 'Management actions require a verified entry and compatible placement.', 'inspector-muted'));
     }
-    if (node.kind === 'sources') inspection.append(sourceList());
     if (['page', 'widget', 'micro'].includes(node.kind) && !editor.enumerationIncomplete() &&
         !eligible.some(field => field.property.endsWith('-include'))) {
         properties.append(element('p', 'Include actions require a verified literal block or a complete leaf include with a writable reference.', 'inspector-muted'));
@@ -602,7 +694,14 @@ function renderSettings(container, entry, settings, item) {
         const index = collectionFieldOrder.indexOf(name);
         return index < 0 ? collectionFieldOrder.length : index;
     };
-    for (const [group, rows] of settingsGroups(settings, item ? item.path + '.' : '')) {
+    const prefix = item ? item.path + '.' : entry.settingPrefix ?? '';
+    const themed = entry.node.scope === 'theme' || prefix.startsWith('theme.presets.');
+    const groupFields = themed ? settings.map(field => {
+        const path = field.property.slice((prefix || 'theme.').length);
+        return !path.includes('.') && !field.group && !isStructuralField(field) ?
+            { ...field, group: path.includes('color') ? 'Colors' : 'General' } : field;
+    }) : settings;
+    for (const [group, rows] of settingsGroups(groupFields, prefix)) {
         const section = element('section', undefined, 'inspector-settings-group');
         if (group) section.append(element('h4', group));
         const fields = element('dl');
@@ -614,13 +713,13 @@ function renderSettings(container, entry, settings, item) {
                 const action = field.property.endsWith('.append-collection') ? 'Add item' :
                     field.property.endsWith('-include') ? actionLabel(field, entry) : label;
                 const actionName = item ? action + ' · ' + item.label : group && !field.property.endsWith('-include') ? group + ' · ' + action : action;
-                itemActions.append(editor.control(entry.key, actionName, field.property, element, item?.context ?? entry.node.label, !item));
+                itemActions.append(editor.control(entry.settingPrefix ? entry.parent.key : entry.controlKey ?? entry.key, actionName, field.property, element, item?.context ?? entry.node.label, !item));
                 continue;
             }
             const inherited = entry.node.fields?.some(item => item.name === field.property && item.state === 'inherited');
             const defaultNote = inherited ? 'Inherited' : field.kind !== 'boolean' && 'Default';
             const note = [field.help, field.kind === 'template' && field.options?.join(', '), field.state === 'default' && defaultNote].filter(Boolean).join(' · ');
-            property(fields, label, '', note, editor.control(entry.key, label, field.property, element, item?.context));
+            property(fields, label, '', note, editor.control(entry.settingPrefix ? entry.parent.key : entry.controlKey ?? entry.key, label, field.property, element, item?.context ?? entry.node.label));
             fields.lastElementChild.dataset.settingKind = field.kind;
         }
         if (fields.childElementCount) section.append(fields);
@@ -859,6 +958,178 @@ function footerLayout(entry) {
     }
     if (!positioned.size) body.append(element('p', 'Empty region', 'inspector-muted'));
     return body;
+}
+
+function openSourceFile(file) {
+    requestedFile = file.id;
+    dashboard.value = globalChoice;
+    showDashboard('');
+    const files = [...entries.values()].find(item => item.node.kind === 'sources');
+    if (files) selectEntry(files.key, 'layout');
+}
+
+function navigationButton(label, go) {
+    const button = element('button', label);
+    button.type = 'button';
+    button.addEventListener('click', go);
+    return button;
+}
+
+function sourcePageLinks() {
+    const links = new Map();
+    const visit = (node, pageIndex, trail, path) => {
+        const locations = new Set([node.source?.occurrence, ...(node.templateIncludes ?? []),
+            ...(node.fields ?? []).filter(field => field.state !== 'inherited').map(field => field.source?.occurrence)]);
+        for (const id of locations) {
+            if (!id) continue;
+            if (!links.has(id)) links.set(id, []);
+            links.get(id).push({ pageIndex, trail, path });
+        }
+        const children = node.children ?? [];
+        const items = children.length === 1 && children[0].kind === 'section' && children[0].label === 'Child widgets' ?
+            children[0].children ?? [] : children;
+        items.forEach((child, index) => visit(child, pageIndex, [...trail, child.label], [...path, index]));
+    };
+    view.pages.forEach((node, index) => visit(node, index, [node.label], []));
+    return links;
+}
+
+function visitSourceItem({ pageIndex, path }) {
+    const owner = view.dashboards.findIndex(item => item.pages.includes(pageIndex));
+    if (owner < 0) return;
+    dashboard.value = String(owner);
+    showDashboard(String(pageIndex));
+    selectEntry([pageKey, ...path].join('.'), 'layout');
+}
+
+function fileBrowser() {
+    const panel = element('div', undefined, 'inspector-file-browser');
+    const rootFile = view.sources.find(source => !source.parent);
+    if (!rootFile) {
+        panel.append(element('p', 'Source information is unavailable.', 'inspector-muted'));
+        return panel;
+    }
+    const links = sourcePageLinks();
+    const groups = new Map();
+    const children = new Map();
+    const definition = source => source.definition ?? 'protected';
+    for (const source of view.sources) {
+        if (source.parent) {
+            if (!children.has(source.parent)) children.set(source.parent, []);
+            children.get(source.parent).push(source);
+        }
+        if (!groups.has(definition(source))) groups.set(definition(source), []);
+        groups.get(definition(source)).push(source);
+    }
+    const label = source => source.name || (source.opaque ? 'Protected source' : 'Configuration file');
+    const root = element('section', undefined, 'inspector-file-section');
+    root.append(element('h4', label(rootFile)));
+    const direct = children.get(rootFile.id) ?? [];
+    const management = element('div', undefined, 'inspector-edit-property');
+    const rootList = element('ul', undefined, 'inspector-reference-list');
+    const names = {
+        'add-page-include': 'Add existing page file',
+        'create-page-include': 'Create new page file',
+        'retarget-page-include': 'Change target',
+        'remove-page-include': 'Remove reference',
+        'page-include-up': 'Move up',
+        'page-include-down': 'Move down',
+    };
+    const cards = new Map();
+    const selectFile = source => {
+        const card = cards.get(definition(source));
+        if (!card) return;
+        card.hidden = false;
+        card.open = true;
+        card.scrollIntoView({ block: 'nearest' });
+        card.firstElementChild.focus({ preventScroll: true });
+    };
+    for (const source of direct) {
+        const row = element('li');
+        const tools = element('div', undefined, 'inspector-edit-property');
+        row.append(navigationButton(label(source), () => selectFile(source)));
+        const key = 'root-file.' + source.id;
+        for (const field of editor.alternateFields(key)) {
+            const control = editor.control(key, names[field.property], field.property, element, label(source));
+            if (field.property === 'add-page-include' || field.property === 'create-page-include') management.append(control);
+            else tools.append(control);
+        }
+        if (tools.childElementCount) row.append(tools);
+        rootList.append(row);
+    }
+    root.append(management, element('h5', 'Direct includes in source order'), rootList);
+    if (!direct.length) root.append(element('p', 'There are no direct includes.', 'inspector-muted'));
+    else if (!management.childElementCount) root.append(element('p',
+        'Page file actions need a writable root pages list and a verified single-page reference.', 'inspector-muted'));
+    panel.append(root);
+    const search = element('input', undefined, 'inspector-settings-filter');
+    search.type = 'search';
+    search.placeholder = 'Find a configuration file';
+    search.setAttribute('aria-label', search.placeholder);
+    panel.append(element('h4', 'Files in the accepted configuration'), search);
+    for (const [key, uses] of groups) {
+        const file = uses[0];
+        const card = element('details', undefined, 'inspector-collection-item');
+        cards.set(key, card);
+        const count = uses.filter(source => source.parent).length;
+        const identity = file.name ?? key;
+        card.open = openFiles.has(identity) || requestedFile && uses.some(source => source.id === requestedFile);
+        card.addEventListener('toggle', () => {
+            if (!card.isConnected) return;
+            if (card.open) openFiles.add(identity);
+            else openFiles.delete(identity);
+        });
+        card.append(element('summary', label(file) + (count ? ' · ' + count + (count === 1 ? ' reference' : ' references') : '')));
+        const body = element('div', undefined, 'inspector-collection-body');
+        if (count) {
+            body.append(element('h5', 'Included by'));
+            const references = element('ul', undefined, 'inspector-reference-list');
+            for (const source of uses) {
+                const parent = sources.get(source.parent);
+                const row = element('li');
+                if (parent) row.append(navigationButton(label(parent), () => selectFile(parent)));
+                for (const usage of links.get(source.id) ?? []) {
+                    const title = usage.trail.join(' › ');
+                    if (view.dashboards.some(item => item.pages.includes(usage.pageIndex))) {
+                        row.append(navigationButton(title, () => visitSourceItem(usage)));
+                    } else row.append(element('span', title + ' · Assign to a dashboard to edit'));
+                }
+                const advanced = element('details');
+                advanced.append(element('summary', 'Advanced'), element('small', 'Line ' + source.directiveLine));
+                row.append(advanced);
+                references.append(row);
+            }
+            body.append(references);
+        }
+        const nested = new Map();
+        for (const source of uses) {
+            for (const child of children.get(source.id) ?? []) nested.set(definition(child), child);
+        }
+        if (nested.size) {
+            body.append(element('h5', 'Includes'));
+            const list = element('ul', undefined, 'inspector-reference-list');
+            for (const child of nested.values()) {
+                const row = element('li');
+                row.append(navigationButton(label(child), () => selectFile(child)));
+                list.append(row);
+            }
+            body.append(list);
+        }
+        card.append(body);
+        panel.append(card);
+    }
+    search.addEventListener('input', () => {
+        const query = search.value.trim().toLowerCase();
+        for (const card of cards.values()) card.hidden = !card.firstElementChild.textContent.toLowerCase().includes(query);
+    });
+    if (requestedFile) {
+        const file = sources.get(requestedFile);
+        requestAnimationFrame(() => {
+            if (panel.isConnected && file) selectFile(file);
+        });
+        requestedFile = undefined;
+    }
+    return panel;
 }
 
 function sourceList() {

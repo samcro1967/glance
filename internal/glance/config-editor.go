@@ -83,29 +83,30 @@ type configEditorAvailability struct {
 }
 
 type configEditorField struct {
-	Page           int                         `json:"page"`
-	Dashboard      *int                        `json:"dashboard,omitempty"`
-	Region         string                      `json:"region,omitempty"`
-	Scope          string                      `json:"scope,omitempty"`
-	Column         int                         `json:"column"`
-	Widgets        []int                       `json:"widgets,omitempty"`
-	Property       string                      `json:"property"`
-	Kind           string                      `json:"kind"`
-	Group          string                      `json:"group,omitempty"`
-	Help           string                      `json:"help,omitempty"`
-	State          string                      `json:"state"`
-	CanReset       bool                        `json:"canReset,omitempty"`
-	Shared         int                         `json:"sharedDashboards,omitempty"`
-	Value          any                         `json:"value"`
-	Options        []string                    `json:"options,omitempty"`
-	Catalog        string                      `json:"catalog,omitempty"`
-	CreationFields []configEditorCreationField `json:"creationFields,omitempty"`
-	Handle         string                      `json:"handle"`
-	File           string                      `json:"file"`
-	CreateInclude  bool                        `json:"createInclude,omitempty"`
-	Reference      int                         `json:"includeReference,omitempty"`
-	Sources        []int                       `json:"sources,omitempty"`
-	OptionSources  map[string][]int            `json:"optionSources,omitempty"`
+	Page               int                         `json:"page"`
+	Dashboard          *int                        `json:"dashboard,omitempty"`
+	Region             string                      `json:"region,omitempty"`
+	Scope              string                      `json:"scope,omitempty"`
+	Column             int                         `json:"column"`
+	Widgets            []int                       `json:"widgets,omitempty"`
+	Property           string                      `json:"property"`
+	Kind               string                      `json:"kind"`
+	Group              string                      `json:"group,omitempty"`
+	Help               string                      `json:"help,omitempty"`
+	State              string                      `json:"state"`
+	CanReset           bool                        `json:"canReset,omitempty"`
+	Shared             int                         `json:"sharedDashboards,omitempty"`
+	AffectedDashboards []string                    `json:"affectedDashboards,omitempty"`
+	Value              any                         `json:"value"`
+	Options            []string                    `json:"options,omitempty"`
+	Catalog            string                      `json:"catalog,omitempty"`
+	CreationFields     []configEditorCreationField `json:"creationFields,omitempty"`
+	Handle             string                      `json:"handle"`
+	File               string                      `json:"file"`
+	CreateInclude      bool                        `json:"createInclude,omitempty"`
+	Reference          int                         `json:"includeReference,omitempty"`
+	Sources            []int                       `json:"sources,omitempty"`
+	OptionSources      map[string][]int            `json:"optionSources,omitempty"`
 }
 
 type configEditorStatus struct {

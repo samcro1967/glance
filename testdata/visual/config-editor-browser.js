@@ -199,7 +199,7 @@ async function writer(browser, directory, mobile) {
         const pagePicker = page.getByRole('combobox', { name: 'Page', exact: true });
         const navigation = page.getByRole('navigation', { name: 'Configuration navigation' });
         const pageOption = await pagePicker.inputValue();
-        assert.deepEqual(await configuration.locator('option').allTextContents(), ['Global', 'Default', 'Workbench']);
+        assert.deepEqual(await configuration.locator('option').allTextContents(), ['Global', 'Default', 'Workbench', 'Included']);
         assert.deepEqual(await pagePicker.locator('option').allTextContents(), ['Editor fixture', 'Second fixture']);
         assert.equal(await navigation.getByRole('combobox').count(), 2);
         assert.equal(await page.locator('[data-inspector-layout]').count(), 0);
@@ -243,8 +243,8 @@ async function writer(browser, directory, mobile) {
         await page.getByRole('heading', { name: 'Footer right', exact: true }).waitFor();
         assert.match(await message.innerText(), /1 change staged/);
         assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).isDisabled(), true);
-        await selectItem(page, 'Include relationships');
-        await page.getByRole('heading', { name: 'Include relationships', exact: true }).waitFor();
+        await selectItem(page, 'Files & includes');
+        await page.getByRole('heading', { name: 'Files & includes', exact: true }).waitFor();
         await selectEditorContext(page, configuration, { label: 'Default' });
         await openProperties(page, mobile);
         assert.equal(await pagePicker.inputValue(), pageOption);
@@ -291,7 +291,7 @@ async function writer(browser, directory, mobile) {
         await apply.click();
         const multiReview = page.getByRole('dialog', { name: 'Review changes' });
         assert.deepEqual(await multiReview.locator('li > small').allTextContents(),
-            ['Affected source: Root configuration', 'Affected source: Included file']);
+            ['Affected source: glance.yml', 'Affected source: nested/clock.yml']);
         assert.equal(await multiReview.locator('li details[open]').count(), 0);
         await screenshot(page, mobile ? 'mobile-multi-file-review.png' : 'desktop-multi-file-review.png');
         await multiReview.getByRole('button', { name: 'Apply changes', exact: true }).click();
@@ -985,6 +985,87 @@ async function includeAndTemplateLifecycle(browser, directory) {
     console.log('Desktop and mobile include creation, attachment, template authoring and inlining preserved exact source bytes.');
 }
 
+async function globalSettingsAndFiles(browser, directory) {
+    const config = path.join(directory, 'config');
+    const root = path.join(config, 'glance.yml');
+    const withIncludes = await fs.readFile(root, 'utf8');
+    const order = '  $include: ./pages/news.yml\n  # $include: ./pages/disabled.yml\n  $include: ./pages/status.yml\n';
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 } });
+    try {
+        await signIn(context, 'fixture-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace + '?dashboard=global');
+        await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
+        await selectItem(page, 'Widget defaults');
+        await page.getByRole('searchbox', { name: 'Find widget defaults' }).fill('rss');
+        await page.getByRole('button', { name: 'rss defaults', exact: true }).click();
+        const limit = page.getByRole('spinbutton', { name: 'Limit', exact: true });
+        await limit.fill('11');
+        await limit.press('Tab');
+        const review = page.getByRole('button', { name: 'Review & apply' });
+        const apply = async () => {
+            const [response] = await Promise.all([
+                page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
+                submitReview(page, review),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+        await apply();
+        await limit.waitFor();
+        assert.equal(await limit.inputValue(), '11');
+        assert.equal(await fs.readFile(root, 'utf8'), withIncludes.replace('limit: 10', 'limit: 11'));
+
+        await selectItem(page, 'Theme presets');
+        await page.getByRole('button', { name: 'evening', exact: true }).click();
+        assert.equal(await page.getByRole('checkbox', { name: 'Light', exact: true }).count(), 1);
+        await selectItem(page, 'Footer right', ['Footer']);
+        const footer = page.locator('[data-inspector-properties]');
+        await footer.getByRole('button', { name: 'Add micro-widget', exact: true }).click();
+        await page.getByRole('dialog', { name: 'Micro-widget library' }).waitFor();
+        await page.keyboard.press('Escape');
+
+        await selectItem(page, 'Files & includes');
+        const files = page.locator('.inspector-file-browser');
+        const summary = files.getByText('pages/shared.yml · 23 references', { exact: true });
+        await summary.click();
+        assert.equal(await summary.locator('..').getByRole('button', { name: 'pages/news.yml', exact: true }).count(), 23);
+        assert.equal(await summary.locator('..').getByRole('button', { name: /Included news.*Monitor / }).count(), 23);
+        const rootSection = files.locator('section.inspector-file-section');
+        const newsRow = rootSection.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'pages/news.yml', exact: true }) });
+        await newsRow.getByRole('button', { name: 'Move down', exact: true }).click();
+        await apply();
+        const movedOrder = order.replace('news.yml', 'SWAP').replace('status.yml', 'news.yml').replace('SWAP', 'status.yml');
+        const moved = withIncludes.replace('limit: 10', 'limit: 11').replace(order, movedOrder);
+        assert.equal(await fs.readFile(root, 'utf8'), moved);
+
+        await rootSection.getByRole('button', { name: 'Create new page file', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'Create new page file' });
+        await dialog.getByLabel('name (required)', { exact: true }).fill('Files acceptance');
+        await dialog.getByLabel('filename (required)', { exact: true }).fill('pages/files-acceptance.yml');
+        await dialog.getByRole('button', { name: 'Stage creation' }).click();
+        await apply();
+        const created = 'pages/files-acceptance.yml';
+        const body = await fs.readFile(path.join(config, created), 'utf8');
+        assert.match(body, /^- name: "Files acceptance"/);
+        assert.match(await fs.readFile(root, 'utf8'), /\$include: pages\/files-acceptance\.yml/);
+        const createdRow = rootSection.getByRole('listitem').filter({ has: page.getByRole('button', { name: created, exact: true }) });
+        await createdRow.getByRole('button', { name: 'Remove reference', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), moved);
+        assert.equal(await fs.readFile(path.join(config, created), 'utf8'), body);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await selectItem(page, 'Files & includes');
+        await rootSection.getByRole('button', { name: 'Create new page file', exact: true }).click();
+        await dialog.getByRole('button', { name: 'Stage creation' }).waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await page.keyboard.press('Escape');
+    } finally {
+        await context.close();
+    }
+    console.log('Global defaults, presets, footer Add, and root page files passed browser acceptance.');
+}
+
 async function main() {
     if (process.argv[2] === '--production-derived') {
         await require('./config-editor-acceptance.js').run({ chromium, signIn, openManagement, submitReview });
@@ -1036,6 +1117,7 @@ async function main() {
         await configurationStructure(browser, directory);
         await collectionWorkspace(browser, directory);
         await includeAndTemplateLifecycle(browser, directory);
+        await globalSettingsAndFiles(browser, directory);
         const reader = await browser.newContext({ ignoreHTTPSErrors: true });
         try {
             await signIn(reader, 'fixture-reader');

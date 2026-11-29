@@ -320,6 +320,9 @@ func (selector configEditSelector) dashboardCount(c *config) int {
 	if selector.dashboard != "" {
 		return 1
 	}
+	if selector.scope == configEditRootFileScope && selector.structure != configEditRootFileRetarget {
+		return 0
+	}
 	count := 0
 	if selector.scope == configEditorGlobalScope || selector.scope == configEditorFooterScope {
 		for range c.Dashboards.Items() {
@@ -447,6 +450,9 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 		}
 		if operations[0].selector.structure == configEditTemplate {
 			return buildConfigEditTemplateCandidate(document, inputs, baseline, beforeTree, operations[0])
+		}
+		if operations[0].selector.scope == configEditRootFileScope {
+			return buildConfigEditRootPageCandidate(document, inputs, baseline, beforeTree, operations[0])
 		}
 		if configEditIncludeAction(operations[0].selector.structure) {
 			return buildConfigEditIncludeCandidate(document, inputs, baseline, beforeTree, operations[0])

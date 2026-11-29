@@ -826,6 +826,20 @@
     z-index: 1;
 }
 
+.inspector-file-browser {
+    display: grid;
+    gap: 0.65rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.inspector-file-browser .inspector-reference-list button {
+    max-inline-size: 100%;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .inspector-file-section {
     border-block-start: 1px solid var(--color-widget-content-border);
     padding-block-start: 0.7rem;

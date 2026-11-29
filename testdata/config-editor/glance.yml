@@ -21,6 +21,15 @@ auth:
   config-inspector-writers: {local-users: [fixture-writer, fixture-layout-writer]}
 theme:
   light: false
+  presets:
+    evening:
+      light: false
+    daylight:
+      light: true
+widget-defaults:
+  types:
+    rss:
+      limit: 10
 footer-micro-widgets:
   left: [] # keep the region comment
 pages:
@@ -56,8 +65,13 @@ pages:
             template: |
               <p>Fixture private template</p>
 
+  $include: ./pages/news.yml
+  # $include: ./pages/disabled.yml
+  $include: ./pages/status.yml
+
 dashboards:
   Default:
     - editor-fixture # first comment stays with this page
     - second-fixture
   Workbench: [second-fixture]
+  Included: [included-news]

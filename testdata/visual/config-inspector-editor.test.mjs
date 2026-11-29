@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectionItemName, createInspectorEditor, editorFieldKey, settingsCollections, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
+import { collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, settingsCollections, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
+
+test('global sections keep named settings and decoration schedules identifiable', () => {
+    assert.equal(globalSettingSection('widget-defaults.types.rss.limit'), 'widget-defaults.types.rss.');
+    assert.equal(globalSettingSection('widget-defaults.global.new-tab'), 'widget-defaults.global.');
+    assert.equal(globalSettingSection('theme.presets.evening.header.radius'), 'theme.presets.evening.');
+    assert.equal(globalSettingSection('theme.presets.add-named-entry'), '');
+    assert.equal(editorFieldKey({scope: 'root-page-file', property: 'page-include-up', includeReference: 4,
+        kind: 'action', value: false}, {}), 'root-file.4:page-include-up');
+    const path = 'decorations.schedule[1]';
+    const fields = Object.entries({theme: 'winter', start: '01-06', end: '01-14'})
+        .map(([key, value]) => ({property: path + '.' + key, state: 'configured', value}));
+    assert.equal(collectionItemName({path, fields}), 'Winter · 01-06–01-14');
+});
 
 test('settings group by authoritative metadata or the nested property path', () => {
     const fields = [

@@ -1014,6 +1014,28 @@ the entire candidate with the same rules as `config:validate`.
 
 #### Include management
 
+Select **Files & includes** under **Global** to see the accepted root file and
+its direct includes in source order. A qualified file has a relative name
+and one summary entry, with separate lines for each use. Protected paths stay
+hidden. Open a file to see its parent and child references or jump to a page
+or widget with verified provenance.
+
+For a verified direct include supplying a single page under the root
+`pages:` list, the editor can move its reference up or down among adjacent
+page includes, add an existing page file, create a page file, change the
+target, or remove the reference. This source order is separate from the tab
+order of explicit dashboards. Changing the target requires one verified
+literal page with the same route. Removing the reference keeps the file,
+and Review lists any dashboard memberships that will be removed with it.
+Memberships governed by access rules or unverifiable source stay protected.
+
+New pages can be created under an existing writable `pages/` directory.
+Enter `pages/example.yml` as the filename. The editor can also add membership
+to an eligible dashboard in the same Apply. It will never overwrite a file.
+Adding an unreferenced existing page file accepts a single literal page
+without further includes or variable expressions. To open a page in the
+visual editor, give it membership in a dashboard.
+
 Select a page definition, widget or literal template and stage **Extract to
 new include** with a sibling filename ending in `.yml` or `.yaml`. One Apply
 creates the fragment with mode `0600` and installs its `$include:` directive.
@@ -1079,7 +1101,7 @@ clock timezones accept validated IANA names, not arbitrary paths or expressions.
 Reordering can preserve literal protected fields without revealing their values.
 Additional controls appear only for operations the source and schema allow.
 
-The Global view includes Decorations and the footer capacity setting. Ordinary
+The Global view includes Decorations and a Footer section with a widget list and Add action for each side alongside the capacity setting. Ordinary
 presentation fields, literal light-color lists and annual schedule entries use
 the same source-proven controls as widget collections. Canonical validation
 still requires valid colors, dates, non-overlapping schedules and complete

@@ -311,6 +311,11 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 		return len(sources) != 0
 	}
 	selectors := configEditorSelectorsForScope(baseline.config, configEditorDashboardOrderSelectors(active, configEditorSelectorProbeLimit, scope), scope)
+	var rootRefs []configEditRootPageReference
+	if scope.includesGlobal() {
+		rootRefs = configEditRootPageRefs(document, baseline.config)
+		selectors = append(configEditRootPageSelectors(rootRefs), selectors...)
+	}
 	scan.SelectorLimit = len(selectors) > configEditorMaxSelectors
 	for _, selector := range selectors[:min(len(selectors), configEditorMaxSelectors)] {
 		scan.SelectorsChecked++
@@ -321,7 +326,13 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 			field.Dashboard = &selector.dashboardID
 		}
 		if selector.structure != "" {
-			if selector.structure == configEditTemplate {
+			if selector.scope == configEditRootFileScope {
+				var err error
+				token, err = configEditDescribeRootPage(document, baseline.config, tree, rootRefs, selector, &field)
+				if err != nil {
+					continue
+				}
+			} else if selector.structure == configEditTemplate {
 				plan, err := describeConfigEditTemplate(document, baseline.config, tree, selector)
 				if err != nil {
 					continue

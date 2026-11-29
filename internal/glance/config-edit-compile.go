@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 )
 
@@ -113,7 +114,8 @@ func (inputs *frozenConfigEditInputs) compileSourceGraph(changes []configEditCha
 		overrides[change.source.path] = change
 	}
 	captured := &configInspectorSources{
-		hash: sha256.New(), files: make(map[string]int), editFiles: make(map[int]configEditSource),
+		rootPath: filepath.Dir(inputs.root.path),
+		hash:     sha256.New(), files: make(map[string]int), editFiles: make(map[int]configEditSource),
 	}
 	parsed, err := expandConfigIncludes(inputs.root.path, nil, 0, captured, 0, 0,
 		func(name string, _ int) ([]byte, bool, os.FileInfo, error) {

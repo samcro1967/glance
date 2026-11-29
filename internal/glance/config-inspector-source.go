@@ -84,17 +84,20 @@ func sameInspectorYAMLNode(a, b *yaml.Node) bool {
 }
 
 type configInspectorSource struct {
-	ID         int  `json:"id"`
-	Definition int  `json:"definition,omitempty"`
-	Parent     int  `json:"parent,omitempty"`
-	Directive  int  `json:"directiveLine,omitempty"`
-	Opaque     bool `json:"opaque,omitempty"`
+	ID         int    `json:"id"`
+	Name       string `json:"name,omitempty"`
+	Definition int    `json:"definition,omitempty"`
+	Parent     int    `json:"parent,omitempty"`
+	Directive  int    `json:"directiveLine,omitempty"`
+	Opaque     bool   `json:"opaque,omitempty"`
 }
 
 // The include loader fills this optional collector during its normal read.
-// Paths and the digest are process-local and never enter the browser model.
+// Absolute paths and the digest stay process-local. Only qualified
+// relative names are copied into the file navigation projection.
 type configInspectorSources struct {
 	root        *os.File
+	rootPath    string
 	hash        hash.Hash
 	failure     configInspectorFailure
 	readBytes   int
@@ -117,7 +120,8 @@ func readConfigIncludesCaptured(path string, editFiles map[int]configEditSource)
 func readConfigIncludesWithProvenance(path string, includes map[string]struct{}, editFiles map[int]configEditSource) (*parsedYAMLConfig, error) {
 	sources := &configInspectorSources{hash: sha256.New(), files: make(map[string]int), editFiles: editFiles}
 	if absolute, err := filepath.Abs(path); err == nil && !inspectorHasParentTraversal(path) {
-		sources.root = openInspectorRoot(filepath.Dir(absolute))
+		sources.rootPath = filepath.Dir(absolute)
+		sources.root = openInspectorRoot(sources.rootPath)
 	}
 	if sources.root != nil {
 		defer func() {
@@ -230,6 +234,27 @@ func (s *configInspectorSources) add(path string, contents []byte, parent, direc
 	return id
 }
 
+func (s *configInspectorSources) projectedSources() []configInspectorSource {
+	sources := slices.Clone(s.occurrences)
+	if s.rootPath == "" {
+		return sources
+	}
+	names := make(map[int]string)
+	for path, definition := range s.files {
+		relative, err := filepath.Rel(s.rootPath, path)
+		if err == nil && filepath.IsLocal(relative) && len(relative) <= 160 &&
+			!strings.ContainsAny(relative, "\\$") && !strings.ContainsFunc(relative, func(r rune) bool { return r < 32 || r == 127 }) {
+			names[definition] = filepath.ToSlash(relative)
+		}
+	}
+	for i := range sources {
+		if !sources[i].Opaque {
+			sources[i].Name = names[sources[i].Definition]
+		}
+	}
+	return sources
+}
+
 type configInspectorLocation struct {
 	Occurrence int `json:"occurrence"`
 	Line       int `json:"line"`
@@ -320,14 +345,16 @@ func (a *application) rejectInspectorSource(parsed *parsedYAMLConfig) {
 }
 
 type configInspectorNode struct {
-	Label    string                   `json:"label"`
-	Kind     string                   `json:"kind"`
-	Type     string                   `json:"type,omitempty"`
-	Scope    string                   `json:"scope,omitempty"`
-	Source   *configInspectorLocation `json:"source,omitempty"`
-	Reason   string                   `json:"reason,omitempty"`
-	Fields   []configInspectorField   `json:"fields,omitempty"`
-	Children []*configInspectorNode   `json:"children,omitempty"`
+	Label            string                   `json:"label"`
+	Kind             string                   `json:"kind"`
+	Type             string                   `json:"type,omitempty"`
+	Scope            string                   `json:"scope,omitempty"`
+	SettingPrefix    string                   `json:"settingPrefix,omitempty"`
+	TemplateIncludes []int                    `json:"templateIncludes,omitempty"`
+	Source           *configInspectorLocation `json:"source,omitempty"`
+	Reason           string                   `json:"reason,omitempty"`
+	Fields           []configInspectorField   `json:"fields,omitempty"`
+	Children         []*configInspectorNode   `json:"children,omitempty"`
 }
 
 type configInspectorDashboard struct {
@@ -430,7 +457,7 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 	b := configInspectorBuilder{input: input, defaults: inspectorValue(root, "widget-defaults"),
 		scalarEnds: scalarEnds, scalarSpans: spans, occurrenceEnds: inspectorOccurrenceEnds(input.inspectorOccurrences),
 		config: &a.Config, remaining: configInspectorMaxNodes}
-	view := configInspectorProjection{Sources: input.inspector.occurrences, Schema: configInspectorSchema()}
+	view := configInspectorProjection{Sources: input.inspector.projectedSources(), Schema: configInspectorSchema()}
 	pageNodes := inspectorValue(root, "pages")
 	pageIDs := make(map[*page]int)
 	diagnostic.Pages, diagnostic.Dashboards = len(a.Config.Pages), len(a.dashboards)
@@ -472,9 +499,27 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 		view.Dashboards = append(view.Dashboards, entry)
 	}
 	footer := inspectorValue(root, "footer-micro-widgets")
+	presets := inspectorValue(inspectorValue(root, "theme"), "presets")
+	presetSection := b.section("Theme presets", presets)
+	if presets != nil && presets.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(presets.Content); i += 2 {
+			key := presets.Content[i]
+			if b.remaining == 0 {
+				b.failure = configInspectorFailure{"projection-entries", configInspectorMaxNodes + 1, configInspectorMaxNodes}
+				break
+			}
+			if !b.safeScalar(key) || !configEditorNamedKey(key.Value) {
+				continue
+			}
+			b.remaining--
+			child := b.section(key.Value, presets.Content[i+1])
+			child.SettingPrefix = "theme.presets." + key.Value + "."
+			presetSection.Children = append(presetSection.Children, child)
+		}
+	}
 	view.Global = []*configInspectorNode{
 		b.section("Global theme", inspectorValue(root, "theme")),
-		b.section("Theme presets", inspectorValue(inspectorValue(root, "theme"), "presets")),
+		presetSection,
 		b.defaultSections(),
 		b.widgetRegion("Footer left", inspectorValue(footer, "left"), a.Config.FooterMicroWidgets.Left.asWidgets(), "micro", 0),
 		b.widgetRegion("Footer right", inspectorValue(footer, "right"), a.Config.FooterMicroWidgets.Right.asWidgets(), "micro", 0),
@@ -705,6 +750,27 @@ func (b *configInspectorBuilder) page(node *yaml.Node, page *page, index int) *c
 	return entry
 }
 
+// Associate a directive directly below a block header without projecting
+// template text or guessing ownership for includes elsewhere in the scalar.
+func (b *configInspectorBuilder) leadingBlockInclude(node *yaml.Node) int {
+	if node == nil || node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
+		return 0
+	}
+	owner := b.location(node)
+	if owner == nil || node.Line >= len(b.input.inspectorOccurrences) {
+		return 0
+	}
+	id := int(b.input.inspectorOccurrences[node.Line])
+	if id <= 1 || id > len(b.input.inspector.occurrences) {
+		return 0
+	}
+	occurrence := b.input.inspector.occurrences[id-1]
+	if occurrence.Opaque || occurrence.Parent != owner.Occurrence || occurrence.Directive != owner.Line+1 {
+		return 0
+	}
+	return id
+}
+
 func (b *configInspectorBuilder) widgetRegion(label string, node *yaml.Node, items widgets, kind string, depth int) *configInspectorNode {
 	region := b.section(label, node)
 	if b.failure.Code != "" {
@@ -753,6 +819,11 @@ func (b *configInspectorBuilder) widgetRegion(label string, node *yaml.Node, ite
 				entry.Label = inspectorLabel(title, entry.Label)
 			}
 			entry.Fields = b.widgetFields(raw, item, entry.Type, kind)
+			for _, key := range []string{"source", "template", "expanded-template"} {
+				if id := b.leadingBlockInclude(inspectorValue(raw, key)); id != 0 {
+					entry.TemplateIncludes = append(entry.TemplateIncludes, id)
+				}
+			}
 		}
 		if container, ok := item.(widgetContainer); ok {
 			childKind := "widget"

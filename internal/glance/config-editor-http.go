@@ -285,7 +285,7 @@ func (editor *configEditor) submit(active *application, request *http.Request, s
 			switch action := operations[0].selector.structure; {
 			case action == configEditTemplate:
 				status.Reason = "restricted-template"
-			case configEditIncludeAction(action):
+			case configEditIncludeAction(action) || operations[0].selector.scope == configEditRootFileScope:
 				status.Reason = "include-source"
 			}
 		}
