@@ -254,6 +254,7 @@ help:
 	@echo "  make frontend-check           Run frontend regression checks"
 	@echo "  make widget-loading-check     Check cold widget loading and late SSE delivery"
 	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
+	@echo "  make config-editor-gallery    Capture and verify a deterministic editor review gallery"
 	@echo "  make config-editor-coverage   Generate the configuration editor property inventory as JSON"
 	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
 	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
@@ -3125,6 +3126,10 @@ test-container-restart:
 config-editor-check:
 	@bash testdata/visual/run.sh config-editor
 
+.PHONY: config-editor-gallery
+config-editor-gallery:
+	@bash testdata/visual/run.sh config-editor-gallery
+
 config-editor-docker-check:
 	@bash testdata/visual/config-editor-docker.sh
 
@@ -3133,7 +3138,7 @@ frontend-audit:
 	@python3 scripts/audit_frontend.py
 
 frontend-unit:
-	@node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs
+	@node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs testdata/visual/config-editor-gallery.test.cjs
 	@echo "=== FRONTEND UNIT TESTS ==="
 	@node --test testdata/visual/search.test.mjs
 	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/reddit-auth.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs

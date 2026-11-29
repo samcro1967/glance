@@ -7,7 +7,7 @@ MODE="${1:-qa}"
 shift || true
 
 case "$MODE" in
-    config-editor)
+    config-editor|config-editor-gallery)
         RUNNER="testdata/visual/config-editor-browser.js"
         RUNNER_ARGS=()
         ACTIVITY="Configuration editor browser check"
@@ -54,7 +54,7 @@ case "$MODE" in
         ;;
     *)
         echo "ERROR: unknown visual runner mode: $MODE" >&2
-        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, qa, docs, or all" >&2
+        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-gallery, qa, docs, or all" >&2
         exit 2
         ;;
 esac
@@ -89,6 +89,15 @@ trap cleanup EXIT INT TERM
 
 cd "$ROOT"
 
+if [ "$MODE" = "config-editor-gallery" ]; then
+    export GLANCE_EDITOR_GALLERY="${GLANCE_EDITOR_GALLERY:-testdata/visual/screenshots/editor-review}"
+    export GLANCE_EDITOR_REVISION="${GLANCE_EDITOR_REVISION:-$(git rev-parse HEAD)}"
+    mkdir -p -- "$(dirname -- "$GLANCE_EDITOR_GALLERY")"
+    mkdir -- "$GLANCE_EDITOR_GALLERY"
+    export GLANCE_EDITOR_SCREENSHOTS="$GLANCE_EDITOR_GALLERY"
+    make config-editor-coverage COVERAGE_FILE="$GLANCE_EDITOR_GALLERY/properties.json"
+fi
+
 echo "=== PREPARE TEST INSTANCE ==="
 make test-instance-stop >/dev/null 2>&1 || true
 
@@ -100,11 +109,22 @@ elif [ "$MODE" = "widget-loading" ]; then
     make test-instance-start TEST_CONFIG=testdata/widget-loading.yml
 elif [ "$MODE" = "config-inspector" ]; then
     make test-instance-start TEST_CONFIG=testdata/config-inspector.yml
-elif [ "$MODE" = "config-editor" ]; then
+elif [ "$MODE" = "config-editor" ] || [ "$MODE" = "config-editor-gallery" ]; then
     fixture_dir="$(mktemp -d "$ROOT/.glance-editor-browser.XXXXXX")"
     # shellcheck source=testdata/visual/config-editor-fixture.sh
     source testdata/visual/config-editor-fixture.sh
     prepare_config_editor_fixture "$fixture_dir"
+    if [ "$MODE" = "config-editor-gallery" ]; then
+        GLANCE_EDITOR_CREATION_AUDIT_PATH="$(realpath -- "$GLANCE_EDITOR_GALLERY")/creation.json" \
+            GLANCE_EDITOR_REGISTRY_FIXTURE="$fixture_dir/config/gallery-registry.yml" \
+            make test-focused TEST_PACKAGE=./internal/glance TEST_RUN="^TestConfigEditorRegistryCreationAudit\$"
+        sed -i '/^dashboards:$/i\  $include: gallery-registry.yml' "$fixture_dir/config/glance.yml"
+        {
+            printf '  Registry:\n'
+            sed -n 's/^- name: //p' "$fixture_dir/config/gallery-registry.yml" |
+                tr 'A-Z ' 'a-z-' | sed 's/^/    - /'
+        } >> "$fixture_dir/config/glance.yml"
+    fi
     export GLANCE_EDITOR_BROWSER_RECOVERY="$fixture_dir/recovery"
     make test-instance-start TEST_CONFIG="$fixture_dir/config/glance.yml"
     RUNNER_ARGS=("$fixture_dir")

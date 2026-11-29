@@ -26,6 +26,14 @@ theme:
       light: false
     daylight:
       light: true
+      background-color: 220 20 96
+decorations:
+  enabled: false
+  theme: auto
+  schedule:
+    - theme: christmas
+      start: 12-01
+      end: 12-31
 widget-defaults:
   types:
     rss:
@@ -42,6 +50,8 @@ pages:
           $include: nested/stack.yml
 
   - name: Second fixture
+    theme:
+      density: compact
     head-widgets:
       - type: status-bar
         widgets:

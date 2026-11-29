@@ -159,3 +159,65 @@ configuration or external provider is used.
 The widget loading check also holds the calculator module pending while asserting
 that the page is visible, group tabs and the converter work, and live results arrive.
 One case rejects that module to verify failure isolation.
+
+## Configuration editor review gallery
+
+`make config-editor-check` is the fast editor browser gate. It runs the
+deterministic fixture on desktop and mobile and checks the existing writable
+and read-only workflows. Keep those assertions in that target. Use
+`make config-editor-gallery` for a larger review run. It uses the same
+runner, applies the same workflow assertions and adds a registry-derived
+fixture, viewport captures, and machine-readable evidence. Run these targets
+sequentially because they own the same local fixture port.
+
+The gallery target requires Go, Node, Playwright, and the Chromium binary used
+by the existing browser suite. Set `GLANCE_VISUAL_CHROME` if necessary. Set
+`GLANCE_EDITOR_GALLERY` to choose a new output directory. By default output
+lands in the ignored `testdata/visual/screenshots/editor-review` directory.
+The runner refuses to overwrite a previous gallery. Open its `index.html`
+locally. The gallery can be split by the named section directories, with a
+copy of the manifest to identify files in each section. Keep generated
+reports, source exports, and screenshots out of commits.
+
+- `properties.json` classifies the declared YAML schema. A supported property
+  may still lack a writable source in a particular snapshot.
+- `creation.json` compares every registered type and destination in the backend
+  audit. A candidate is validated and restored in a temporary source tree.
+  Required protected inputs are reported explicitly. Provider availability
+  is outside this offline configuration contract.
+- `manifest.json` records the source revision, fixture, viewport, theme,
+  selection, screenshot files, expected captures, missing states, and
+  intentional exclusions. Registry representatives use the same typed fields
+  as the candidate audit. A fixture that accepted a widget but cannot render
+  its editor fails the registry coverage check.
+- The gallery verifies required captures and checks screenshot file paths,
+  uniqueness, PNG image headers, and viewport dimensions. Long settings
+  have sequential viewport images, including independently scrolling panels.
+- Review the desktop dark captures across the navigation and registration
+  catalogs, the narrow and tablet layouts, and the mobile light preset.
+  The per-capture DOM checks flag horizontal overflow, small controls and
+  unresolved ARIA references as evidence for review. They are narrower than
+  Lighthouse and do not certify WCAG conformance. Use the default synthetic
+  target with `make lighthouse LIGHTHOUSE_REPORT=/tmp/glance-lighthouse-review.json`
+  to retain the full audit and report affected element selectors. The path must
+  be unused. Remove the report after reviewing it.
+
+For focused backend investigation, use `make config-editor-coverage
+COVERAGE_FILE=/tmp/glance-properties.json` and the existing focused test
+target with `TestConfigInspectorFixtureSemantics`,
+`TestConfigEditorRegistryCreationAudit`, or a relevant config edit test.
+New registered widget types enter the inventory and fixture generator
+automatically. Extend the representative required-input builder only
+when a canonical validator accepts a different documented alternative.
+Add named gallery states to the scenario inventory when adding a workflow
+capture. Add independent runtime or YAML assertions for new editing semantics.
+
+Use `make test-editor-start` and `make test-editor-acceptance` to exercise
+production-derived structure on the host with its isolated configuration
+copy. Use the configured HTTPS test endpoint and keep credentials in the
+existing local environment. If a review outside the host needs a realistic
+profile, build a sanitized copy of the YAML and include tree with synthetic
+credentials, endpoints, templates, and local assets. Preserve directory
+layout, include relationships and ordering. Review every file before
+exporting the sanitized copy. Use a dedicated test configuration and
+runtime. The deterministic gallery does not read production-derived inputs.

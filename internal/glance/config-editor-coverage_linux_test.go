@@ -810,6 +810,8 @@ func editorAuditWidgetPairs(kind string, micro bool, depth int) ([]any, string) 
 
 func TestConfigEditorRegistryCreationAudit(t *testing.T) {
 	output := os.Getenv("GLANCE_EDITOR_CREATION_AUDIT_PATH")
+	fixture := os.Getenv("GLANCE_EDITOR_REGISTRY_FIXTURE")
+	var fixturePages strings.Builder
 	const pages = "pages:\n  - name: Home\n    columns:\n      - size: full\n"
 	const head = "pages:\n  - name: Home\n    head-widgets:\n      - type: clock\n    columns:\n      - size: full\n"
 	const footer = "footer-micro-widgets:\n  left:\n    - type: clock\n      position: 1\n" + pages
@@ -888,6 +890,9 @@ func TestConfigEditorRegistryCreationAudit(t *testing.T) {
 					return
 				}
 				row.Status, row.Reason = "candidate-accepted", "synthetic representative passed canonical and source validation; provider data availability is not tested"
+				if fixture != "" && catalog.name != "footer" {
+					writeEditorRegistryPage(&fixturePages, catalog.name, kind, lines)
+				}
 				if err := os.WriteFile(root, candidate.post, 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -911,6 +916,11 @@ func TestConfigEditorRegistryCreationAudit(t *testing.T) {
 	if len(rows) != len(widgetRegistry)+2*len(microWidgetRegistry) {
 		t.Fatal("registry creation inventory is incomplete")
 	}
+	if fixture != "" {
+		if err := os.WriteFile(fixture, []byte(fixturePages.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if output == "" {
 		return
 	}
@@ -921,6 +931,23 @@ func TestConfigEditorRegistryCreationAudit(t *testing.T) {
 	if err := os.WriteFile(output, append(data, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Keep each sample on its own page so the browser can request page-scoped
+// capabilities. Each instance comes from a candidate accepted by the real editor.
+func writeEditorRegistryPage(output *strings.Builder, catalog, kind string, lines []string) {
+	output.WriteString("- name: Coverage " + catalog + " " + kind + "\n")
+	indent := "    "
+	output.WriteString("  head-widgets:\n")
+	if catalog == "status-bar" {
+		output.WriteString("    - type: status-bar\n      widgets:\n")
+		indent = "        "
+	}
+	output.WriteString(indent + "- type: " + configEditMappingKeyText(kind) + "\n")
+	for _, line := range lines {
+		output.WriteString(indent + "  " + line + "\n")
+	}
+	output.WriteString("  columns:\n    - size: full\n")
 }
 
 // Global presentation collections use the same selector and byte-splice

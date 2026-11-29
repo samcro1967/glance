@@ -85,19 +85,19 @@ async function openProperties(page, mobile, clock = false) {
     else await selectItem(page, 'Editor fixture');
 }
 
+let evidence;
 async function screenshot(page, name) {
+    if (evidence) return evidence.capture(page, name.replace(/\.png$/, ""), { walk: true });
     if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
         await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, name), fullPage: true });
     }
 }
 
-async function submitReview(page, trigger, screenshot) {
+async function submitReview(page, trigger, captureName) {
     await trigger.click();
     const review = page.getByRole('dialog', { name: 'Review changes' });
     await review.getByText('Review the affected configuration sources before applying these changes.').waitFor();
-    if (screenshot && process.env.GLANCE_EDITOR_SCREENSHOTS) {
-        await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, screenshot) });
-    }
+    if (captureName) await screenshot(page, captureName);
     const confirmation = review.getByRole('checkbox');
     if (await confirmation.count()) {
         const apply = review.getByRole('button', { name: 'Apply changes', exact: true });
@@ -199,7 +199,8 @@ async function writer(browser, directory, mobile) {
         const pagePicker = page.getByRole('combobox', { name: 'Page', exact: true });
         const navigation = page.getByRole('navigation', { name: 'Configuration navigation' });
         const pageOption = await pagePicker.inputValue();
-        assert.deepEqual(await configuration.locator('option').allTextContents(), ['Global', 'Default', 'Workbench', 'Included']);
+        assert.deepEqual(await configuration.locator('option').allTextContents(),
+            ['Global', 'Default', 'Workbench', 'Included', ...(evidence ? ['Registry'] : [])]);
         assert.deepEqual(await pagePicker.locator('option').allTextContents(), ['Editor fixture', 'Second fixture']);
         assert.equal(await navigation.getByRole('combobox').count(), 2);
         assert.equal(await page.locator('[data-inspector-layout]').count(), 0);
@@ -338,6 +339,7 @@ async function writer(browser, directory, mobile) {
             });
             await submitReview(page, apply);
             await message.filter({ hasText: 'Apply is still unresolved' }).waitFor();
+            await screenshot(page, 'apply-unresolved.png');
             await page.getByRole('button', { name: 'Check apply status', exact: true }).click();
             await status.filter({ hasText: 'Changes applied.' }).waitFor();
             await hide.waitFor();
@@ -353,6 +355,7 @@ async function writer(browser, directory, mobile) {
             await fs.writeFile(root, '# External edit\n' + rootBefore);
             await submitReview(page, apply);
             await status.filter({ hasText: 'Configuration changed' }).waitFor();
+            await screenshot(page, 'revision-conflict.png');
             assert.equal(await fs.readFile(root, 'utf8'), '# External edit\n' + rootBefore);
             const expectedLine = previous.snapshot.pages[0].source.line + 1;
             let ready = false;
@@ -441,7 +444,7 @@ async function propertyLifecycle(browser, directory) {
         await library.getByText('No matching widgets.').waitFor();
         await search.fill('clock');
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
-            await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, 'widget-library.png') });
+            await screenshot(page, 'widget-library.png');
         }
         await library.getByRole('button', { name: 'Clock', exact: true }).click();
         await library.getByRole('button', { name: 'Stage creation', exact: true }).click();
@@ -526,7 +529,7 @@ async function microWidgetLifecycle(browser, directory) {
         await selectItem(page, 'Footer left');
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
             await (await treeAdd(page, 'Footer left', 'Add micro-widget')).waitFor();
-            await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, 'mobile-empty-footer.png') });
+            await screenshot(page, 'mobile-empty-footer.png');
         }
         await chooseClock('Footer left');
         await apply();
@@ -548,7 +551,7 @@ async function microWidgetLifecycle(browser, directory) {
         await selectItem(page, 'status-bar', ['Second fixture', 'Head widgets']);
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
             await (await treeAdd(page, 'status-bar', 'Add micro-widget')).waitFor();
-            await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, 'mobile-status-bar.png') });
+            await screenshot(page, 'mobile-status-bar.png');
         }
         await (await treeAdd(page, 'status-bar', 'Add micro-widget')).tap();
         await library.getByRole('button', { name: 'Link', exact: true }).tap();
@@ -625,7 +628,7 @@ async function configurationStructure(browser, directory) {
         await creation.getByText('Optional settings', { exact: true }).click();
         await creation.getByLabel('title', { exact: true }).fill('Example: Guide');
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
-            await page.screenshot({ path: path.join(process.env.GLANCE_EDITOR_SCREENSHOTS, 'desktop-structured-creation.png') });
+            await screenshot(page, 'desktop-structured-creation.png');
         }
         await stage.click();
         await review.click();
@@ -918,6 +921,7 @@ async function includeAndTemplateLifecycle(browser, directory) {
             await stageFile(attach, 'missing-include.yml');
             await apply('Reference missing-include.yml', undefined, 'rejected');
             await page.getByText(/Include rejected.*draft is still staged/).waitFor();
+            if (!mobile) await screenshot(page, "include-rejected.png");
             assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
             await stageFile(attach, filename);
             await apply('Reference ' + filename);
@@ -1003,10 +1007,10 @@ async function globalSettingsAndFiles(browser, directory) {
         await limit.fill('11');
         await limit.press('Tab');
         const review = page.getByRole('button', { name: 'Review & apply' });
-        const apply = async () => {
+        const apply = async captureName => {
             const [response] = await Promise.all([
                 page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
-                submitReview(page, review),
+                submitReview(page, review, captureName),
             ]);
             assert.equal((await response.json()).outcome, 'activated');
             await page.getByText('Changes applied.', { exact: true }).waitFor();
@@ -1031,8 +1035,22 @@ async function globalSettingsAndFiles(browser, directory) {
         await summary.click();
         assert.equal(await summary.locator('..').getByRole('button', { name: 'pages/news.yml', exact: true }).count(), 23);
         assert.equal(await summary.locator('..').getByRole('button', { name: /Included news.*Monitor / }).count(), 23);
+        await screenshot(page, "shared-template-references.png");
         const rootSection = files.locator('section.inspector-file-section');
         const newsRow = rootSection.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'pages/news.yml', exact: true }) });
+        if (evidence) {
+            for (const [trigger, heading, file] of [
+                [rootSection, "Add existing page file", "root-include-attach.png"],
+                [newsRow, "Change target", "root-include-replace.png"],
+            ]) {
+                await trigger.getByRole("button", { name: heading, exact: true }).click();
+                const form = page.getByRole("dialog", { name: heading, exact: true });
+                await form.getByLabel("filename (required)", { exact: true }).waitFor();
+                await screenshot(page, file);
+                await page.keyboard.press("Escape");
+                await form.waitFor({ state: "hidden" });
+            }
+        }
         await newsRow.getByRole('button', { name: 'Move down', exact: true }).click();
         await apply();
         const movedOrder = order.replace('news.yml', 'SWAP').replace('status.yml', 'news.yml').replace('SWAP', 'status.yml');
@@ -1041,6 +1059,7 @@ async function globalSettingsAndFiles(browser, directory) {
 
         await rootSection.getByRole('button', { name: 'Create new page file', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'Create new page file' });
+        await screenshot(page, "root-include-create.png");
         await dialog.getByLabel('name (required)', { exact: true }).fill('Files acceptance');
         await dialog.getByLabel('filename (required)', { exact: true }).fill('pages/files-acceptance.yml');
         await dialog.getByRole('button', { name: 'Stage creation' }).click();
@@ -1051,7 +1070,7 @@ async function globalSettingsAndFiles(browser, directory) {
         assert.match(await fs.readFile(root, 'utf8'), /\$include: pages\/files-acceptance\.yml/);
         const createdRow = rootSection.getByRole('listitem').filter({ has: page.getByRole('button', { name: created, exact: true }) });
         await createdRow.getByRole('button', { name: 'Remove reference', exact: true }).click();
-        await apply();
+        await apply('root-include-detach-review.png');
         assert.equal(await fs.readFile(root, 'utf8'), moved);
         assert.equal(await fs.readFile(path.join(config, created), 'utf8'), body);
         await page.setViewportSize({ width: 390, height: 844 });
@@ -1066,12 +1085,140 @@ async function globalSettingsAndFiles(browser, directory) {
     console.log('Global defaults, presets, footer Add, and root page files passed browser acceptance.');
 }
 
+
+async function exploreEditorGallery(browser, directory, evidence) {
+    const creation = JSON.parse(await fs.readFile(path.join(directory, 'creation.json')));
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 980 } });
+    try {
+        await signIn(context, 'fixture-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace + '?dashboard=global');
+        const mode = page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ });
+        await mode.waitFor();
+        const settings = page.locator('[data-inspector-properties]');
+        const picker = page.getByRole('combobox', { name: 'Configuration', exact: true });
+        const tabs = page.getByRole('combobox', { name: 'Page', exact: true });
+        const tree = page.locator('[data-inspector-outline]');
+        const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        const capturedTypes = new Set();
+        const visit = async (prefix, global) => {
+            while (await tree.locator('[aria-expanded="false"] [data-tree-toggle]').count()) {
+                await tree.locator('[aria-expanded="false"] [data-tree-toggle]').first().click();
+            }
+            const rows = await tree.locator('[data-tree-key]').evaluateAll(nodes => nodes.map(node => ({
+                key: node.dataset.treeKey, label: node.getAttribute('aria-label'),
+                type: node.querySelector('.inspector-tree-type')?.textContent,
+            })));
+            if (global) {
+                const expected = ["Global theme", "Theme presets", "evening", "daylight", "Widget defaults",
+                    "Global defaults", "Branding", "Decorations", "Files & includes", "Footer", "Footer left", "Footer right",
+                    ...creation.filter(item => item.Catalog === "widget").map(item => item.Type + " defaults")];
+                const labels = new Set(rows.map(row => row.label));
+                assert.deepEqual(expected.filter(label => !labels.has(label)), [], "Missing global editor sections");
+            }
+            for (const row of rows) {
+                const registered = row.type || creation.find(item => item.Type === row.label)?.Type;
+                const type = registered || row.label;
+                const catalog = prefix.startsWith("dashboard-registry") &&
+                    rows.some(item => item.label.startsWith("Coverage status-bar ")) ? "micro" : "widget";
+                if (prefix.startsWith("dashboard-registry") && !registered) continue;
+                const identity = catalog + ":" + type;
+                if (registered && capturedTypes.has(identity)) continue;
+                if (registered) capturedTypes.add(identity);
+                const id = prefix + '-' + slug(row.label) + '-' + slug(row.key);
+                let section = global ? 'Global settings' : 'Pages';
+                if (global && /theme|evening|daylight/i.test(row.label)) section = 'Themes';
+                if (global && /defaults/i.test(row.label)) section = 'Widget defaults';
+                if (global && row.label === 'Files & includes') section = 'Files and includes';
+                if (row.key === 'dashboard') section = 'Dashboards';
+                if (/^Column /.test(row.label)) section = 'Columns';
+                if (registered) section = 'Widgets';
+                evidence.expect(id, section);
+                await tree.locator('[data-tree-key="' + row.key + '"] > .inspector-tree-line .inspector-tree-label').click();
+                const more = settings.locator('summary').filter({ hasText: /^Show all settings/ }).first();
+                if (await more.isVisible()) await more.click();
+                await evidence.capture(page, id, { walk: true, type, ...(registered ? { catalog } : {}) });
+            }
+        };
+        const capture = async (id, section, metadata) => {
+            evidence.expect(id, section);
+            await evidence.capture(page, id, metadata);
+        };
+        await capture('workspace-initial', 'Pages');
+        await visit("global", true);
+        await selectItem(page, "Global theme");
+        await settings.getByText("Advanced source information", { exact: true }).click();
+        await capture("advanced-source-information", "Restrictions and errors", { walk: true });
+        const defaultOptions = await picker.locator('option').evaluateAll(options =>
+            options.filter(option => option.value !== 'global').map(option => ({ label: option.label, value: option.value })));
+        for (const dashboard of defaultOptions) {
+            await selectEditorContext(page, picker, dashboard.value);
+            for (const value of await tabs.locator('option').evaluateAll(options => options.map(option => option.value))) {
+                await selectEditorContext(page, tabs, value);
+                await visit('dashboard-' + slug(dashboard.label) + '-page-' + value, false);
+            }
+        }
+        for (const row of creation.filter(row => row.Catalog !== "footer")) {
+            const catalog = row.Catalog === "widget" ? "widget" : "micro";
+            if (!capturedTypes.has(catalog + ":" + row.Type)) {
+                assert.notEqual(row.Status, "candidate-accepted", "Accepted registry fixture not rendered: " + catalog + "/" + row.Type);
+                evidence.exclude("settings-" + catalog + "-" + row.Type, row.Status + ": " + row.Reason);
+            }
+        }
+        await selectEditorContext(page, picker, { label: 'Default' });
+        await selectEditorContext(page, tabs, { label: 'Second fixture' });
+        const catalogs = [
+            ['widget', 'Head widgets', 'Add widget', 'Widget library'],
+            ['status-bar', 'status-bar', 'Add micro-widget', 'Micro-widget library'],
+        ];
+        for (const [catalog, row, add, dialogName] of catalogs) {
+            if (catalog === 'status-bar') await selectItem(page, 'status-bar', ['Second fixture', 'Head widgets']);
+            const trigger = await treeAdd(page, row, add);
+            await trigger.click();
+            const library = page.getByRole('dialog', { name: dialogName });
+            for (const type of creation.filter(type => type.Catalog === catalog)) {
+                const id = catalog + '-creation-' + type.Type;
+                const title = type.Type.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
+                const button = library.getByRole('button', { name: title, exact: true });
+                if (!await button.count()) {
+                    evidence.exclude(id, 'This fixture destination did not advertise the registered type. The backend creation audit records candidate coverage.');
+                    continue;
+                }
+                evidence.expect(id, 'Creation forms');
+                await button.click();
+                const optional = library.getByText('Optional settings', { exact: true });
+                if (await optional.count() === 1) await optional.click();
+                await evidence.capture(page, id, { walk: true, type: type.Type, catalog });
+                await library.getByRole('button', { name: 'Back to types', exact: true }).click();
+            }
+            await page.keyboard.press('Escape');
+            await library.waitFor({ state: 'hidden' });
+        }
+        await page.setViewportSize({ width: 820, height: 1040 });
+        await selectItem(page, 'Second fixture');
+        await capture('tablet-page-settings', 'Responsive layouts', { walk: true });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await selectItem(page, 'Second fixture');
+        await capture("mobile-page-settings", "Responsive layouts", { walk: true });
+        await context.addCookies([{ name: "theme", value: "daylight", url: base }]);
+        await page.goto(base + workspace + "?dashboard=global");
+        await mode.waitFor();
+        await selectItem(page, "Global theme");
+        assert.equal(await page.locator('meta[name="color-scheme"]').getAttribute("content"), "light");
+        await capture("mobile-light-global-theme", "Responsive layouts", { walk: true });
+    } finally {
+        await context.close();
+    }
+}
+
 async function main() {
     if (process.argv[2] === '--production-derived') {
         await require('./config-editor-acceptance.js').run({ chromium, signIn, openManagement, submitReview });
         return;
     }
     const directory = process.argv[2];
+    const galleryPath = process.env.GLANCE_EDITOR_GALLERY;
+    if (galleryPath) evidence = require("./config-editor-gallery.js").gallery(galleryPath, process.env.GLANCE_EDITOR_REVISION);
     const proxy = process.argv.includes('--external-proxy') ? undefined : await startProxy(directory);
     let browser;
     try {
@@ -1109,6 +1256,7 @@ async function main() {
             }
             return;
         }
+        if (evidence) await exploreEditorGallery(browser, galleryPath, evidence);
         await writer(browser, directory, false);
         await writer(browser, directory, true);
         await propertyLifecycle(browser, directory);
@@ -1131,12 +1279,16 @@ async function main() {
             assert.equal(await page.locator('[data-config-editor]').count(), 0);
             assert.equal(await page.getByRole('checkbox').count(), 0);
             assert.equal(await page.getByRole('combobox', { name: 'Width', exact: true }).count(), 0);
+            await screenshot(page, "inspector-read-only.png");
             assert.equal((await reader.request.get(base + snapshot)).status(), 200);
             assert.equal((await reader.request.get(base + '/api/config-inspector/editor')).status(), 403);
         } finally {
             await reader.close();
         }
         console.log('Read-only inspector behavior passed.');
+    } catch (error) {
+        if (evidence) await evidence.finish().catch(reportError => console.error(reportError));
+        throw error;
     } finally {
         if (browser) await browser.close();
         if (proxy) {
@@ -1144,6 +1296,7 @@ async function main() {
             await new Promise(resolve => proxy.close(resolve));
         }
     }
+    if (evidence) assert.deepEqual(await evidence.finish(), [], "Missing required gallery captures");
 }
 
 main().catch(error => {
