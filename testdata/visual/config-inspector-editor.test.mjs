@@ -406,6 +406,20 @@ test('only the matching revision enables controls and discard releases a multi-f
     assert.equal(find('apply').disabled, true);
 });
 
+test('an expired session clears stale handles and discloses the discarded draft', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { editor, find, input } = component(t, [() => capability()]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const center = input('page.0', 'center-vertically');
+    center.checked = true;
+    center.dispatch('change');
+    assert.equal(find('apply').disabled, false);
+    t.mock.timers.tick(60_000);
+    assert.match(find('edit-status').textContent, /edit session expired.*Staged changes were discarded/);
+    assert.equal(find('refresh').disabled, false);
+    assert.equal(input('page.0', 'center-vertically'), undefined);
+});
+
 test('a lost apply response polls the same transaction and reselects only the accepted revision', async t => {
     let requestId;
     const { editor, find, input, reloads } = component(t, [
@@ -660,8 +674,7 @@ test('review names both sources and submits their changes in one transaction', a
         control.dispatch('change');
     }
     await find('apply').dispatch('click');
-    assert.deepEqual(find('review-list').children.map(row => row.children.at(-1).children.at(-1).textContent),
-        ['Source 1', 'Source 2']);
+    assert.deepEqual(find('review-list').children.map(row => row.children.at(-1).textContent), ['Affected source: Configuration file', 'Affected source: Configuration file']);
     await find('review-submit').dispatch('click');
     assert.deepEqual(reloads, [{ preserveRevision: 'accepted', message: 'Changes applied.' }]);
 });

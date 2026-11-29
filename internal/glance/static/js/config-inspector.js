@@ -223,7 +223,12 @@ function treeIcon(entry) {
     return node.kind === 'page' ? '▣' : '◇';
 }
 
+let treeMatches;
+const treeSearch = find('tree-search');
+
 function appendTreeBranch(container, entry, level) {
+    if (treeMatches && !treeMatches.has(entry.key)) return;
+    const children = treeMatches ? entry.children.filter(child => treeMatches.has(child.key)) : entry.children;
     const row = element('div', undefined, 'inspector-tree-row');
     row.dataset.treeKey = entry.key;
     row.setAttribute('role', 'treeitem');
@@ -232,10 +237,10 @@ function appendTreeBranch(container, entry, level) {
     row.setAttribute('aria-selected', String(entry.key === selection));
     row.tabIndex = entry.key === treeFocus ? 0 : -1;
     row.style.setProperty('--tree-level', level - 1);
-    const open = expanded.has(entry.key);
-    if (entry.children.length) row.setAttribute('aria-expanded', String(open));
-    const toggle = element('span', entry.children.length ? (open ? '▾' : '▸') : '', 'inspector-tree-toggle');
-    if (entry.children.length) toggle.dataset.treeToggle = '';
+    const open = treeMatches !== undefined || expanded.has(entry.key);
+    if (children.length) row.setAttribute('aria-expanded', String(open));
+    const toggle = element('span', children.length ? (open ? '▾' : '▸') : '', 'inspector-tree-toggle');
+    if (children.length && !treeMatches) toggle.dataset.treeToggle = '';
     toggle.setAttribute('aria-hidden', 'true');
     const icon = element('span', treeIcon(entry), 'inspector-icon');
     icon.setAttribute('aria-hidden', 'true');
@@ -268,10 +273,10 @@ function appendTreeBranch(container, entry, level) {
     }
     row.append(line);
     container.append(row);
-    if (open && entry.children.length) {
+    if (open && children.length) {
         const group = element('div');
         group.setAttribute('role', 'group');
-        for (const child of entry.children) appendTreeBranch(group, child, level + 1);
+        for (const child of children) appendTreeBranch(group, child, level + 1);
         row.append(group);
     }
 }
@@ -286,28 +291,25 @@ function syncGlobalSections() {
             child.settingPrefix ||= child.node.settingPrefix || (child.node.label === 'Global defaults' ?
                 'widget-defaults.global.' : type ? 'widget-defaults.types.' + type + '.' : '');
         }
-        const existing = new Set(entry.children.map(child => child.settingPrefix));
-        for (const field of editor.alternateFields(entry.key)) {
-            const prefix = globalSettingSection(field.property);
-            if (!prefix || existing.has(prefix)) continue;
-            const name = prefix.slice(0, -1).split('.').at(-1);
-            const label = defaults ? name + ' defaults' : name;
-            const child = indexEntry({ kind: 'section', label }, entry.key + '.' + name, entry);
-            child.settingPrefix = prefix;
-            entry.children.push(child);
-            existing.add(prefix);
-        }
+
     }
 }
 
 function renderSectionIndex(entry, searchLabel) {
+    const { children } = entry;
+    if (!children.length) {
+        const text = entry.node.scope?.startsWith('footer-') ? 'No micro-widgets have been added here.' :
+            entry.node.scope === 'theme-presets' ? 'No theme presets are configured.' : 'No entries are configured.';
+        properties.append(element('p', text, 'inspector-muted'));
+        return;
+    }
     const search = element('input', undefined, 'inspector-settings-filter');
     search.type = 'search';
     search.placeholder = searchLabel;
     search.setAttribute('aria-label', searchLabel);
     const list = element('ul', undefined, 'inspector-reference-list');
     const empty = element('p', 'No matching sections.', 'inspector-muted');
-    for (const child of entry.children) {
+    for (const child of children) {
         const row = element('li');
         const button = layoutButton(child);
         delete button.dataset.layoutKey;
@@ -327,6 +329,14 @@ function renderSectionIndex(entry, searchLabel) {
 
 function renderTree(focus = false) {
     if (editing) syncGlobalSections();
+    const query = treeSearch?.value.trim().toLowerCase();
+    treeMatches = query ? new Set() : undefined;
+    if (query) {
+        for (const entry of entries.values()) {
+            if (![entry.node.label, entry.node.type].some(value => value?.toLowerCase().includes(query))) continue;
+            for (let match = entry; match; match = match.parent) treeMatches.add(match.key);
+        }
+    }
     const tree = element('div');
     tree.setAttribute('role', 'tree');
     tree.setAttribute('aria-label', 'Configuration structure');
@@ -344,6 +354,7 @@ function renderTree(focus = false) {
     }
     if (global.children.length > (editing ? 0 : 1)) tree.append(global);
     outline.replaceChildren(tree);
+    if (treeMatches?.size === 0) outline.append(element('p', 'No items match your search.', 'inspector-muted'));
     if (!outline.querySelector('[tabindex="0"]')) {
         const row = outline.querySelector('[data-tree-key]');
         if (row) {
@@ -401,6 +412,8 @@ function selectEntry(key, origin) {
     }
 }
 
+treeSearch?.addEventListener('input', () => renderTree());
+
 outline.addEventListener('click', event => {
     if (event.target.closest('.inspector-tree-add')) return;
     const row = event.target.closest('.inspector-tree-line')?.parentElement;
@@ -423,11 +436,11 @@ outline.addEventListener('keydown', event => {
         case 'Home': target = rows[0]; break;
         case 'End': target = rows.at(-1); break;
         case 'ArrowRight':
-            if (entry.children.length && !expanded.has(entry.key)) toggleTree(entry);
+            if (!treeMatches && entry.children.length && !expanded.has(entry.key)) toggleTree(entry);
             else if (entry.children.length) target = rows[i + 1];
             break;
         case 'ArrowLeft':
-            if (expanded.has(entry.key) && entry.children.length) toggleTree(entry);
+            if (!treeMatches && expanded.has(entry.key) && entry.children.length) toggleTree(entry);
             else if (entry.parent) target = rows.find(candidate => candidate.dataset.treeKey === entry.parent.key);
             break;
         case 'Enter':
@@ -441,10 +454,9 @@ outline.addEventListener('keydown', event => {
 function locationLabel(source) {
     if (!source) return 'Source unavailable';
     const occurrence = sources.get(source.occurrence);
-    const definition = occurrence?.definition;
-    const reuse = sourceUses.get(definition) ?? 0;
-    return 'Source ' + source.occurrence + ', line ' + source.line +
-        (definition ? ' · Definition ' + definition : '') + (reuse > 1 ? ' · ' + reuse + ' occurrences' : '');
+    if (!occurrence?.name) return occurrence?.opaque ? 'Protected source' : 'Source unavailable';
+    const reuse = sourceUses.get(occurrence.definition) ?? 0;
+    return occurrence.name + ' · Line ' + source.line + (reuse > 1 ? ' · Shared by ' + reuse + ' references' : '');
 }
 
 function property(list, label, value, note, control) {
@@ -475,7 +487,7 @@ function renderProperties(entry) {
     heading.textContent = entry?.node.label ?? 'Selection';
     properties.replaceChildren();
     if (!entry) return;
-    const { node, children } = entry;
+    const { node } = entry;
     const kind = isColumn(node) ? 'Column' : kindLabels[node.kind];
     const type = node.type ? kind + ' · ' + node.type : kind;
     const inspection = element('div');
@@ -490,9 +502,7 @@ function renderProperties(entry) {
     }
     const width = isColumn(node) ? columnWidth(node.label) : undefined;
     if (width) property(summary, 'Column size', width);
-    if (children.length) property(summary, node.kind === 'page' ? 'Regions' : 'Direct children', String(children.length));
     if (node.source || node.reason) property(summary, 'Source', locationLabel(node.source), node.reason);
-    if (node.kind === 'sources') property(summary, 'Occurrences', String(view.sources.length));
     if (node.kind === 'diagnostics') property(summary, 'Messages', String(view.diagnostics?.length ?? 0));
     if (node.kind === 'schema') property(summary, 'Widget types', String(view.schema.length));
     if (summary.childElementCount) inspection.append(summary);
@@ -528,26 +538,37 @@ function renderProperties(entry) {
     }
 
     const sectionIndex = ['widget-defaults', 'theme-presets'].includes(node.scope);
+    const pageTheme = node.scope === 'page-theme';
+    if (pageTheme) {
+        entry.settingPrefix = 'theme.';
+        entry.controlKey = entry.key;
+    }
     const footerSide = ['footer-left', 'footer-right'].includes(node.scope);
-    const controlKey = entry.settingPrefix ? entry.parent.key : entry.controlKey ?? entry.key;
+    const controlKey = entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key);
     const eligible = editor.alternateFields(controlKey).filter(field => entry.settingPrefix ?
         field.property.startsWith(entry.settingPrefix) : !sectionIndex || !globalSettingSection(field.property));
     const fileActions = eligible.filter(field => field.property.endsWith('-include') &&
         !(node.kind === 'page' && isPageManagement(field)));
-    const actions = eligible.filter(field => isStructuralField(field) && !field.property.endsWith('-include') && !field.property.includes('.') &&
+    const actions = eligible.filter(field => isStructuralField(field) && !field.property.endsWith('-include') &&
+        (!field.property.includes('.') || field.property.endsWith('.add-named-entry') && sectionIndex ||
+            field.property.endsWith('.remove-named-entry') && entry.settingPrefix ||
+            field.property === 'theme.remove-page-theme') &&
         field.property !== 'add-widget-after' && (field.property !== 'append-widget' || footerSide) && !(entry.node.kind === 'page' && isPageManagement(field)));
     const toolbar = element('div', undefined, 'inspector-edit-property inspector-selection-actions');
     toolbar.setAttribute('role', 'group');
     toolbar.setAttribute('aria-label', 'Actions for ' + node.label);
     for (const field of actions) {
-        toolbar.append(editor.control(entry.key, actionLabel(field, entry), field.property, element, node.label, true));
+        toolbar.append(editor.control(controlKey, actionLabel(field, entry), field.property, element, node.label, false));
     }
     if (toolbar.childElementCount) properties.append(toolbar);
     if (sectionIndex) renderSectionIndex(entry, node.scope === 'widget-defaults' ? 'Find widget defaults' : 'Find a theme preset');
+    if (pageTheme) properties.append(element('p', 'Unset settings inherit the active theme.', 'inspector-muted'));
+    if (node.scope === 'server-summary') properties.append(element('p',
+        'Server and authentication settings are managed outside the editor.', 'inspector-muted'));
     if (footerSide || node.scope === 'footer') renderSectionIndex(entry, 'Find a footer item');
 
     const templates = eligible.filter(field => field.kind === 'template');
-    const settings = eligible.filter(field => field.kind !== 'template' && !field.property.endsWith('-include') &&
+    const settings = eligible.filter(field => !actions.includes(field) && field.kind !== 'template' && !field.property.endsWith('-include') &&
         (!isStructuralField(field) || field.property.includes('.')));
     const display = settingsCollections(settings);
     const visible = display.fields.filter(field => isStructuralField(field) || field.state !== 'default' ||
@@ -567,6 +588,7 @@ function renderProperties(entry) {
     }
     const file = sources.get(node.source?.occurrence);
     const pageSource = ['page', 'widget', 'micro'].includes(node.kind) && file?.name;
+    if (!pageSource && file?.name) properties.append(element('p', locationLabel(node.source), 'inspector-object-source'));
     if (fileActions.length || templates.length || pageSource) {
         const section = element('section', undefined, 'inspector-settings-group inspector-file-section');
         section.append(element('h4', 'File location'));
@@ -607,7 +629,8 @@ function renderProperties(entry) {
     if (additional.length) {
         const more = element('details', undefined, 'inspector-more-settings');
         more.open = openSettings.has(entry.key);
-        more.append(element('summary', 'Show all settings (' + additional.length + ' more)'));
+        const themeSettings = pageTheme || entry.node.scope === 'theme' || entry.settingPrefix?.startsWith('theme.presets.');
+        more.append(element('summary', themeSettings ? 'Additional theme settings' : 'Show all settings (' + additional.length + ' more)'));
         const filter = element('input', undefined, 'inspector-settings-filter');
         filter.type = 'search';
         filter.placeholder = 'Find an optional setting';
@@ -648,9 +671,8 @@ function renderProperties(entry) {
     if (!sectionIndex && !footerSide && node.scope !== 'footer' &&
         !toolbar.childElementCount && !settings.length && !templates.length && !fileActions.length && node.kind !== 'dashboard') {
         let explanation = 'No editable settings or actions for this item.';
-        if (node.kind === 'sources') explanation = 'Source relationships are available under Advanced source information.';
-        else if (editor.enumerationIncomplete()) explanation = 'No settings were listed for this item. Its capabilities may not have been checked.';
-        else if (node.reason || projectedFields.some(field => field.state === 'source ambiguous')) {
+        if (editor.enumerationIncomplete()) explanation = 'No settings were listed for this item. Its capabilities may not have been checked.';
+        else if ((node.reason && node.reason !== 'No direct source definition') || projectedFields.some(field => field.state === 'source ambiguous')) {
             explanation = 'This item is read only because its source or property type could not be verified for editing.';
         }
         properties.append(element('p', explanation, 'inspector-muted'));
@@ -681,9 +703,6 @@ function renderProperties(entry) {
         properties.append(element('p', 'Template authoring requires the operator’s restricted template policy and a verified literal source. Status bar Custom API uses its fixed JSON format.', 'inspector-muted'));
     }
 
-    const details = element('details', undefined, 'inspector-container inspector-source-details');
-    details.append(element('summary', 'Advanced source information'), inspection);
-    properties.append(details);
     editor.update?.();
 }
 
@@ -695,7 +714,7 @@ function renderSettings(container, entry, settings, item) {
         return index < 0 ? collectionFieldOrder.length : index;
     };
     const prefix = item ? item.path + '.' : entry.settingPrefix ?? '';
-    const themed = entry.node.scope === 'theme' || prefix.startsWith('theme.presets.');
+    const themed = ['theme', 'page-theme'].includes(entry.node.scope) || prefix.startsWith('theme.presets.');
     const groupFields = themed ? settings.map(field => {
         const path = field.property.slice((prefix || 'theme.').length);
         return !path.includes('.') && !field.group && !isStructuralField(field) ?
@@ -713,13 +732,13 @@ function renderSettings(container, entry, settings, item) {
                 const action = field.property.endsWith('.append-collection') ? 'Add item' :
                     field.property.endsWith('-include') ? actionLabel(field, entry) : label;
                 const actionName = item ? action + ' · ' + item.label : group && !field.property.endsWith('-include') ? group + ' · ' + action : action;
-                itemActions.append(editor.control(entry.settingPrefix ? entry.parent.key : entry.controlKey ?? entry.key, actionName, field.property, element, item?.context ?? entry.node.label, !item));
+                itemActions.append(editor.control(entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key), actionName, field.property, element, item?.context ?? entry.node.label, !item));
                 continue;
             }
             const inherited = entry.node.fields?.some(item => item.name === field.property && item.state === 'inherited');
-            const defaultNote = inherited ? 'Inherited' : field.kind !== 'boolean' && 'Default';
+            const defaultNote = inherited || entry.node.scope === 'page-theme' ? 'Inherited' : field.kind !== 'boolean' && 'Default';
             const note = [field.help, field.kind === 'template' && field.options?.join(', '), field.state === 'default' && defaultNote].filter(Boolean).join(' · ');
-            property(fields, label, '', note, editor.control(entry.settingPrefix ? entry.parent.key : entry.controlKey ?? entry.key, label, field.property, element, item?.context ?? entry.node.label));
+            property(fields, label, '', note, editor.control(entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key), label, field.property, element, item?.context ?? entry.node.label));
             fields.lastElementChild.dataset.settingKind = field.kind;
         }
         if (fields.childElementCount) section.append(fields);
@@ -866,6 +885,10 @@ function actionLabel(field, entry) {
         'inline-include': 'Inline and keep include file',
     }[includeAction];
     if (includeLabel) return destination ? fieldLabel(destination) + ' · ' + includeLabel : includeLabel;
+    if (field.property === 'widget-defaults.types.add-named-entry') return 'Add widget defaults';
+    if (field.property.startsWith('widget-defaults.types.') && field.property.endsWith('.remove-named-entry')) return 'Remove widget defaults';
+    if (field.property === 'theme.presets.add-named-entry') return 'Add theme preset';
+    if (field.property === 'theme.remove-page-theme') return 'Remove page theme override';
     if (field.property === 'create-page') return 'Add page';
     if (field.property === 'create-dashboard') return 'Add dashboard';
     if (field.property === 'move-dashboard-up') return 'Move dashboard up';
@@ -1094,9 +1117,7 @@ function fileBrowser() {
                         row.append(navigationButton(title, () => visitSourceItem(usage)));
                     } else row.append(element('span', title + ' · Assign to a dashboard to edit'));
                 }
-                const advanced = element('details');
-                advanced.append(element('summary', 'Advanced'), element('small', 'Line ' + source.directiveLine));
-                row.append(advanced);
+                if (source.directiveLine) row.append(element('small', 'Line ' + source.directiveLine));
                 references.append(row);
             }
             body.append(references);
@@ -1135,11 +1156,12 @@ function fileBrowser() {
 function sourceList() {
     const list = element('ul', undefined, 'inspector-reference-list');
     for (const item of view.sources) {
-        const label = 'Source ' + item.id;
-        const relation = item.parent ? 'Included by source ' + item.parent + ', line ' + item.directiveLine : 'Root occurrence';
-        const state = item.opaque ? 'Protected' : 'Definition ' + item.definition;
+        const label = item.name ?? 'Protected source';
+        const parent = sources.get(item.parent);
+        const relation = parent ? 'Included by ' + (parent.name ?? 'a protected file') + ' · Line ' + item.directiveLine : 'Root configuration';
+        const count = sourceUses.get(item.definition) ?? 0;
         const row = element('li');
-        row.append(element('strong', label), element('small', relation + ' · ' + state));
+        row.append(element('strong', label), element('small', relation + (count > 1 ? ' · ' + count + ' references' : '')));
         list.append(row);
     }
     return list;

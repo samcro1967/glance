@@ -535,6 +535,11 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 	view.Global[5].Scope = "branding"
 	view.Global[6].Scope = "decorations"
 	view.Global[7].Scope = "footer-micro-widgets"
+	server := inspectorValue(root, "server")
+	serverInfo := b.section("Server", server)
+	serverInfo.Fields = b.configuredFields(server, map[string]string{"proxied": "boolean"})
+	serverInfo.Scope = "server-summary"
+	view.Global = append(view.Global, serverInfo)
 	view.Diagnostics = b.diagnostics()
 	diagnostic.ProjectionEntries = configInspectorMaxNodes - b.remaining
 	if b.failure.Code != "" {
@@ -744,9 +749,9 @@ func (b *configInspectorBuilder) page(node *yaml.Node, page *page, index int) *c
 		entry.Children = append(entry.Children, b.widgetRegion(label, inspectorValue(rawColumn, "widgets"), column.Widgets, "widget", 0))
 	}
 	entry.Children = append(entry.Children, b.widgetRegion("Bottom widgets", inspectorValue(node, "bottom-widgets"), page.BottomWidgets, "widget", 0))
-	if theme := inspectorValue(node, "theme"); theme != nil {
-		entry.Children = append(entry.Children, b.section("Page theme override", theme))
-	}
+	theme := b.section("Page theme override", inspectorValue(node, "theme"))
+	theme.Scope = "page-theme"
+	entry.Children = append(entry.Children, theme)
 	return entry
 }
 

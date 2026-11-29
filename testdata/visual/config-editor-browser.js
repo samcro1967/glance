@@ -145,6 +145,14 @@ async function writer(browser, directory, mobile) {
                 : page.getByRole("button", { name: "Switch dashboard", exact: true }).press("Enter"),
         ]);
         assert.ok((await refreshedCapability.json()).writable > 0);
+        if (mobile) {
+            const theme = page.getByRole('button', { name: 'Change theme', exact: true });
+            assert.equal(await theme.getAttribute('tabindex'), '0');
+            await theme.press('Enter');
+            await theme.and(page.locator('[aria-expanded="true"]')).waitFor();
+            await page.keyboard.press('Escape');
+            await theme.and(page.locator('[aria-expanded="false"]')).waitFor();
+        }
         const menu = mobile ? page.locator('.mobile-navigation-actions')
             : page.locator('.dashboard-switcher-menu').filter({ visible: true });
         assert.equal(await menu.getByRole('link', { name: 'Edit config', exact: true }).count(), 1);
@@ -183,7 +191,6 @@ async function writer(browser, directory, mobile) {
             throw error;
         }
         const settings = page.locator('[data-inspector-properties]');
-        const source = settings.getByText('Advanced source information', { exact: true });
         const name = settings.locator('dt').filter({ hasText: /^Name$/ });
         assert.equal(await settings.getByRole('heading', { name: 'Layout', exact: true }).isVisible(), true);
         const more = settings.getByText(/Show all settings/);
@@ -192,9 +199,8 @@ async function writer(browser, directory, mobile) {
         assert.equal(await settings.getByRole('heading', { name: 'Navigation', exact: true }).isVisible(), true);
         await more.click();
         assert.equal(await name.isVisible(), false);
-        await source.click();
-        assert.equal(await name.isVisible(), true);
-        await source.click();
+        assert.equal(await page.getByText('Advanced source information', { exact: true }).count(), 0);
+        assert.equal(await settings.getByRole('button', { name: 'glance.yml', exact: true }).count(), 1);
         const configuration = page.getByRole('combobox', { name: 'Configuration', exact: true });
         const pagePicker = page.getByRole('combobox', { name: 'Page', exact: true });
         const navigation = page.getByRole('navigation', { name: 'Configuration navigation' });
@@ -202,13 +208,13 @@ async function writer(browser, directory, mobile) {
         assert.deepEqual(await configuration.locator('option').allTextContents(),
             ['Global', 'Default', 'Workbench', 'Included', ...(evidence ? ['Registry'] : [])]);
         assert.deepEqual(await pagePicker.locator('option').allTextContents(), ['Editor fixture', 'Second fixture']);
-        assert.equal(await navigation.getByRole('combobox').count(), 2);
+        assert.equal(await navigation.getByRole('combobox').count(), mobile ? 2 : 3);
         assert.equal(await page.locator('[data-inspector-layout]').count(), 0);
         await selectEditorContext(page, configuration, { label: 'Workbench' });
         assert.deepEqual(await pagePicker.locator('option').allTextContents(), ['Second fixture']);
         await selectEditorContext(page, configuration, 'global');
         assert.equal(await pagePicker.isVisible(), false);
-        assert.equal(await navigation.getByRole('combobox').count(), 1);
+        assert.equal(await navigation.getByRole('combobox').count(), mobile ? 1 : 2);
         const tree = page.getByRole('tree', { name: 'Configuration structure' });
         assert.equal(await tree.getByRole('treeitem', { name: 'Editor fixture', exact: true }).count(), 0);
         assert.equal(await tree.getByRole('treeitem', { name: 'Configuration diagnostics', exact: true }).count(), 0);
@@ -1020,10 +1026,51 @@ async function globalSettingsAndFiles(browser, directory) {
         assert.equal(await limit.inputValue(), '11');
         assert.equal(await fs.readFile(root, 'utf8'), withIncludes.replace('limit: 10', 'limit: 11'));
 
+        const beforeDefaults = await fs.readFile(root, 'utf8');
+        await selectItem(page, 'Widget defaults');
+        assert.equal(await page.getByRole('button', { name: 'clock defaults', exact: true }).count(), 0);
+        await page.getByRole('button', { name: 'Add widget defaults', exact: true }).click();
+        const defaults = page.getByRole('dialog', { name: 'Add widget defaults', exact: true });
+        assert.equal(await defaults.getByRole('button', { name: 'Rss', exact: true }).count(), 0);
+        await defaults.getByRole('searchbox', { name: 'Find a widget type' }).fill('clock');
+        await defaults.getByRole('button', { name: 'Clock', exact: true }).click();
+        await defaults.getByText('Optional settings', { exact: true }).click();
+        const create = defaults.getByRole('button', { name: 'Stage creation', exact: true });
+        assert.equal(await create.isDisabled(), true);
+        await defaults.getByRole('combobox', { name: 'hide header', exact: true }).selectOption('false');
+        await create.click();
+        await apply();
+        await selectItem(page, 'clock defaults', ['Widget defaults']);
+        assert.equal(await page.getByRole('checkbox', { name: 'Hide header', exact: true }).isChecked(), false);
+        assert.match(await fs.readFile(root, 'utf8'), /clock:\s+hide-header: false/);
+        await page.getByRole('button', { name: 'Remove widget defaults', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), beforeDefaults);
+
+        const configuration = page.getByRole('combobox', { name: 'Configuration', exact: true });
+        await selectEditorContext(page, configuration, { label: 'Default' });
+        await selectItem(page, 'Page theme override', ['Editor fixture']);
+        await page.getByText('Additional theme settings', { exact: true }).click();
+        await page.getByRole('combobox', { name: 'Density', exact: true }).selectOption('compact');
+        await apply();
+        const dashboard = await context.newPage();
+        try {
+            await dashboard.goto(base + '/editor-fixture');
+            assert.equal(await dashboard.locator('html').evaluate(el =>
+                getComputedStyle(el).getPropertyValue('--theme-density').trim()), 'compact');
+        } finally {
+            await dashboard.close();
+        }
+        await page.getByRole('button', { name: 'Remove page theme override', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), beforeDefaults);
+        await selectEditorContext(page, configuration, 'global');
+
         await selectItem(page, 'Theme presets');
         await page.getByRole('button', { name: 'evening', exact: true }).click();
         assert.equal(await page.getByRole('checkbox', { name: 'Light', exact: true }).count(), 1);
         await selectItem(page, 'Footer right', ['Footer']);
+        await page.getByText('No micro-widgets have been added here.', { exact: true }).waitFor();
         const footer = page.locator('[data-inspector-properties]');
         await footer.getByRole('button', { name: 'Add micro-widget', exact: true }).click();
         await page.getByRole('dialog', { name: 'Micro-widget library' }).waitFor();
@@ -1059,6 +1106,7 @@ async function globalSettingsAndFiles(browser, directory) {
 
         await rootSection.getByRole('button', { name: 'Create new page file', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'Create new page file' });
+        assert.equal(await dialog.getByRole('heading', { name: 'Create new page file', exact: true }).count(), 1);
         await screenshot(page, "root-include-create.png");
         await dialog.getByLabel('name (required)', { exact: true }).fill('Files acceptance');
         await dialog.getByLabel('filename (required)', { exact: true }).fill('pages/files-acceptance.yml');
@@ -1112,7 +1160,7 @@ async function exploreEditorGallery(browser, directory, evidence) {
             if (global) {
                 const expected = ["Global theme", "Theme presets", "evening", "daylight", "Widget defaults",
                     "Global defaults", "Branding", "Decorations", "Files & includes", "Footer", "Footer left", "Footer right",
-                    ...creation.filter(item => item.Catalog === "widget").map(item => item.Type + " defaults")];
+                    "rss defaults", "Server"];
                 const labels = new Set(rows.map(row => row.label));
                 assert.deepEqual(expected.filter(label => !labels.has(label)), [], "Missing global editor sections");
             }
@@ -1135,7 +1183,7 @@ async function exploreEditorGallery(browser, directory, evidence) {
                 if (registered) section = 'Widgets';
                 evidence.expect(id, section);
                 await tree.locator('[data-tree-key="' + row.key + '"] > .inspector-tree-line .inspector-tree-label').click();
-                const more = settings.locator('summary').filter({ hasText: /^Show all settings/ }).first();
+                const more = settings.locator('.inspector-more-settings > summary').first();
                 if (await more.isVisible()) await more.click();
                 await evidence.capture(page, id, { walk: true, type, ...(registered ? { catalog } : {}) });
             }
@@ -1145,10 +1193,32 @@ async function exploreEditorGallery(browser, directory, evidence) {
             await evidence.capture(page, id, metadata);
         };
         await capture('workspace-initial', 'Pages');
+        const search = page.getByRole('searchbox', { name: 'Find in configuration tree' });
+        await search.fill('footer right');
+        assert.equal(await tree.getByRole('treeitem', { name: 'Footer right', exact: true }).count(), 1);
+        assert.equal(await tree.getByRole('treeitem', { name: 'Widget defaults', exact: true }).count(), 0);
+        await capture('configuration-tree-search', 'Global settings');
+        await search.fill('');
         await visit("global", true);
-        await selectItem(page, "Global theme");
-        await settings.getByText("Advanced source information", { exact: true }).click();
-        await capture("advanced-source-information", "Restrictions and errors", { walk: true });
+        await selectItem(page, 'Widget defaults');
+        await settings.getByRole('button', { name: 'Add widget defaults', exact: true }).click();
+        const defaultsDialog = page.getByRole('dialog', { name: 'Add widget defaults' });
+        await capture('widget-defaults-library', 'Widget defaults');
+        for (const widget of creation.filter(item => item.Catalog === 'widget' && item.Type !== 'rss')) {
+            const id = 'widget-defaults-create-' + widget.Type;
+            const label = widget.Type.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
+            const option = defaultsDialog.getByRole('button', { name: label, exact: true });
+            if (!await option.count()) {
+                evidence.exclude(id, 'No editable defaults are available for this registered type.');
+                continue;
+            }
+            await option.click();
+            await defaultsDialog.getByText('Optional settings', { exact: true }).click();
+            await capture(id, 'Widget defaults', { type: widget.Type, catalog: 'widget-defaults' });
+            await defaultsDialog.getByRole('button', { name: 'Back to types', exact: true }).click();
+        }
+        await page.keyboard.press('Escape');
+        await defaultsDialog.waitFor({ state: 'hidden' });
         const defaultOptions = await picker.locator('option').evaluateAll(options =>
             options.filter(option => option.value !== 'global').map(option => ({ label: option.label, value: option.value })));
         for (const dashboard of defaultOptions) {
@@ -1205,6 +1275,20 @@ async function exploreEditorGallery(browser, directory, evidence) {
         await mode.waitFor();
         await selectItem(page, "Global theme");
         assert.equal(await page.locator('meta[name="color-scheme"]').getAttribute("content"), "light");
+        const contrast = await page.locator('.inspector-header a').evaluate(link => {
+            const canvas = document.createElement('canvas').getContext('2d');
+            const luminance = color => {
+                canvas.fillStyle = color;
+                const values = canvas.fillStyle.slice(1).match(/../g).map(hex => parseInt(hex, 16) / 255);
+                return values.map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+                    .reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
+            };
+            const a = luminance(getComputedStyle(link).color);
+            const b = luminance(getComputedStyle(link.closest('header')).backgroundColor);
+            return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        });
+        assert.ok(contrast >= 4.5, 'Light-theme action link contrast: ' + contrast);
+
         await capture("mobile-light-global-theme", "Responsive layouts", { walk: true });
     } finally {
         await context.close();

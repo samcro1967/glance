@@ -98,15 +98,15 @@
                         </details>{{ end }}
                     </div>
                 </div>
-                {{ if not .Editor }}<div class="inspector-control inspector-sizing">
+                <div class="inspector-control inspector-sizing">
                     <label for="inspector-sizing">Panel widths</label>
                     <select id="inspector-sizing" data-inspector-sizing>
                         <option value="balanced">Balanced</option>
                         <option value="structure">Wider structure</option>
-                        <option value="layout">Wider layout</option>
+                        {{ if not .Editor }}<option value="layout">Wider layout</option>{{ end }}
                         <option value="properties">Wider properties</option>
                     </select>
-                </div>{{ end }}
+                </div>
             </nav>
             <div class="inspector-panel-switch" role="group" aria-label="Inspector panels">
                 <button type="button" aria-controls="inspector-structure-panel" aria-pressed="true" data-panel-target="structure">{{ if .Editor }}Configuration tree{{ else }}Structure{{ end }}</button>
@@ -116,6 +116,10 @@
             <div class="inspector-workspace" data-inspector-workspace data-panel="structure">
                 <nav id="inspector-structure-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="structure" aria-labelledby="inspector-structure-title">
                     <h2 class="inspector-panel-title" id="inspector-structure-title">{{ if .Editor }}Configuration tree{{ else }}Structure{{ end }}</h2>
+                    <div class="inspector-tree-search">
+                        <label class="visually-hidden" for="inspector-tree-search">Find in configuration tree</label>
+                        <input id="inspector-tree-search" type="search" placeholder="Find in configuration tree" data-inspector-tree-search>
+                    </div>
                     <div class="inspector-panel-body" data-inspector-outline></div>
                 </nav>
                 {{ if not .Editor }}<section id="inspector-layout-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="layout" aria-labelledby="inspector-layout-title">

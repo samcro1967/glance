@@ -407,6 +407,14 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 				}
 				switch selector.structure {
 				case configEditAddNamedEntry:
+					if configEditWidgetDefaultsPath(selector, selector.parts) {
+						field.Kind, field.Value, field.Catalog = "add-widget", "", configEditWidgetDefaultsCatalog
+						field.Options = configEditWidgetDefaultChoices(baseline.config)
+						if len(field.Options) == 0 {
+							continue
+						}
+						break
+					}
 					field.CreationFields = configEditNamedSettingsCreationFields(baseline.config, selector)
 					if len(field.CreationFields) == 0 {
 						continue
@@ -453,6 +461,9 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 			field.State, field.CanReset = "configured", property.removal.occurrence != 0
 			if property.node == nil {
 				field.State = "default"
+				if selector.scope == "" && selector.region == "" && len(selector.parts) > 0 && selector.parts[0].key == "theme" {
+					field.Value = nil
+				}
 			}
 		}
 		if field.CreateInclude {
@@ -595,9 +606,15 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 			if include != nil && !include(parts) {
 				return true
 			}
-			if selector.scope == configEditorGlobalScope && len(parts) > 0 && parts[0].key == "widget-defaults" &&
-				!configEditorDefaultFieldAllowed(parts[1:], property) {
-				return true
+			if selector.scope == configEditorGlobalScope && len(parts) > 0 && parts[0].key == "widget-defaults" {
+				if !configEditorDefaultFieldAllowed(parts[1:], property) {
+					return true
+				}
+				if len(parts) == 3 {
+					if _, configured := configuration.WidgetDefaults.Types[parts[2].key]; !configured {
+						return true
+					}
+				}
 			}
 			selector.property, selector.parts = property, parts
 			selectors = append(selectors, selector)
@@ -704,6 +721,10 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 				continue
 			}
 			appendFields(configEditSelector{scope: configEditorGlobalScope, parts: []configEditStep{{key: key}}}, root.FieldByIndex(field.index), nil)
+			if key == "widget-defaults" {
+				selector := configEditSelector{scope: configEditorGlobalScope, parts: []configEditStep{{key: key}, {key: "types"}}}
+				selectors = append(selectors, configEditNamedSettingsSelectors(configuration, selector, configEditorSelectorProbeLimit-len(selectors))...)
+			}
 		}
 	}
 	for pageIndex := range configuration.Pages {
@@ -755,6 +776,10 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 		}
 		appendFields(configEditSelector{page: pageIndex}, reflect.ValueOf(&configuration.Pages[pageIndex]),
 			func(parts []configEditStep) bool { return len(parts) != 0 })
+		if len(selectors) < configEditorSelectorProbeLimit {
+			selectors = append(selectors, configEditSelector{page: pageIndex, parts: []configEditStep{{key: "theme"}},
+				property: configEditRemovePageTheme, structure: configEditRemovePageTheme})
+		}
 	}
 	if scope.includesGlobal() {
 		visit(left, configuration.FooterMicroWidgets.Left.asWidgets(), false)

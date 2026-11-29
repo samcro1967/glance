@@ -131,14 +131,20 @@ function gallery(output, revision) {
                     }
                 } else if (metadata.walk && metrics.height > metrics.step + 180) {
                     const bottom = await focus.evaluate(element => element.getBoundingClientRect().bottom + scrollY);
-                    for (let y = metrics.top, index = 1; y < bottom - 150; y += metrics.step, index++) {
-                        await page.evaluate(value => scrollTo(0, value), y);
-                        files.push(await write(id + '-part-' + (index + 1) + '.png'));
+                    let previous = metrics.windowTop;
+                    for (let y = metrics.top; y < bottom - 150; y += metrics.step) {
+                        const actual = await page.evaluate(value => {
+                            scrollTo({ top: value, behavior: 'instant' });
+                            return scrollY;
+                        }, y);
+                        if (actual === previous) continue;
+                        files.push(await write(id + '-part-' + (files.length + 1) + '.png'));
+                        previous = actual;
                     }
                 }
             } finally {
                 await focus.evaluate((element, top) => { element.scrollTop = top; }, metrics.original);
-                await page.evaluate(value => scrollTo(0, value), metrics.windowTop);
+                await page.evaluate(value => scrollTo({ top: value, behavior: 'instant' }), metrics.windowTop);
             }
         }
         captures.push({ ...item, context, viewport, theme, ...metadata, files, findings });

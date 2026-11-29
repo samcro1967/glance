@@ -2,6 +2,7 @@ package glance
 
 import (
 	"bytes"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,9 +13,58 @@ import (
 // Named settings require an explicit identity policy, not just a Go map
 // with string keys. The typed entry and creation form are discovered from
 // the existing scanner and ordered map; unknown map semantics stay read-only.
+const configEditWidgetDefaultsCatalog = "widget-defaults"
+
+func configEditWidgetDefaultsPath(selector configEditSelector, path []configEditStep) bool {
+	return selector.scope == configEditorGlobalScope && len(path) == 2 &&
+		path[0].key == "widget-defaults" && path[1].key == "types"
+}
+
+func configEditWidgetDefaultCreationFields(name string) []configEditorCreationField {
+	if _, ok := widgetRegistry[name]; !ok {
+		return nil
+	}
+	fields := configEditNamedSettingsFields(reflect.TypeFor[widgetDefaultValues]())
+	fields = slices.DeleteFunc(fields, func(field configEditorCreationField) bool {
+		return !configEditorDefaultFieldAllowed([]configEditStep{{key: "types"}, {key: name}}, field.Name)
+	})
+	return fields
+}
+
+func configEditWidgetDefaultChoices(c *config) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(widgetRegistry)) {
+		if _, exists := c.WidgetDefaults.Types[name]; !exists && len(configEditWidgetDefaultCreationFields(name)) != 0 {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+type configEditWidgetDefaultsMap map[string]widgetDefaultValues
+
+func (entries configEditWidgetDefaultsMap) configEditorNamedValues(visit func(string, reflect.Value) bool) bool {
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		if !visit(name, reflect.ValueOf(entries[name])) {
+			return false
+		}
+	}
+	return true
+}
+
+func (entries configEditWidgetDefaultsMap) configEditorNamedValue(name string) reflect.Value {
+	if value, ok := entries[name]; ok {
+		return reflect.ValueOf(value)
+	}
+	return reflect.Value{}
+}
+
 func configEditNamedSettingsOwner(c *config, selector configEditSelector, path []configEditStep) (configEditorNamedMap, reflect.Type, bool) {
 	if len(path) == 0 {
 		return nil, nil, false
+	}
+	if configEditWidgetDefaultsPath(selector, path) {
+		return configEditWidgetDefaultsMap(c.WidgetDefaults.Types), reflect.TypeFor[widgetDefaultValues](), true
 	}
 	var root reflect.Value
 	if selector.scope == configEditorGlobalScope && selector.region == "" && len(selector.widgets) == 0 && configEditorGlobalProperty(path[0].key) {
@@ -41,6 +91,10 @@ func configEditNamedSettingsOwner(c *config, selector configEditSelector, path [
 }
 
 func configEditNamedSettingsName(selector configEditSelector, name string) bool {
+	if len(selector.parts) >= 2 && configEditWidgetDefaultsPath(selector, selector.parts[:2]) {
+		_, ok := widgetRegistry[name]
+		return ok
+	}
 	if !configEditorNamedKey(name) {
 		return false
 	}
@@ -140,9 +194,24 @@ func planConfigEditNamedSettings(d *configEditDocument, c *config, tree *yaml.No
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
 	name := "editor-new-preset"
+	defaults := configEditWidgetDefaultsPath(selector, selector.parts)
 	var lines []string
 	if value != nil {
 		pairs, ok := value.([]any)
+		if defaults {
+			if !ok || len(pairs) < 3 || !validConfigEditCreationValue(pairs) {
+				return configEditSequencePlan{}, errConfigEditOperations
+			}
+			name, ok = pairs[0].(string)
+			if !ok || named.configEditorNamedValue(name).IsValid() {
+				return configEditSequencePlan{}, errConfigEditOperations
+			}
+			lines, ok = configEditCreationMappingLines(configEditWidgetDefaultCreationFields(name), pairs[1:], 0)
+			if !ok || len(lines) == 0 {
+				return configEditSequencePlan{}, errConfigEditOperations
+			}
+			return d.planConfigEditNamedSettingsInsertion(tree, path, name, lines, true)
+		}
 		if !ok || len(pairs) != 5 || pairs[0] != "item" || pairs[1] != "name" || pairs[3] != "settings" || !validConfigEditCreationValue(pairs) {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}

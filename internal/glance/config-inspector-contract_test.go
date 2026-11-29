@@ -64,12 +64,16 @@ func TestConfigInspectorFixtureSemantics(t *testing.T) {
 			}
 		})
 	}
+	server := find(view.Global, "Server")
+	if server.Scope != "server-summary" || len(server.Fields) != 0 {
+		t.Fatalf("fixture server summary exposes fields other than the configured proxy setting: %+v", server.Fields)
+	}
 	tools := find(view.Pages, "Tools")
 	if find(tools.Children, "Page theme override").Source == nil {
 		t.Fatal("configured page theme has no proven source")
 	}
 	home := find(view.Pages, "Home")
-	if slices.ContainsFunc(home.Children, func(node *configInspectorNode) bool { return node.Label == "Page theme override" }) {
+	if override := find(home.Children, "Page theme override"); override.Source != nil || override.Reason != "No direct source definition" {
 		t.Fatal("fixture's omitted page theme was projected as configured")
 	}
 }

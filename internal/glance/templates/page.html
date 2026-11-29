@@ -159,7 +159,7 @@
 
         <div class="mobile-navigation-actions flex flex-column margin-block-10">
             {{ if not .App.Config.Theme.DisablePicker }}
-            <div class="theme-picker flex justify-between items-center" data-popover-type="html" data-popover-position="above" data-popover-show-delay="0" data-popover-hide-delay="100" data-popover-anchor=".current-theme-preview" data-popover-trigger="click">
+            <div class="theme-picker flex justify-between items-center" role="button" tabindex="0" aria-label="Change theme" data-popover-type="html" data-popover-position="above" data-popover-show-delay="0" data-popover-hide-delay="100" data-popover-anchor=".current-theme-preview" data-popover-trigger="click">
                 <div data-popover-html>
                     <div class="theme-choices">
                         {{ range $theme := .Request.ThemeChoices }}

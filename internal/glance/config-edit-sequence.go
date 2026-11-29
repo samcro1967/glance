@@ -22,6 +22,7 @@ const (
 	configEditResetCollection  = "reset-collection"
 	configEditAddNamedEntry    = "add-named-entry"
 	configEditRemoveNamedEntry = "remove-named-entry"
+	configEditRemovePageTheme  = "remove-page-theme"
 	configEditMoveColumn       = "move-to-column"
 	configEditRemoveItem       = "remove-item"
 	configEditDuplicateItem    = "duplicate-item"
@@ -139,6 +140,16 @@ func (d *configEditDocument) collectionEntry(node *yaml.Node, item reflect.Type,
 }
 
 func planConfigEditSequence(document *configEditDocument, config *config, before *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	if selector.structure == configEditRemovePageTheme {
+		if selector.page < 0 || selector.page >= len(config.Pages) || value != nil && value != true {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		path := []configEditStep{{key: "pages"}, {index: selector.page}, {key: "theme"}}
+		if !configEditNamedSettingsLiteral(reflect.ValueOf(config.Pages[selector.page].Theme), configEditOwner(document.root, path), 0) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		return document.planConfigEditNamedSettingsRemoval(before, path, len(path))
+	}
 	if selector.structure == configEditAddNamedEntry || selector.structure == configEditRemoveNamedEntry {
 		return planConfigEditNamedSettings(document, config, before, selector, value)
 	}

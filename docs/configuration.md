@@ -1128,10 +1128,24 @@ The Theme presets view also offers typed creation and removal of eligible named
 presets. Names must be lowercase ASCII letters, digits and hyphens, begin with
 a letter, and contain at most 64 characters. Built-in names and `default` are
 reserved. Removal requires a complete comment-free ordinary definition; the
-last removed entry may also remove empty parent mappings. Registered widget
-defaults can be created by setting an ordinary property, even for a widget
-without a configured default entry. Reset removes the final verified override
-and its empty parent chain. The same named-settings mechanism supports typed
+last removed entry may also remove empty parent mappings.
+
+Under Widget defaults, the tree lists configured definitions and always shows
+Global defaults. Choose **Add widget defaults** to find an eligible widget type
+and set its first defaults. The picker excludes configured types. You can reset
+individual verified properties or remove an eligible definition. Explicit
+widget settings keep precedence.
+
+Choose **Page theme override** under a page to configure supported theme
+settings. Unset values inherit the active theme. Use **Use inherited** to reset
+a property or **Remove page theme override** to remove a verified definition.
+Both actions go through staged review and source checks.
+
+The Server pane shows the reverse proxy setting when it is safe to read.
+Server and authentication changes are operator-managed. Protected authentication
+and security values are hidden.
+
+The same named-settings mechanism supports typed
 Custom API table, chart and column definitions on ordinary widgets, with
 canonical presentation choices and bounded literal names. Resetting a scalar
 must not implicitly delete a named definition; remove that definition explicitly

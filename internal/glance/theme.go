@@ -1072,6 +1072,8 @@ func (t *themeProperties) init() error {
 
 	if t.BackgroundColor != nil {
 		t.BackgroundColorAsHex = t.BackgroundColor.ToHex()
+	} else if t.Light {
+		t.BackgroundColorAsHex = "#f3f4f7"
 	} else {
 		t.BackgroundColorAsHex = "#151519"
 	}

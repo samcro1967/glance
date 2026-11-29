@@ -73,7 +73,7 @@ export function collectionItemName(item) {
         const end = value('end');
         if (theme && start && end) return theme.charAt(0).toUpperCase() + theme.slice(1) + ' · ' + start + '–' + end;
     }
-    for (const key of ['title', 'name', 'label', 'timezone', 'value']) {
+    for (const key of ['title', 'name', 'label', 'alias', 'shortcut', 'timezone', 'value']) {
         const field = item.fields.find(field => field.property === item.path + '.' + key);
         if (typeof field?.value === 'string' && field.value.trim()) return field.value.trim();
     }
@@ -112,7 +112,13 @@ export function editorFieldKey(field, snapshot) {
     if (field.scope === 'column') {
         return page.children?.[field.column + 1] ? key + '.' + (field.column + 1) + ':' + field.property : undefined;
     }
-    if (!field.region) return key + ':' + field.property;
+    if (!field.region) {
+        if (field.property.startsWith('theme.')) {
+            const theme = page.children?.findIndex(node => node.scope === 'page-theme');
+            return theme >= 0 ? key + '.' + theme + ':' + field.property : undefined;
+        }
+        return key + ':' + field.property;
+    }
     if (!field.widgets?.length && field.property !== 'append-widget') return undefined;
     let region;
     switch (field.region) {
@@ -369,8 +375,10 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             clearTimeout(timer);
             timer = setTimeout(() => {
                 if (current !== epoch || pending) return;
+                const hadDraft = draft.size > 0;
                 reset();
-                message = 'The edit session expired. Refresh the snapshot before staging changes.';
+                message = 'The edit session expired. Refresh to start a new session.';
+                if (hadDraft) message += ' Staged changes were discarded. Review and stage them again after refreshing.';
                 render();
                 update();
             }, expires - Date.now());
@@ -395,6 +403,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const newInclude = Array.isArray(value) && value[0] === 'new-include';
         let templateInclude;
         const kind = fieldKind(field);
+        const resetLabel = field.scope !== 'global' && field.property.startsWith('theme.') ? 'Use inherited value' : 'Use default';
         const includeFile = field.property.endsWith('extract-include') || field.property.endsWith('attach-include');
         const stage = change => draft.set(field.handle, { field, label, context: context ?? selectionLabel?.(field), dashboardLabel, ...change });
         if (includeFile) {
@@ -444,8 +453,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 }};
                 const searchLabel = find('library-search-label');
                 find('library-heading').textContent = field.creationFields ? label :
-                    field.catalog === 'micro' ? 'Micro-widget library' : 'Widget library';
-                searchLabel.textContent = field.catalog === 'micro' ? 'Search micro-widgets' : 'Search widgets';
+                    field.catalog === 'widget-defaults' ? label : field.catalog === 'micro' ? 'Micro-widget library' : 'Widget library';
+                searchLabel.textContent = field.catalog === 'widget-defaults' ? 'Find a widget type' : field.catalog === 'micro' ? 'Search micro-widgets' : 'Search widgets';
                 librarySearch.value = '';
                 searchLabel.hidden = librarySearch.hidden = field.options.length === 1;
                 populateLibrary();
@@ -495,7 +504,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             input.type = 'checkbox';
             input.checked = !proposed?.reset && value === true;
             input.indeterminate = value === null || Boolean(proposed?.reset);
-            booleanState.textContent = usingDefault ? 'Use default' : input.checked ? 'Enabled' : 'Disabled';
+            booleanState.textContent = usingDefault ? resetLabel : input.checked ? 'Enabled' : 'Disabled';
             row.append(input, booleanState);
         } else if (kind === 'enum') {
             if (isStructuralField(field) || value === null) {
@@ -542,7 +551,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const reset = field.canReset ? create('button') : undefined;
         const labelReset = () => {
             const removing = draft.get(field.handle)?.reset;
-            reset.textContent = removing ? 'Keep override' : 'Use default';
+            reset.textContent = removing ? 'Keep override' : resetLabel;
             reset.setAttribute('aria-label', reset.textContent + ' for ' + label);
         };
         const stageInput = () => {
@@ -724,9 +733,10 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         libraryList.replaceChildren();
         find('library-search-label').hidden = librarySearch.hidden = true;
         const form = create('form', undefined, 'inspector-creation-form');
-        form.append(create('h3', choice.field.creationFields
-            ? choice.field.property.endsWith('.append-collection') ? 'Configure new item' : choice.label
-            : 'Configure ' + kind.replaceAll('-', ' ')));
+        if (!choice.field.creationFields) form.append(create('h3', 'Configure ' + kind.replaceAll('-', ' ')));
+        if (choice.field.catalog === 'widget-defaults') {
+            form.append(create('p', 'Select at least one setting. The available settings depend on the widget type.', 'inspector-muted'));
+        }
         // Each nested form emits the same name/value pairs as the root.
         // Optional containers are disabled until explicitly included, so
         // required child inputs never force an omitted parent into YAML.
@@ -750,12 +760,17 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         form.addEventListener('submit', event => {
             event.preventDefault();
             const values = fields.collect();
-            if (values !== null) {
+            if (values !== null && (choice.field.catalog !== 'widget-defaults' || values.length)) {
                 const creation = [kind, ...values];
                 choice.choose(include?.value ? ['new-include', include.value, creation] : creation);
             }
         });
-        submit.disabled = fields.unavailable;
+        const updateSubmit = () => {
+            submit.disabled = fields.unavailable ||
+                (choice.field.catalog === 'widget-defaults' && !fields.collect()?.length);
+        };
+        if (choice.field.catalog === 'widget-defaults') form.addEventListener('change', updateSubmit);
+        updateSubmit();
         libraryList.append(form);
         (fields.firstRequired ?? submit).focus();
     }
@@ -1030,10 +1045,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             if (sources?.length) {
                 const labels = [...new Set(sources.map(source => describeSource?.(source) ?? 'Configuration file'))];
                 row.append(create('small', 'Affected source: ' + labels.join(', ')));
-                const provenance = create('details', undefined, 'inspector-review-provenance');
-                provenance.append(create('summary', 'Source details'),
-                    create('small', sources.map(source => 'Source ' + source).join(', ')));
-                row.append(provenance);
             }
             list.append(row);
             if (field.property === 'remove-page-include') {

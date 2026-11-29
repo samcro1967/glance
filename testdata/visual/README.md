@@ -206,6 +206,10 @@ For focused backend investigation, use `make config-editor-coverage
 COVERAGE_FILE=/tmp/glance-properties.json` and the existing focused test
 target with `TestConfigInspectorFixtureSemantics`,
 `TestConfigEditorRegistryCreationAudit`, or a relevant config edit test.
+The gallery covers configured widget defaults and the creation forms for
+eligible unconfigured types. Page theme scenarios check the rendered dashboard
+after Apply and exact restoration after removal.
+
 New registered widget types enter the inventory and fixture generator
 automatically. Extend the representative required-input builder only
 when a canonical validator accepts a different documented alternative.

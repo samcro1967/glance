@@ -2,6 +2,11 @@
 {{- $primary := "hsl(43, 50%, 70%)" | safeCSS  }}
 {{- $positive := "hsl(43, 50%, 70%)" | safeCSS }}
 {{- $negative := "hsl(0, 70%, 70%)" | safeCSS }}
+{{- if .Light }}
+    {{- $background = "hsl(220, 20%, 96%)" | safeCSS }}
+    {{- $primary = "hsl(39, 85%, 27%)" | safeCSS }}
+    {{- $positive = $primary }}
+{{- end }}
 {{- if .BackgroundColor }}{{ $background = .BackgroundColor.String | safeCSS }}{{ end }}
 {{- if .PrimaryColor }}
     {{- $primary = .PrimaryColor.String | safeCSS }}

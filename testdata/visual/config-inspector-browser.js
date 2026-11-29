@@ -105,7 +105,9 @@ async function inspect(browser, viewport, light, output) {
         await page.keyboard.press('Enter');
         if (mobile) await page.getByRole('button', { name: 'Properties', exact: true }).tap();
         await page.getByRole('heading', { name: 'Local clock', exact: true }).waitFor();
-        assert.match(await page.locator('[data-inspector-properties]').innerText(), /Source \d+, line \d+/);
+        const properties = await page.locator('[data-inspector-properties]').innerText();
+        assert.match(properties, /config-inspector\/widgets\.yml · Line 6 · Shared by 2 references/);
+        assert.doesNotMatch(properties, /Source \d+, line \d+/);
         if (mobile) await page.getByRole('button', { name: 'Layout', exact: true }).tap();
         const layout = page.locator('[data-inspector-layout]');
         assert.deepEqual(await layout.locator('.inspector-columns > [data-width]').evaluateAll(columns =>
@@ -147,7 +149,7 @@ async function inspect(browser, viewport, light, output) {
             assert.equal(await includes.getAttribute('aria-pressed'), 'true');
             assert.equal(await page.locator('#inspector-layout-title').evaluate(node => node === document.activeElement), true);
         }
-        assert.match(await layout.innerText(), /Definition/);
+        assert.match(await layout.innerText(), /config-inspector\.yml/);
         assert.doesNotMatch(await layout.innerText(), /(?:^|\s)\/[^\s]/);
         for (const [name, panel, content] of [
             ['Configuration diagnostics', 'Diagnostics', /No configuration diagnostics\./],

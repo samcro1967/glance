@@ -433,28 +433,19 @@ func TestConfigEditRegisteredDefaultEntryLifecycle(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			requireEditRoot(t, dir)
-			baseline := "pages:\n  - name: Home\n    columns:\n      - size: full\n"
+			baseline := "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          - type: clock\n            hide-header: true # instance override\n"
 			root := writeEditSourceFixture(t, dir, "glance.yml", baseline)
-			document, err := readConfigEditDocument(root)
-			if err != nil {
-				t.Fatal(err)
+			read := func() *configEditDocument {
+				t.Helper()
+				document, err := readConfigEditDocument(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return document
 			}
-			inputs, err := freezeConfigEditInputs(document)
-			if err != nil {
-				t.Fatal(err)
-			}
-			compiled, err := inputs.compile("", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			property := "widget-defaults.types." + kind + ".hide-header"
-			selectors := configEditorSelectors(compiled.config, nil)
-			index := slices.IndexFunc(selectors, func(s configEditSelector) bool { return s.propertyName() == property })
-			if index < 0 {
-				t.Fatalf("registered default %s absent", property)
-			}
-			selector := selectors[index]
-			candidate, err := buildConfigEditCandidate(document, []configEditOperation{{selector, false}})
+			path := []configEditStep{{key: "widget-defaults"}, {key: "types"}}
+			add := configEditSelector{scope: configEditorGlobalScope, parts: path, property: configEditAddNamedEntry, structure: configEditAddNamedEntry}
+			candidate, err := buildConfigEditCandidate(read(), []configEditOperation{{add, []any{kind, "hide-header", false}}})
 			key := kind
 			if kind == "2048" {
 				key = `"2048"`
@@ -466,15 +457,57 @@ func TestConfigEditRegisteredDefaultEntryLifecycle(t *testing.T) {
 			if err := os.WriteFile(root, candidate.post, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			document, err = readConfigEditDocument(root)
-			if err != nil {
-				t.Fatal(err)
+			if _, err := buildConfigEditCandidate(read(), []configEditOperation{{add, []any{kind, "hide-header", true}}}); err == nil {
+				t.Fatal("duplicate widget defaults were accepted")
 			}
-			candidate, err = buildConfigEditCandidate(document, []configEditOperation{{selector, configEditReset{}}})
+			parts := append(slices.Clone(path), configEditStep{key: kind})
+			field := configEditSelector{scope: configEditorGlobalScope, parts: parts, property: "hide-header"}
+			candidate, err = buildConfigEditCandidate(read(), []configEditOperation{{field, true}})
+			if err != nil || string(candidate.post) != strings.Replace(want, "hide-header: false", "hide-header: true", 1) {
+				t.Fatalf("existing default edit disturbed unrelated settings: %v", err)
+			}
+			remove := configEditSelector{scope: configEditorGlobalScope, parts: parts, property: configEditRemoveNamedEntry, structure: configEditRemoveNamedEntry}
+			candidate, err = buildConfigEditCandidate(read(), []configEditOperation{{remove, true}})
 			if err != nil || string(candidate.post) != baseline {
-				t.Fatalf("default entry reset did not restore source: %v", err)
+				t.Fatalf("default entry removal did not restore source: %v", err)
 			}
 		})
+	}
+}
+
+func TestConfigEditPageThemeLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	requireEditRoot(t, dir)
+	const fixture = "theme:\n  density: comfortable\npages:\n  - name: Home\n    columns:\n      - size: full # keep\n"
+	root := writeEditSourceFixture(t, dir, "glance.yml", fixture)
+	apply := func(selector configEditSelector, value any) *configEditCandidate {
+		t.Helper()
+		document, err := readConfigEditDocument(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate, err := buildConfigEditCandidate(document, []configEditOperation{{selector, value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(root, candidate.post, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return candidate
+	}
+	selector := configEditSelector{parts: []configEditStep{{key: "theme"}}, property: "density"}
+	withTheme := apply(selector, "compact")
+	effective, err := resolveTheme(&withTheme.compiled.config.Theme.themeProperties, &withTheme.compiled.config.Pages[0].Theme)
+	if err != nil || effective.Density != "compact" || withTheme.compiled.config.Theme.Density != "comfortable" {
+		t.Fatalf("page theme did not override global density: %v", err)
+	}
+	if got := apply(selector, configEditReset{}); string(got.post) != fixture {
+		t.Fatalf("reset did not restore the exact original bytes: %q", got.post)
+	}
+	apply(selector, "compact")
+	remove := configEditSelector{parts: selector.parts, property: configEditRemovePageTheme, structure: configEditRemovePageTheme}
+	if got := apply(remove, true); string(got.post) != fixture {
+		t.Fatalf("removal did not restore the exact original bytes: %q", got.post)
 	}
 }
 

@@ -180,7 +180,7 @@
 }
 
 .inspector-library-list {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
 }
 
 .inspector-creation-form {
@@ -392,7 +392,7 @@
     grid-template-columns: 1rem 1rem minmax(0, 1fr);
     align-items: start;
     gap: 0 0.5rem;
-    margin-inline-start: calc(min(var(--tree-level), 8) * 0.62rem);
+    margin-inline-start: calc(min(var(--tree-level), 6) * 0.62rem);
     padding: 0.32rem 0.35rem;
     border-radius: var(--border-radius);
 }
@@ -911,6 +911,7 @@
 }
 
 [data-inspector-library][open] {
+    inline-size: min(60rem, calc(100vw - 2rem));
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto;
     overflow: hidden;
@@ -930,4 +931,99 @@
 [data-inspector-library] .inspector-dialog-footer {
     position: static;
     padding-block-end: 0;
+}
+
+.inspector-main {
+    --editor-radius: max(0.8rem, var(--border-radius));
+    --editor-space: clamp(1rem, 2vw, 1.6rem);
+}
+
+.inspector-header,
+.inspector-panel,
+.inspector-edit-bar,
+.inspector-dialog {
+    border-radius: var(--editor-radius);
+}
+
+.inspector-panel-title {
+    padding: 0.9rem var(--editor-space);
+}
+
+.inspector-panel-body {
+    padding: var(--editor-space);
+}
+
+.inspector-tree-search {
+    flex: none;
+    padding: 0.8rem var(--editor-space) 0;
+}
+
+.inspector-tree-search input {
+    inline-size: 100%;
+    min-block-size: 3.2rem;
+}
+
+.inspector-tree-line {
+    border-radius: 0.55rem;
+}
+
+.inspector-main [role="treeitem"]:focus-visible,
+.inspector-main button:focus-visible,
+.inspector-main summary:focus-visible,
+.inspector-main a:focus-visible,
+.inspector-main input:focus-visible,
+.inspector-main select:focus-visible,
+.inspector-main textarea:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.inspector-main .inspector-settings-group + .inspector-settings-group {
+    border-block-start: 1px solid var(--color-widget-content-border);
+    padding-block-start: 0.9rem;
+}
+
+.inspector-object-source {
+    margin-block: 0.45rem 0.85rem;
+    font-size: 0.9em;
+    color: var(--color-text-base);
+}
+
+.inspector-main .inspector-property :is(input:not([type="checkbox"]), textarea, select) {
+    inline-size: min(100%, 42rem);
+}
+
+.inspector-dialog .inspector-actions :is(button, a),
+.inspector-dialog > summary {
+    min-block-size: 3.2rem;
+}
+
+.inspector-file-browser .inspector-reference-list li small {
+    margin-block-start: 0.25rem;
+}
+
+@media (min-width: 901px) {
+    .inspector-main[data-config-editor] .inspector-workspace {
+        grid-template-columns: var(--editor-tree-width, minmax(24rem, 1fr)) minmax(0, var(--editor-settings-width, 2fr));
+    }
+
+    .inspector-main[data-config-editor] .inspector-workspace[data-sizing="structure"] {
+        --editor-tree-width: minmax(24rem, 1fr);
+        --editor-settings-width: 1.3fr;
+    }
+
+    .inspector-main[data-config-editor] .inspector-workspace[data-sizing="properties"] {
+        --editor-tree-width: minmax(22rem, 1fr);
+        --editor-settings-width: 2.6fr;
+    }
+}
+
+@media (max-width: 900px) {
+    .inspector-main :is(button, input:not([type="checkbox"]), select, summary) {
+        min-block-size: 3.6rem;
+    }
+
+    .inspector-main .inspector-edit-field:has(input[type="checkbox"]) {
+        min-block-size: 3.6rem;
+    }
 }

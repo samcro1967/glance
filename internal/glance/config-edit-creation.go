@@ -68,6 +68,10 @@ func configEditNestedWidgetCatalog(owner, collection reflect.Type) (string, []st
 // Catalog expansion visits each registered type at most once. Nested form
 // references can be followed lazily by the UI, without recursive JSON trees.
 func configEditAddCreationCatalog(catalog map[string][]configEditorCreationField, kind, name string, restrictedTemplates bool) {
+	if kind == configEditWidgetDefaultsCatalog {
+		catalog[kind+":"+name] = configEditWidgetDefaultCreationFields(name)
+		return
+	}
 	key := kind + ":" + name
 	if _, known := catalog[key]; known {
 		return

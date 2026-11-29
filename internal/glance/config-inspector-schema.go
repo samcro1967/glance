@@ -248,6 +248,7 @@ func (b *configInspectorBuilder) defaultSections() *configInspectorNode {
 		if b.safeScalar(key) {
 			if _, known := widgetRegistry[key.Value]; known {
 				section.Label = key.Value + " defaults"
+				section.SettingPrefix = "widget-defaults.types." + key.Value + "."
 				section.Fields = b.configuredFields(node, configInspectorWidgetFields)
 			}
 		}

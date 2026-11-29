@@ -2,6 +2,14 @@
     --scheme: 100% -;
 }
 
+/* Match the specificity of the theme's :root overrides. Explicit colors win. */
+:root:where([data-scheme=light]) {
+    --bgh: 220;
+    --bgs: 20%;
+    --bgl: 96%;
+    --color-primary: hsl(39, 85%, 27%);
+}
+
 .page {
     position: relative;
     isolation: isolate;
