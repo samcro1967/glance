@@ -19,14 +19,16 @@ const (
 )
 
 type configEditorCreationField struct {
-	Name     string                      `json:"name"`
-	Kind     string                      `json:"kind"`
-	Default  any                         `json:"default"`
-	Catalog  string                      `json:"catalog,omitempty"`
-	Options  []string                    `json:"options,omitempty"`
-	Required bool                        `json:"required,omitempty"`
-	NonEmpty bool                        `json:"nonEmpty,omitempty"`
-	Children []configEditorCreationField `json:"children,omitempty"`
+	Name       string                      `json:"name"`
+	Kind       string                      `json:"kind"`
+	Default    any                         `json:"default"`
+	Catalog    string                      `json:"catalog,omitempty"`
+	Options    []string                    `json:"options,omitempty"`
+	Required   bool                        `json:"required,omitempty"`
+	NonEmpty   bool                        `json:"nonEmpty,omitempty"`
+	Children   []configEditorCreationField `json:"children,omitempty"`
+	Reason     string                      `json:"reason,omitempty"`
+	namedOwner configEditorNamedMap
 }
 
 func configEditWidgetOwner(kind string, micro bool) reflect.Value {
@@ -104,6 +106,7 @@ func configEditCreationWidgetFields(name string, micro, restrictedTemplates bool
 		for i := range fields {
 			if fields[i].Name == "template" {
 				fields[i].Kind = "restricted-template"
+				fields[i].Reason = ""
 			}
 		}
 		fields = append(fields, configEditorCreationField{Name: "expanded-template", Kind: "restricted-template"})
@@ -146,6 +149,9 @@ func configEditCreationFieldsAt(owner reflect.Value, depth int, active map[refle
 			continue
 		} // Footer placement belongs to the destination.
 		field := fields[name]
+		if field.semantic == "existing-reddit-proxy" {
+			continue // Creating a proxy mapping would override the inherited route.
+		}
 		if depth < configEditCreationDepth && !field.protected && field.replacement == "" {
 			if catalog, types := configEditNestedWidgetCatalog(owner.Type(), configEditorValueType(field.typeOf)); catalog != "" {
 				result = append(result, configEditorCreationField{Name: name, Kind: "widget-list", Catalog: catalog, Options: types, Required: field.required})
@@ -159,6 +165,16 @@ func configEditCreationFieldsAt(owner reflect.Value, depth int, active map[refle
 		}
 		if depth < configEditCreationDepth && configEditorFieldAllowed(name, field) && configEditorScalarField(owner.Type(), name, field) == "" {
 			typ := configEditorValueType(field.typeOf)
+			if field.semantic == "named-settings" && depth+1 < configEditCreationDepth {
+				named, item, ok := configEditorNamedSettingsValue(reflect.Zero(typ))
+				if ok {
+					children := configEditCreationFieldsAt(reflect.New(item), depth+2, active)
+					if len(children) != 0 {
+						result = append(result, configEditorCreationField{Name: name, Kind: "named-list", Required: field.required, Children: configEditNamedEntryFields(children), namedOwner: named})
+						continue
+					}
+				}
+			}
 			var children []configEditorCreationField
 			kind := "mapping"
 			if typ.Kind() == reflect.Slice {
@@ -183,7 +199,13 @@ func configEditCreationFieldsAt(owner reflect.Value, depth int, active map[refle
 		// A required property with no representable input must not masquerade as
 		// an optional setting or an empty form. The server rejects it too.
 		if field.required {
-			result = append(result, configEditorCreationField{Name: name, Kind: "unavailable", Required: true})
+			reason := "The editor has no control for this required value."
+			if !configEditorFieldAllowed(name, field) {
+				reason = "This required setting is managed by the configuration operator."
+			} else if field.semantic == "monitor-site-link" {
+				reason = "A new Monitor site needs an operator-approved request target."
+			}
+			result = append(result, configEditorCreationField{Name: name, Kind: "unavailable", Required: true, Reason: reason})
 		}
 	}
 	return result
@@ -309,6 +331,28 @@ func configEditCreationLinesWithPolicy(fields []configEditorCreationField, pairs
 				}
 				lines = append(lines, "  - "+encoded)
 			}
+		case "named-list":
+			items, ok := pairs[i+1].([]any)
+			if !ok || depth+1 >= configEditCreationDepth || len(items) == 0 || len(items) > configEditCreationItems {
+				return nil, false
+			}
+			entryNames := make(map[string]bool, len(items))
+			lines = append(lines, name+":")
+			for _, item := range items {
+				entryName, settings, ok := configEditNamedEntryValue(item)
+				if !ok || entryNames[entryName] || !configEditorNamedSettingsKey(field.namedOwner, entryName) {
+					return nil, false
+				}
+				children, ok := configEditCreationLinesWithPolicy(field.Children[1].Children, settings, depth+2, restrictedTemplates)
+				if !ok || len(children) == 0 {
+					return nil, false
+				}
+				entryNames[entryName] = true
+				lines = append(lines, "  "+configEditMappingKeyText(entryName)+":")
+				for _, child := range children {
+					lines = append(lines, "    "+child)
+				}
+			}
 		case "mapping", "collection":
 			values, ok := pairs[i+1].([]any)
 			if !ok {
@@ -393,6 +437,17 @@ func configEditCreationLiteral(node *yaml.Node, fields []configEditorCreationFie
 			if !configEditCreationLiteral(value, field.Children, depth+1, restrictedTemplates) {
 				return false
 			}
+		case "named-list":
+			if !directConfigEditorMapping(value) || value.Style != 0 || len(value.Content) == 0 || len(value.Content) > 2*configEditCreationItems {
+				return false
+			}
+			for j := 0; j < len(value.Content); j += 2 {
+				entry, settings := value.Content[j], value.Content[j+1]
+				if !configEditCreationUnadorned(entry) || !configEditorNamedSettingsKey(field.namedOwner, entry.Value) ||
+					len(settings.Content) == 0 || !configEditCreationLiteral(settings, field.Children[1].Children, depth+2, restrictedTemplates) {
+					return false
+				}
+			}
 		case "collection", "scalar-list", "widget-list":
 			if value.Kind != yaml.SequenceNode || value.Style != 0 || len(value.Content) > configEditCreationItems || len(value.Content) == 0 {
 				return false
@@ -452,6 +507,9 @@ func configEditCreationLiteralScalar(node *yaml.Node, field configEditorCreation
 			return false
 		}
 		value = b
+		if field.Kind == "docker-label-flag" {
+			value = strconv.FormatBool(b)
+		}
 	case "!!int":
 		var n int64
 		if node.Decode(&n) != nil {

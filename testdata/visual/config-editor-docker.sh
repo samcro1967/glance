@@ -34,9 +34,18 @@ prepare_config_editor_fixture "$fixture"
 docker build -t "$image" .
 docker network create "$prefix" >/dev/null
 printf '%s\n' '{' '    auto_https off' '    admin off' '}' 'https://localhost:18443 {' \
-    '    tls /qa/cert.pem /qa/key.pem' "    reverse_proxy $glance:8080" '}' > "$fixture/Caddyfile"
+    '    tls /qa/cert.pem /qa/key.pem' "    reverse_proxy $glance:8080" '}' \
+    'http://:18089 {' \
+    '    handle /visual-test-extension-fallback {' \
+    '        root * /qa' \
+    '        rewrite * /extension-fallback.json' \
+    '        file_server' \
+    '    }' \
+    '}' > "$fixture/Caddyfile"
+printf '%s\n' '{"blocks":[{"type":"metrics","items":[{"label":"REQUESTS","value":"12,402"}]}]}' > "$fixture/extension-fallback.json"
 docker run -d --name "$proxy" --network "$prefix" -p 127.0.0.1:18443:18443 \
     --mount "type=bind,source=$fixture/Caddyfile,target=/qa/Caddyfile,readonly" \
+    --mount "type=bind,source=$fixture/extension-fallback.json,target=/qa/extension-fallback.json,readonly" \
     --mount "type=bind,source=$fixture/cert.pem,target=/qa/cert.pem,readonly" \
     --mount "type=bind,source=$fixture/key.pem,target=/qa/key.pem,readonly" --entrypoint caddy \
     "$GLANCE_EDITOR_CADDY_IMAGE" run --config /qa/Caddyfile --adapter caddyfile >/dev/null
@@ -46,11 +55,15 @@ if [[ ! "$peer" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     exit 1
 fi
 sed -i -e 's/host: 127.0.0.1/host: 0.0.0.0/' -e 's/port: 18080/port: 8080/' \
-    -e "s/trusted-proxies: \[127.0.0.1\]/trusted-proxies: [$peer]/" "$fixture/config/glance.yml"
+    -e "s/trusted-proxies: \[127.0.0.1\]/trusted-proxies: [$peer]/" \
+    -e 's|file-profile-root: .*|file-profile-root: /app/config/approved-files|' \
+    -e "s|http://127.0.0.1:18089/visual-test-extension-fallback|http://$proxy:18089/visual-test-extension-fallback|" \
+    "$fixture/config/glance.yml"
 
 start_glance() {
     docker run -d --name "$glance" --network "$prefix" --user "$(id -u):$(id -g)" \
         --env GLANCE_EDITOR_BROWSER_RECOVERY=/app/config-recovery \
+        --mount "type=bind,source=$PWD/testdata/assets,target=/app/testdata/assets,readonly" \
         --mount "type=bind,source=$fixture/recovery,target=/app/config-recovery" "$@" "$image" >/dev/null
     for _ in {1..20}; do
         if curl --noproxy '*' -kfsS https://localhost:18443/api/healthz >/dev/null 2>&1; then

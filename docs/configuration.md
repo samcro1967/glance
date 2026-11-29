@@ -907,8 +907,8 @@ tree** to return to the hierarchy.
 
 The settings form shows configured properties and contextual actions for the
 selected item. **Show all settings** reveals additional eligible defaults and
-inherited settings. **Advanced source information** contains read-only source
-details.
+inherited settings. Settings can show their source filename and links to shared
+usage when the editor can establish ownership.
 The dashboard link
 shows **Inspect config** when the session has read access and the editor
 cannot confirm writable fields. The workspace explains why editing is
@@ -956,7 +956,9 @@ point. The footer and status bar use the micro-widget catalog. Footer additions
 use the first available position on that side. Required widget settings still
 have to pass Glance's normal validation. The generated form can select nested
 widget types from the same registry catalog (for example, a new status bar
-with its required micro-widget list). Add-after uses the same typed form and
+with its required micro-widget list). Supported named mappings, including
+Custom API charts and Docker display labels, can be supplied in the same
+creation form. Add-after uses the same typed form and
 placement rules as append. Removing a nested definition requires the complete
 literal subtree and physical source extent to be proved; protected, commented,
 flow-style or ambiguous definitions can remain read-only.
@@ -978,15 +980,35 @@ reveal potentially derived effective values. Existing inspector redactions
 remain in place.
 
 Select a widget to see its available duplication, removal, ordering and movement
-actions. Reordering moves a verified nested block together with any comments and
-literal values it owns. A top-level widget can move to another column on the
-same page across verified existing sources. An empty column can be
+actions. Reordering moves a verified nested block together with the source
+it owns. The destination controls support compatible head, bottom, column,
+group, stack and split-column lists. An ordinary definition can also move or
+copy to another page when both page identities are unique and the editor can
+prove equivalent dashboard, named-user and guest audiences. Cross-page choices
+use the configuration page number. Transfers affecting multiple dashboards
+require confirmation for the selected destination.
+Transfers preserve the accepted YAML meaning and refuse ambiguous sources,
+invalid last-child removals and cycles. Protected settings are eligible for
+verified moves within the same page and physical source. Copying uses the
+narrower ordinary literal source policy.
+An empty column can be
 removed when the remaining layout is valid. Stage one structural action per
 Apply.
 
 Use **⋯** beside **Configuration** to manage the selected dashboard. Use **⋯**
 beside **Page** to create, configure, rename, duplicate, or reorder pages where
 the source permits. A page rename preserves its route and dashboard references.
+**Change page route** updates the page slug and its dashboard references in one
+transaction. Use lowercase letters, digits and single hyphens. Existing URLs may
+stop working after Apply. To migrate a page referenced by explicit access or
+guest rules, an operator must enable
+`server.config-inspector.editor.access-rule-migration` and grant the writer
+through `auth.config-editor-route-writers`. This grant uses the same
+`local-users`, `oidc-users`, and `oidc-subjects` forms as editor writer grants.
+The writer must also retain ordinary editor access. The review lists the
+affected source files and asks for confirmation. Apply updates verified literal
+page references in those rules alongside the page definition and dashboard
+membership.
 **Reference existing page** adds membership. **Remove from dashboard** keeps
 the definition. **Delete page definition** removes the definition and all
 affected references, so all affected source files must be writable within the
@@ -1058,6 +1080,162 @@ A leaf fragment that contains an entire eligible definition can be inlined.
 Nested directives inside the moved block, flow definitions, variable
 expressions, unsafe paths and linked files require an operator-managed edit.
 The editor cannot change the configuration outside the approved source tree.
+
+#### Browser navigation
+
+The editor supports the documented browser targets for Bookmarks and Search.
+Search engines and bangs, Hacker News and Reddit discussion links, and video
+links can use their documented placeholders in the path or as a complete
+query parameter value on a fixed HTTP(S) origin. Literal query values,
+credentials, and placeholders in the hostname remain outside the editor
+control. These settings affect browser navigation. Server-side suggestion
+and provider connectivity settings have their own configuration.
+
+#### Approved provider profiles
+
+An operator can configure a provider definition under
+`server.config-inspector.editor.provider-profiles`. Grant separately through
+`auth.config-editor-profile-writers`. The named principal must also have
+ordinary editor access and access to every dashboard and page.
+
+```yaml
+server:
+  config-inspector:
+    editor:
+      restricted-templates: true
+      provider-profiles:
+        service-summary:
+          type: custom-api
+          settings:
+            title: Service summary
+            url: https://monitor.example.org/summary
+            method: GET
+            headers:
+              Authorization: "${GLANCE_SUMMARY_AUTHORIZATION}"
+            template: <p>Service summary</p>
+auth:
+  config-editor-profile-writers:
+    local-users: [reviewer]
+```
+
+Add `micro: true` to target a footer or status-bar micro-widget. Each
+`settings` mapping uses the chosen widget's canonical YAML fields.
+Custom API profiles can carry request parameters, bodies, options and named
+subrequests. Template content still follows the existing restricted-template
+policy. Use complete operator-configured references for credentials and header
+values. Display fields, browser links and other settings require literal values.
+The editor sends the profile identifier to the browser and copies
+the approved source settings into the widget without writing resolved secrets.
+New copies carry `editor-provider-policy: isolated-v1`. This policy is
+compiled from the copied definition. Ordinary presentation defaults can
+apply. Operator request defaults for headers, basic authentication, timeouts,
+TLS overrides, proxies, limits and refresh schedules are excluded, including
+for child requests.
+Use a new approved definition to change a copied request.
+
+Copied providers use their configured HTTP(S) origins and the selected
+provider's built-in service endpoints. The scheme, host and effective port
+must match. Fixed provider paths still come from the provider implementation.
+The HTTP transport stops redirects, ignores deployment proxy variables and
+rejects alternate HTTP authorities for these copies. Custom API and Extension
+also persist `follow-redirects: false`, including Custom API named requests.
+Profiled Reddit uses official app authentication. Browser-driven RSS and
+Reddit retrieval, Reddit forward proxies and Reddit request relays remain
+operator-managed YAML modes. A Docker recipe must name the socket or endpoint.
+Image requests through Glance's resource proxy continue under its separately
+configured origin allowlist.
+
+Existing YAML without the marker keeps its prior request behavior. This
+includes earlier copies. Replacing an older definition from an approved
+profile applies the new policy. Before downgrading to a build that predates
+the policy, remove or disable affected widgets. Older builds can ignore the
+marker.
+
+An administrator can add a widget from a compatible preset, or replace a
+verified widget with a preset for the same type. Replacement changes its
+entire definition. Changing or removing the catalog entry, setting
+`disabled: true` on it, or revoking the profile grant changes future editor
+authorization. Existing widgets still use their own YAML and credential
+references. Removing runtime access requires removing or editing those
+definitions or revoking the credentials at their source. Disabled catalog
+entries still participate in ordinary configuration parsing and variable
+expansion.
+
+A granted profile writer can remove a source-proven marked widget after its
+recipe changes or disappears. For an earlier unmarked copy, a current matching
+recipe also permits removal. Operators can set
+`server.config-inspector.editor.allow-legacy-provider-removal: true` to permit
+granted profile writers to remove source-proven supported provider definitions
+without a matching recipe. This includes equivalent hand-written YAML because
+older copies have no provenance marker. Source ownership, last-child rules
+and transaction confirmation still apply.
+
+#### Approved stylesheets
+
+A writer with the separate profile grant can choose an operator-approved
+stylesheet for the global theme, an existing theme preset, or a page theme.
+Each profile uses a literal short label and a literal local `/assets/`
+stylesheet route. Keep the trusted stylesheets under the configured
+`server.assets-path`.
+
+```yaml
+server:
+  assets-path: /app/assets
+  config-inspector:
+    editor:
+      asset-profiles:
+        compact:
+          stylesheet: /assets/themes/compact.css
+auth:
+  config-editor-profile-writers:
+    local-users: [reviewer]
+```
+
+The profile editor shows the approved asset labels. A selection is
+available when the file is contained in the active assets directory and is a
+regular file. Apply checks containment and file type again. Keep the profile
+definitions and served stylesheets under operator control. Apply writes the
+selected asset route as that theme scope's `custom-css-file`.
+
+#### Approved local content files
+
+An operator can authorize individual Markdown and ICS files under a
+dedicated filesystem root. Use literal profile labels, kinds and relative
+paths. A compatible provider profile can select an approved file for
+Markdown, Calendar or ICS Events.
+
+```yaml
+server:
+  config-inspector:
+    editor:
+      file-profile-root: /app/content
+      file-profiles:
+        notice:
+          kind: markdown
+          path: announcements/notice.md
+        team-calendar:
+          kind: ics
+          path: team/calendar.ics
+      provider-profiles:
+        team-notice:
+          type: markdown
+          settings:
+            file-profile: notice
+        team-events:
+          type: calendar
+          settings:
+            sources:
+              - file-profile: team-calendar
+```
+
+The editor writes the file label into the widget. On Linux, each refresh
+opens the file within the operator root and requires a regular file up to
+4 MiB. Symlinks, hard links and mounts below the root are unavailable to
+these profiles. Keep the approved directory and files under operator
+control. Use the existing profile writer grant for application through
+the editor. Leave any `source`, `file` or `url` alternative unset on the
+same widget or event source. A Markdown provider profile with inline
+`source` accepts literal Markdown up to 32 KiB.
 
 #### Restricted template authoring
 

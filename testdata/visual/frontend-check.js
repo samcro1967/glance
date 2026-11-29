@@ -974,23 +974,29 @@ async function main() {
       throw new Error('Canonical group fixture did not switch tab state correctly');
     }
 
-    const groupTitleURL = await secondTab.getAttribute('data-title-url');
+    const groupTitleURL = 'https://github.com/samcro1967/glance';
 
-    if (!groupTitleURL) {
-      throw new Error('Selected canonical group tab does not expose its configured title URL');
+    if (await secondTab.getAttribute('data-title-url') !== groupTitleURL) {
+      throw new Error('Selected canonical group tab does not expose its expected title URL');
     }
 
-    const popupPromise = page.waitForEvent('popup');
-    await secondTab.click();
-    const groupTitlePopup = await popupPromise;
-
-    if (groupTitlePopup.url() !== groupTitleURL) {
-      throw new Error(
-        `Selected group title opened ${groupTitlePopup.url()}, want ${groupTitleURL}`
-      );
+    // Exercise the actual popup navigation against a deterministic response.
+    // The browser context also intercepts the first request of a new page.
+    const fixtureResponse = route => route.fulfill({ contentType: 'text/plain', body: 'Group title link fixture' });
+    await context.route(groupTitleURL, fixtureResponse);
+    try {
+      const popupPromise = page.waitForEvent('popup');
+      await secondTab.click();
+      const groupTitlePopup = await popupPromise;
+      await groupTitlePopup.waitForLoadState('domcontentloaded');
+      if (groupTitlePopup.url() !== groupTitleURL ||
+          await groupTitlePopup.locator('body').textContent() !== 'Group title link fixture') {
+        throw new Error(`Selected group title did not load its expected popup target: ${groupTitlePopup.url()}`);
+      }
+      await groupTitlePopup.close();
+    } finally {
+      await context.unroute(groupTitleURL, fixtureResponse);
     }
-
-    await groupTitlePopup.close();
 
     console.log('PASS selected group title URL interaction');
 
@@ -1294,16 +1300,19 @@ async function main() {
     console.log("PASS theme picker accessibility state synchronization");
 
     await openPage(page, '/themes/theme-components', coveragePath);
+    const themedWidget = page.locator('.widget').filter({
+      has: page.getByRole('heading', { name: 'Typography', exact: true })
+    });
+    const themedCard = page.locator('.visual-fixture-theme-components .glance-card').first();
+    await themedCard.waitFor({ state: 'visible' });
 
-    const themeSemanticContract = await page.evaluate(() => {
+    const themeSemanticContract = await themedWidget.evaluate(widget => {
       const root = document.documentElement;
       const header = document.querySelector('.header-container');
-      const widgetSurface = document.querySelector(
-        '.widget > .widget-content:not(.widget-content-frameless)'
-      );
-      const widgetHeader = document.querySelector('.widget > .widget-header');
-      const widgetTitle = document.querySelector('.widget > .widget-header > h2');
-      const card = document.querySelector('.glance-card');
+      const widgetSurface = widget.querySelector(':scope > .widget-content:not(.widget-content-frameless)');
+      const widgetHeader = widget.querySelector(':scope > .widget-header');
+      const widgetTitle = widgetHeader?.querySelector('h2');
+      const card = document.querySelector('.visual-fixture-theme-components .glance-card');
 
       if (!header || !widgetSurface || !widgetHeader || !widgetTitle || !card) {
         return null;
@@ -1364,9 +1373,7 @@ async function main() {
       );
     }
 
-    const themedWidgetSurface = page.locator(
-      '.widget > .widget-content:not(.widget-content-frameless)'
-    ).first();
+    const themedWidgetSurface = themedWidget.locator(':scope > .widget-content:not(.widget-content-frameless)');
     await themedWidgetSurface.hover();
 
     const widgetHoverShadow = await themedWidgetSurface.evaluate(
@@ -1379,7 +1386,6 @@ async function main() {
       );
     }
 
-    const themedCard = page.locator('.glance-card').first();
     await themedCard.hover();
 
     const cardHoverShadow = await themedCard.evaluate(

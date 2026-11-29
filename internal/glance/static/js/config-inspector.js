@@ -802,7 +802,7 @@ function layoutButton(entry) {
 }
 
 function isPageManagement(field) {
-    return ['create-page', 'duplicate-page', 'rename-page', 'remove-page', 'move-page-up', 'move-page-down',
+    return ['create-page', 'duplicate-page', 'rename-page', 'change-page-route', 'remove-page', 'move-page-up', 'move-page-down',
         'remove-from-dashboard', 'add-existing-page', 'extract-include', 'attach-include', 'inline-include'].includes(field.property);
 }
 
@@ -878,6 +878,9 @@ function renderManagement() {
 }
 
 function actionLabel(field, entry) {
+    if (field.property === 'append-provider-profile') return 'Add widget from provider profile';
+    if (field.property === 'replace-provider-profile') return 'Replace widget from provider profile';
+    if (field.property === 'remove-provider-profile') return 'Remove profiled widget';
     const [destination, includeAction] = field.property.includes('.') ? field.property.split('.', 2) : ['', field.property];
     const includeLabel = {
         'extract-include': 'Extract to new include',
@@ -890,11 +893,14 @@ function actionLabel(field, entry) {
     if (field.property === 'theme.presets.add-named-entry') return 'Add theme preset';
     if (field.property === 'theme.remove-page-theme') return 'Remove page theme override';
     if (field.property === 'create-page') return 'Add page';
+    if (field.property === 'change-page-route') return 'Change page route';
     if (field.property === 'create-dashboard') return 'Add dashboard';
     if (field.property === 'move-dashboard-up') return 'Move dashboard up';
     if (field.property === 'move-dashboard-down') return 'Move dashboard down';
     if (field.property === 'remove-page') return 'Delete page definition';
     if (field.property === 'add-existing-page') return 'Reference existing page';
+    if (field.property === 'move-to-column') return 'Move widget to';
+    if (field.property === 'duplicate-widget-to') return 'Duplicate widget to';
     if (field.property !== 'append-widget') return fieldLabel(field.property);
     return field.scope === 'footer' || entry.node.type === 'status-bar' ? 'Add micro-widget' : 'Add widget';
 }

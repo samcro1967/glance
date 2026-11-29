@@ -254,6 +254,7 @@ help:
 	@echo "  make frontend-check           Run frontend regression checks"
 	@echo "  make widget-loading-check     Check cold widget loading and late SSE delivery"
 	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
+	@echo "  make config-editor-registry-check  Exercise the generated widget creation registry in Chromium"
 	@echo "  make config-editor-gallery    Capture and verify a deterministic editor review gallery"
 	@echo "  make config-editor-coverage   Generate the configuration editor property inventory as JSON"
 	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
@@ -3121,10 +3122,13 @@ test-container-restart:
 # Frontend validation and visual QA
 # -----------------------------------------------------------------------------
 
-.PHONY: frontend-audit frontend-unit frontend-check frontend-coverage config-editor-check config-editor-docker-check visual-check visual-screenshots visual-docs visual-docs-promote visual-all
+.PHONY: frontend-audit frontend-unit frontend-check frontend-coverage config-editor-check config-editor-registry-check config-editor-docker-check visual-check visual-screenshots visual-docs visual-docs-promote visual-all
 
 config-editor-check:
 	@bash testdata/visual/run.sh config-editor
+
+config-editor-registry-check:
+	@bash testdata/visual/run.sh config-editor-registry
 
 .PHONY: config-editor-gallery
 config-editor-gallery:

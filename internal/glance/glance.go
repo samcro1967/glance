@@ -491,6 +491,8 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 	providers := &widgetProviders{
 		assetResolver:    app.StaticAssetPath,
 		resourceProxyURL: app.resolveResourceProxyURL,
+		fileProfileRoot:  config.Server.ConfigInspector.Editor.FileProfileRoot,
+		fileProfiles:     config.Server.ConfigInspector.Editor.FileProfiles,
 	}
 	app.widgetProviders = providers
 

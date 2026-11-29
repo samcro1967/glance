@@ -24,6 +24,7 @@ const (
 	configEditRemoveNamedEntry = "remove-named-entry"
 	configEditRemovePageTheme  = "remove-page-theme"
 	configEditMoveColumn       = "move-to-column"
+	configEditDuplicateTo      = "duplicate-widget-to"
 	configEditRemoveItem       = "remove-item"
 	configEditDuplicateItem    = "duplicate-item"
 	configEditAddItem          = "add-item-after"
@@ -32,17 +33,19 @@ const (
 )
 
 type configEditSequencePlan struct {
-	token           configEditToken
-	post            []byte
-	sequence        *yaml.Node
-	items           []*yaml.Node
-	expandEmptyList bool
-	emptyList       bool
-	insertOwner     *yaml.Node
-	insertKey       string
-	insertKeyIndex  int
-	extra           []configEditSequencePlan
-	scalar          string
+	token                 configEditToken
+	post                  []byte
+	sequence              *yaml.Node
+	items                 []*yaml.Node
+	expandEmptyCollection bool
+	emptyCollection       bool
+	insertOwner           *yaml.Node
+	insertKey             string
+	insertKeyIndex        int
+	insertedNode          *yaml.Node
+	changedLines          bool
+	extra                 []configEditSequencePlan
+	scalar                string
 }
 
 func configEditWidgetSequence(tree *yaml.Node, path []configEditStep) *yaml.Node {
@@ -150,8 +153,20 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 		}
 		return document.planConfigEditNamedSettingsRemoval(before, path, len(path))
 	}
+	if selector.region != "" && !configEditProviderProfileAction(selector.structure) &&
+		!configEditWidgetTransferAction(selector.structure) && !configEditMountpointAction(selector.structure) {
+		_, item, _ := selector.widgetLocation(config)
+		reorder := len(selector.parts) == 0 && !selector.collection &&
+			(selector.structure == configEditMoveUp || selector.structure == configEditMoveDown)
+		if configEditIsolatedProvider(item) && !reorder {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+	}
 	if selector.structure == configEditAddNamedEntry || selector.structure == configEditRemoveNamedEntry {
 		return planConfigEditNamedSettings(document, config, before, selector, value)
+	}
+	if configEditMountpointAction(selector.structure) {
+		return planConfigEditMountpoint(document, config, before, selector, value)
 	}
 	if configEditLayoutAction(selector.structure) || selector.scope == configEditDefinition {
 		return planConfigEditLayout(document, config, before, selector, value)
@@ -165,13 +180,19 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 	if selector.structure == configEditAppendWidget {
 		return planConfigEditWidgetAppend(document, config, before, selector, value)
 	}
-	if selector.structure == configEditMoveColumn {
+	if configEditProviderProfileAction(selector.structure) {
+		return planConfigEditProviderProfile(document, config, before, selector, value)
+	}
+	if configEditWidgetTransferAction(selector.structure) {
 		label, ok := value.(string)
-		number, err := strconv.Atoi(strings.TrimPrefix(label, "Column "))
-		if !ok || err != nil || number < 1 || label != configEditColumnLabel(number-1) {
-			return configEditSequencePlan{}, errConfigEditOperations
+		if ok && (selector.widgetTransferOptions == nil || slices.Contains(selector.widgetTransferOptions, label)) {
+			for _, target := range configEditScopedWidgetTransferTargets(config, selector.page) {
+				if target.label == label {
+					return planConfigEditWidgetTransfer(document, config, before, selector, target)
+				}
+			}
 		}
-		return planConfigEditColumnMove(document, config, before, selector, number-1, true)
+		return configEditSequencePlan{}, errConfigEditOperations
 	}
 	if selector.scope == configEditorFooterScope && !selector.collection &&
 		(selector.structure == configEditMoveUp || selector.structure == configEditMoveDown) {
@@ -241,14 +262,15 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 		if item == nil || len(location) == 0 {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
-		if selector.structure == configEditRemove && !selector.collection {
+		if (selector.structure == configEditRemove || selector.structure == configEditDuplicate) && !selector.collection {
 			original := entryFor
 			entryFor = func(node *yaml.Node) (configEditToken, bool) {
 				if token, ok := original(node); ok {
 					return token, true
 				}
+				restrictedTemplates := selector.structure == configEditRemove && config.Server.ConfigInspector.Editor.RestrictedTemplates
 				if configEditCreationLiteralWidget(node, item.GetType(), configEditMicroDestination(config, selector), 0,
-					selector.scope == configEditorFooterScope, config.Server.ConfigInspector.Editor.RestrictedTemplates) {
+					selector.scope == configEditorFooterScope, restrictedTemplates) {
 					return document.blockMappingEntry(node, true, func(string) bool { return true })
 				}
 				return configEditToken{}, false
@@ -348,7 +370,7 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 			if source[entry.end-2] == '\r' {
 				ending = "\r\n"
 			}
-			plan.emptyList = true
+			plan.emptyCollection = true
 			plan.post = append(bytes.Clone(prefix[:bytes.IndexByte(prefix, '-')]), "[]"+ending...)
 		}
 		if value != nil {
@@ -458,16 +480,21 @@ func configEditWidgetCreation(c *config, selector configEditSelector, value any)
 	return append([]string{"type: " + configEditMappingKeyText(kind)}, fields...), true
 }
 
-func planConfigEditWidgetAppend(d *configEditDocument, c *config, before *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+func configEditWidgetAppendLocation(c *config, selector configEditSelector) ([]configEditStep, widgets) {
 	path, list := selector.widgetRegion(c)
 	if len(selector.widgets) != 0 {
 		location, item, _ := selector.widgetLocation(c)
 		container, ok := item.(widgetContainer)
 		if !ok {
-			return configEditSequencePlan{}, errConfigEditOperations
+			return nil, nil
 		}
 		path, list = append(location, configEditStep{key: "widgets"}), container.childWidgets()
 	}
+	return path, list
+}
+
+func planConfigEditWidgetAppend(d *configEditDocument, c *config, before *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	path, list := configEditWidgetAppendLocation(c, selector)
 	if len(path) == 0 {
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
@@ -520,12 +547,12 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 		if !sameInspectorYAMLNode(raw, expanded) {
 			return configEditSequencePlan{}, errConfigEditSource
 		}
-		token, suffix, indent, lineEnding, ok := d.emptyBlockListEntry(key, raw)
+		token, suffix, indent, lineEnding, ok := d.emptyBlockCollection(key, raw)
 		if !ok {
 			return configEditSequencePlan{}, errConfigEditSource
 		}
 		ending, continuation = lineEnding, indent+"  "
-		plan.token, plan.expandEmptyList = token, true
+		plan.token, plan.expandEmptyCollection = token, true
 		plan.post = append(bytes.Clone(suffix), indent+"- "+lines[0]+ending...)
 	} else {
 		if raw.Style != 0 || expanded.Style != 0 {
@@ -572,71 +599,8 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 		if yaml.Unmarshal([]byte(strings.Join(lines, "\n")), &node) != nil || len(node.Content) != 1 {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
-		plan.items = slices.Insert(slices.Clone(plan.sequence.Content), insertIndex, node.Content[0])
-	}
-	return plan, nil
-}
-
-func configEditColumnLabel(index int) string {
-	return "Column " + strconv.Itoa(index+1)
-}
-
-func planConfigEditColumnMove(d *configEditDocument, c *config, before *yaml.Node, selector configEditSelector, column int, stage bool) (configEditSequencePlan, error) {
-	if selector.scope != "" || selector.region != "widgets" || len(selector.widgets) != 1 ||
-		selector.page < 0 || selector.page >= len(c.Pages) || column == selector.column {
-		return configEditSequencePlan{}, errConfigEditOperations
-	}
-	columns := c.Pages[selector.page].Columns
-	if column < 0 || column >= len(columns) || selector.column < 0 || selector.column >= len(columns) {
-		return configEditSequencePlan{}, errConfigEditOperations
-	}
-	sourcePath, sourceWidget, _ := selector.widgetLocation(c)
-	if sourceWidget == nil {
-		return configEditSequencePlan{}, errConfigEditOperations
-	}
-	sourceIndex := selector.widgets[0]
-	sourcePath = sourcePath[:len(sourcePath)-1]
-	raw, expanded := configEditWidgetSequence(d.root, sourcePath), configEditWidgetSequence(before, sourcePath)
-	if raw == nil || expanded == nil || len(raw.Content) != len(columns[selector.column].Widgets) ||
-		len(raw.Content) != len(expanded.Content) {
-		return configEditSequencePlan{}, errConfigEditSource
-	}
-	moving := raw.Content[sourceIndex]
-	entry, ok := d.widgetEntry(moving, false, false)
-	if !ok || !sameInspectorYAMLNode(moving, expanded.Content[sourceIndex]) {
-		return configEditSequencePlan{}, errConfigEditSource
-	}
-	first, err := d.token(moving.Content[0])
-	if err != nil {
-		return configEditSequencePlan{}, err
-	}
-	source := d.parsed.inspector.editFiles[entry.occurrence].contents
-	lines := strings.Split(strings.TrimSuffix(string(source[first.start:entry.end]), "\n"), "\n")
-	indent := strings.Repeat(" ", first.start-entry.start)
-	for i, line := range lines {
-		if i != 0 && !strings.HasPrefix(line, indent) {
-			return configEditSequencePlan{}, errConfigEditSource
-		}
-		lines[i] = strings.TrimSuffix(strings.TrimPrefix(line, indent), "\r")
-	}
-	destination := selector
-	destination.column = column
-	targetPath, list := destination.widgetRegion(c)
-	insert, err := d.planConfigEditListAppend(before, targetPath, len(list), lines,
-		func(node *yaml.Node) (configEditToken, bool) { return d.widgetEntry(node, true, false) }, stage)
-	if err != nil || insert.token.occurrence == entry.occurrence && insert.token.start >= entry.start && insert.token.start <= entry.end {
-		return configEditSequencePlan{}, errConfigEditSource
-	}
-	plan := configEditSequencePlan{token: entry, sequence: expanded,
-		items: slices.Delete(slices.Clone(expanded.Content), sourceIndex, sourceIndex+1), extra: []configEditSequencePlan{insert}}
-	if len(expanded.Content) == 1 {
-		ending := "\n"
-		if source[entry.end-2] == '\r' {
-			ending = "\r\n"
-		}
-		prefix := source[entry.start:first.start]
-		plan.emptyList = true
-		plan.post = append(bytes.Clone(prefix[:bytes.IndexByte(prefix, '-')]), "[]"+ending...)
+		plan.insertedNode = node.Content[0]
+		plan.items = slices.Insert(slices.Clone(plan.sequence.Content), insertIndex, plan.insertedNode)
 	}
 	return plan, nil
 }
@@ -713,7 +677,8 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 	operation.value = value
 	if operation.value == nil || !configEditLayoutAction(selector.structure) && selector.structure != configEditAdd && selector.structure != configEditAppendWidget &&
 		selector.structure != configEditAddItem && selector.structure != configEditAppendCollection && selector.structure != configEditAddNamedEntry &&
-		selector.structure != configEditMoveColumn && operation.value != true {
+		!configEditProviderProfileAction(selector.structure) && !configEditWidgetTransferAction(selector.structure) &&
+		!configEditMountpointAction(selector.structure) && operation.value != true {
 		return nil, errConfigEditOperations
 	}
 	if selector.dashboardCount(baseline.config) > 1 && !selector.allowShared {
@@ -747,7 +712,7 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 	changedLines := false
 	for _, part := range parts {
 		splices = append(splices, configEditSplice{part.token, string(part.post), true})
-		changedLines = changedLines || len(part.items) != len(part.sequence.Content)
+		changedLines = changedLines || part.changedLines || len(part.items) != len(part.sequence.Content)
 	}
 	changes, err := document.spliceChanges(splices)
 	if err != nil {
@@ -785,10 +750,10 @@ func (plan configEditSequencePlan) applySyntax() {
 		return
 	}
 	plan.sequence.Content = plan.items
-	if plan.expandEmptyList {
+	if plan.expandEmptyCollection {
 		plan.sequence.Style = 0
 	}
-	if plan.emptyList {
+	if plan.emptyCollection {
 		plan.sequence.Style = yaml.FlowStyle
 	}
 	if plan.insertOwner != nil {

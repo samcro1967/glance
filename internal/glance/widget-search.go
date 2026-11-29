@@ -10,15 +10,21 @@ import (
 var searchWidgetTemplate = mustParseTemplate("search.html", "widget-base.html")
 
 type SearchBang struct {
-	Title    string
-	Shortcut string
-	URL      string
-	RawQuery bool `yaml:"raw-query"`
+	Title    string `yaml:"title" editor-semantic:"display-title"`
+	Shortcut string `yaml:"shortcut" editor-required:"true"`
+	URL      string `yaml:"url" editor-semantic:"search-bang-template" editor-required:"true"`
+	RawQuery bool   `yaml:"raw-query"`
+
+	configuredURL string
+}
+
+func (bang *SearchBang) configEditorConfiguredString(key string) (string, bool) {
+	return bang.configuredURL, key == "url" && bang.configuredURL != ""
 }
 
 type searchShortcut struct {
-	Title string `yaml:"title"`
-	URL   string `yaml:"url"`
+	Title string `yaml:"title" editor-semantic:"display-title" editor-required:"true"`
+	URL   string `yaml:"url" editor-semantic:"search-shortcut-url" editor-required:"true"`
 	Alias string `yaml:"alias"`
 }
 
@@ -38,10 +44,10 @@ type searchWidget struct {
 	widgetBase         `yaml:",inline"`
 	Timeout            durationField       `yaml:"timeout"`
 	cachedHTML         template.HTML       `yaml:"-"`
-	SearchEngine       string              `yaml:"search-engine"`
+	SearchEngine       string              `yaml:"search-engine" editor-semantic:"search-engine-template"`
 	Bangs              []SearchBang        `yaml:"bangs"`
 	NewTab             bool                `yaml:"new-tab"`
-	Target             string              `yaml:"target"`
+	Target             string              `yaml:"target" editor-semantic:"browser-target" config-choices:"_blank,_self,_parent,_top"`
 	Autofocus          bool                `yaml:"autofocus"`
 	Placeholder        string              `yaml:"placeholder"`
 	OpenDomains        bool                `yaml:"open-domains"`
@@ -55,6 +61,14 @@ type searchWidget struct {
 	ResultsLimit       int                 `yaml:"results-limit"`
 	suggestionSlots    chan struct{}
 	suggestionEndpoint *url.URL
+	configuredEngine   *string
+}
+
+func (widget *searchWidget) configEditorConfiguredString(key string) (string, bool) {
+	if key == "search-engine" && widget.configuredEngine != nil {
+		return *widget.configuredEngine, true
+	}
+	return "", false
 }
 
 func convertSearchUrl(url string) string {
@@ -81,6 +95,8 @@ func (widget *searchWidget) initialize() error {
 		return err
 	}
 
+	configuredEngine := widget.SearchEngine
+	widget.configuredEngine = &configuredEngine
 	if widget.SearchEngine == "" {
 		widget.SearchEngine = "duckduckgo"
 	}
@@ -104,6 +120,7 @@ func (widget *searchWidget) initialize() error {
 			return fmt.Errorf("search bang #%d has no URL", i+1)
 		}
 
+		widget.Bangs[i].configuredURL = widget.Bangs[i].URL
 		widget.Bangs[i].URL = convertSearchUrl(widget.Bangs[i].URL)
 	}
 

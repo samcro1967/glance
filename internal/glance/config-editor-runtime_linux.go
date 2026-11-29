@@ -84,6 +84,18 @@ func (editor *configEditor) reconcile(active *application, recovery *configEditR
 
 func (editor *configEditor) commit(active *application, request *http.Request, candidate *configEditCandidate, revision, id string) (int, configEditorStatus) {
 	status := configEditorStatus{ID: id, Outcome: "rejected"}
+	authorize := func() int {
+		app, session, _, _, denied := editor.access(request, true)
+		if denied == 0 && !app.canUseConfigEditorPrivilege(session, candidate.privilege) {
+			return http.StatusForbidden
+		}
+		return denied
+	}
+	if candidate.privilege != 0 {
+		if denied := authorize(); denied != 0 {
+			return denied, status
+		}
+	}
 	recovery, err := editor.openRecovery(active)
 	if err != nil {
 		if errors.Is(err, errConfigEditConflict) {
@@ -120,7 +132,7 @@ func (editor *configEditor) commit(active *application, request *http.Request, c
 	if request.Context().Err() != nil {
 		return http.StatusRequestTimeout, status
 	}
-	if _, _, _, _, denied := editor.access(request, true); denied != 0 {
+	if denied := authorize(); denied != 0 {
 		return denied, status
 	}
 	if !editor.ready(active) || !candidate.matchesAccepted(active, revision) {
@@ -133,7 +145,7 @@ func (editor *configEditor) commit(active *application, request *http.Request, c
 			deniedAtRename = http.StatusRequestTimeout
 			return err
 		}
-		if _, _, _, _, denied := editor.access(request, true); denied != 0 {
+		if denied := authorize(); denied != 0 {
 			deniedAtRename = denied
 			return errConfigEditConflict
 		}

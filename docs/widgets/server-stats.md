@@ -109,6 +109,8 @@ When `true`, hides the server name and status/uptime header in the compact view 
 The name of the sensor to use for the CPU temperature. When not provided the widget will attempt to find the correct one, if it fails to do so the temperature will not be displayed. To view the available sensors you can use `sensors` command.
 
 #### `hide-mountpoints-by-default`
+For an existing server entry, the configuration editor can set this to `true`. Approved mountpoint profiles can then show individual mounts.
+
 If set to `true` you'll have to manually make each mountpoint visible by adding a `hide: false` property to it like so:
 
 ```yaml
@@ -171,6 +173,24 @@ mountpoints:
 
 #### `name`
 The name of the mountpoint which will be displayed on the widget. If not provided it will default to the mountpoint's path.
+
+The configuration editor can set a non-empty name for existing mountpoints whose source it can verify. The editor identifies these entries by number.
+
+Administrators with an explicit `auth.config-editor-profile-writers` grant can add, change, remove, show or hide configured mounts through approved aliases. Define the aliases in operator-managed YAML under `server.config-inspector.editor.mountpoint-profiles`. The browser uses aliases for these operations.
+
+```yaml
+server:
+  config-inspector:
+    editor:
+      mountpoint-profiles:
+        local-archive:
+          path: /mnt/archive
+        remote-archive:
+          path: /mnt/archive
+          agent-url: https://agent.example.net
+```
+
+An alias with no `agent-url` applies to the local collector. It authorizes use of the exact absolute path for disk usage reporting, so choose a stable mount controlled by the operator. A remote alias applies only to an existing agent with the exact configured URL and matches only paths the agent reports. Mountpoint visibility can expose usage and paths to dashboard users who can view the widget.
 
 #### `hide`
 Whether to hide this mountpoint from the widget.

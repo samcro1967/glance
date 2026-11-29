@@ -224,11 +224,19 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (url.pathname === '/calendar.ics') {
+    res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8' });
+    res.end(fs.readFileSync(path.join(__dirname, 'generated-calendar.ics')));
+    return;
+  }
+
   if (url.pathname === '/custom-api-presentation') {
     sendJson(res, {
+      name: 'glance',
       full_name: 'samcro1967/glance',
       description: 'Deterministic Custom API presentation fixture',
       stargazers_count: 1967,
+      open_issues_count: 12,
       services: [
         { name: 'Dashboard', status: 'Healthy', latency: 12 },
         { name: 'Fixture API', status: 'Healthy', latency: 7 }
@@ -243,11 +251,11 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (url.pathname === '/visual-test-extension-presentation') {
+  if (url.pathname === '/visual-test-extension-presentation' || url.pathname === '/visual-test-extension-fallback') {
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Widget-Title': 'Native Extension',
-      'Widget-Content-Type': 'presentation-v1'
+      ...(url.pathname === '/visual-test-extension-presentation' ? { 'Widget-Content-Type': 'presentation-v1' } : {})
     });
     res.end(JSON.stringify({
       blocks: [

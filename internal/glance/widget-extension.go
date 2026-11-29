@@ -19,11 +19,12 @@ const extensionWidgetDefaultTitle = "Extension"
 type extensionWidget struct {
 	widgetBase          `yaml:",inline"`
 	URL                 string               `yaml:"url" editor-required:"true"`
-	FallbackContentType string               `yaml:"fallback-content-type"`
+	FallbackContentType string               `yaml:"fallback-content-type" editor-semantic:"extension-presentation-fallback" config-choices:"presentation-v1" editor-help:"Use the typed presentation format when the provider does not declare its content type."`
 	Parameters          queryParametersField `yaml:"parameters"`
 	Headers             map[string]string    `yaml:"headers"`
 	Timeout             durationField        `yaml:"timeout"`
 	AllowInsecure       bool                 `yaml:"allow-insecure"`
+	FollowRedirects     *bool                `yaml:"follow-redirects"`
 	BasicAuth           struct {
 		Username string `yaml:"username"`
 		Password string `yaml:"password"`
@@ -60,6 +61,7 @@ func (widget *extensionWidget) update(ctx context.Context) {
 		Headers:             widget.Headers,
 		Timeout:             widget.Timeout,
 		AllowInsecure:       widget.AllowInsecure,
+		FollowRedirects:     widget.FollowRedirects,
 		BasicAuthUsername:   widget.BasicAuth.Username,
 		BasicAuthPassword:   widget.BasicAuth.Password,
 		AllowHtml:           widget.AllowHtml,
@@ -188,6 +190,10 @@ func extensionRequestHasCredentials(options extensionRequestOptions) bool {
 }
 
 func configureExtensionRedirectPolicy(client *http.Client, original *url.URL, options extensionRequestOptions) {
+	if options.FollowRedirects != nil && !*options.FollowRedirects {
+		client.CheckRedirect = stopHTTPRequestRedirect
+		return
+	}
 	if !extensionRequestHasCredentials(options) {
 		return
 	}
@@ -210,7 +216,8 @@ type extensionRequestOptions struct {
 	Headers             map[string]string    `yaml:"headers"`
 	Timeout             durationField        `yaml:"timeout"`
 	AllowInsecure       bool                 `yaml:"allow-insecure"`
-	AllowHtml           bool                 `yaml:"allow-potentially-dangerous-html"`
+	FollowRedirects     *bool
+	AllowHtml           bool `yaml:"allow-potentially-dangerous-html"`
 	BasicAuthUsername   string
 	BasicAuthPassword   string
 }

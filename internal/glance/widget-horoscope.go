@@ -34,7 +34,7 @@ var horoscopePeriods = map[string]struct{}{
 type horoscopeWidget struct {
 	Timeout    durationField `yaml:"timeout"`
 	widgetBase `yaml:",inline"`
-	Provider   string                 `yaml:"provider"`
+	Provider   string                 `yaml:"provider" editor-semantic:"horoscope-provider" config-choices:"free-horoscope-api"`
 	Signs      []string               `yaml:"signs" editor-required:"true"`
 	Periods    []string               `yaml:"periods"`
 	Readings   []horoscopePeriodGroup `yaml:"-"`

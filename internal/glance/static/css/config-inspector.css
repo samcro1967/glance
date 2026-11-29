@@ -95,8 +95,7 @@
     inline-size: 100%;
 }
 
-.inspector-settings-group + .inspector-settings-group,
-.inspector-source-details {
+.inspector-settings-group + .inspector-settings-group {
     margin-block-start: 1rem;
 }
 

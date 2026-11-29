@@ -89,6 +89,8 @@ func (editor *configEditor) handle(w http.ResponseWriter, request *http.Request)
 				code, response = http.StatusBadRequest, configEditorStatus{Outcome: "rejected"}
 				return
 			}
+			scope.profiles = active.canUseConfigEditorPrivilege(session, configEditorProfilePrivilege)
+			scope.accessRoute = active.canUseConfigEditorPrivilege(session, configEditorAccessRoutePrivilege)
 			code, response = editor.capability(active, actor, binding, now, scope, base, retain)
 		}
 	})
@@ -262,17 +264,22 @@ func (editor *configEditor) submit(active *application, request *http.Request, s
 		return http.StatusTooManyRequests, configEditorStatus{Outcome: "busy"}
 	}
 	operations := make([]configEditOperation, 0, len(submission.Operations))
+	var privilege configEditorPrivilege
 	for _, requested := range submission.Operations {
 		selector, ok := context.handles[requested.Handle]
 		if !ok {
 			return http.StatusUnprocessableEntity, configEditorStatus{Outcome: "rejected"}
 		}
+		privilege |= selector.privilege
 		selector.allowShared = submission.ConfirmShared
 		value := requested.Value
 		if requested.Reset {
 			value = configEditReset{}
 		}
 		operations = append(operations, configEditOperation{selector, value})
+	}
+	if !active.canUseConfigEditorPrivilege(session, privilege) {
+		return http.StatusForbidden, configEditorStatus{Outcome: "unavailable"}
 	}
 	document, err := readConfigEditDocument(editor.path)
 	if err != nil || !configEditorDocumentMatches(context, document) || state.digest != configEditorSourceDigest(document.parsed) {
@@ -295,6 +302,7 @@ func (editor *configEditor) submit(active *application, request *http.Request, s
 		}
 		return http.StatusUnprocessableEntity, status
 	}
+	candidate.privilege = privilege
 	if !candidate.matchesAccepted(active, context.revision) {
 		return http.StatusConflict, configEditorStatus{Outcome: "conflict"}
 	}

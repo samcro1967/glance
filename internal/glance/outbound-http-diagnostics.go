@@ -211,9 +211,19 @@ type observedRoundTripper struct {
 func (transport observedRoundTripper) RoundTrip(
 	request *http.Request,
 ) (*http.Response, error) {
+	policy := editorProviderNetworkFor(request.Context())
+	if policy != nil && !policy.permits(request) {
+		return nil, errEditorProviderDestination
+	}
 	started := time.Now()
 
 	response, err := transport.transport.RoundTrip(request)
+	if policy != nil && response != nil && response.StatusCode >= 300 && response.StatusCode < 400 {
+		// Some providers supply their own CheckRedirect callback or use the
+		// client default. Deny here before any redirect can be constructed.
+		response.Header = response.Header.Clone()
+		response.Header.Del("Location")
+	}
 
 	transport.diagnostics.record(
 		request,

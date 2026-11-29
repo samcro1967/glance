@@ -12,6 +12,7 @@ import (
 )
 
 type configEditReset struct{}
+type configEditEmptyMapping struct{}
 
 type configEditProperty struct {
 	token      configEditToken
@@ -25,6 +26,10 @@ type configEditProperty struct {
 	missing    []string
 	resetOwner *yaml.Node
 	resetField string
+	// Existing-only named entries keep their identity when their last leaf
+	// is reset, and accept an override again from their explicit empty map.
+	namedMapTransition bool
+	insertPrefix       string
 }
 
 func configEditorDefaultProven(raw, expanded *yaml.Node, widgetType, field string, effective any) bool {
@@ -73,13 +78,19 @@ func directConfigEditorMapping(node *yaml.Node) bool {
 // owner mapping. This works for ordinary block mappings, including the first
 // mapping key after a sequence dash. It never guesses a collection end.
 func (d *configEditDocument) mappingInsert(owner, expanded *yaml.Node) (configEditToken, string, string, bool) {
-	if owner == nil || expanded == nil || owner.Style != 0 || expanded.Style != 0 || len(owner.Content) < 2 {
+	if owner == nil || len(owner.Content) < 2 || owner.Content[0].Line != owner.Line {
 		return configEditToken{}, "", "", false
 	}
-	key, value := owner.Content[0], owner.Content[1]
-	raw, _ := configEditMappingValue(owner, key.Value)
-	other, _ := configEditMappingValue(expanded, key.Value)
-	if raw != key || other == nil || key.Line != owner.Line || key.Line != value.Line || key.Line != other.Line {
+	return d.mappingInsertAfter(owner, expanded, owner.Content[0].Value)
+}
+
+func (d *configEditDocument) mappingInsertAfter(owner, expanded *yaml.Node, field string) (configEditToken, string, string, bool) {
+	if owner == nil || expanded == nil || owner.Style != 0 || expanded.Style != 0 {
+		return configEditToken{}, "", "", false
+	}
+	key, value := configEditMappingValue(owner, field)
+	other, _ := configEditMappingValue(expanded, field)
+	if key == nil || value == nil || other == nil || key.Line != value.Line || key.Line != other.Line {
 		return configEditToken{}, "", "", false
 	}
 	keyToken, keyErr := d.token(key)
@@ -100,7 +111,7 @@ func (d *configEditDocument) mappingInsert(owner, expanded *yaml.Node) (configEd
 	}
 	prefix := source[line.offset:keyToken.start]
 	if !bytes.Equal(prefix, bytes.Repeat([]byte{' '}, len(prefix))) &&
-		strings.TrimSpace(string(prefix)) != "-" {
+		(key.Line != owner.Line || strings.TrimSpace(string(prefix)) != "-") {
 		return configEditToken{}, "", "", false
 	}
 	ending := "\n"
@@ -357,6 +368,8 @@ func (m configEditInsertedMapping) text(indent, ending string) string {
 
 func matchesConfigEditInsertedValue(node *yaml.Node, expected any) bool {
 	switch value := expected.(type) {
+	case configEditEmptyMapping:
+		return directConfigEditorMapping(node) && node.Style == yaml.FlowStyle && len(node.Content) == 0
 	case configEditInsertedScalar:
 		return configEditScalarNode(node, value.typed)
 	case configEditInsertedMapping:

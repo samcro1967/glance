@@ -471,6 +471,62 @@ async function propertyLifecycle(browser, directory) {
     }
 }
 
+async function widgetTransferLifecycle(browser, directory) {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1366, height: 900 } });
+    try {
+        await signIn(context, 'fixture-layout-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        const settings = page.locator('[data-inspector-properties]');
+        const apply = page.getByRole('button', { name: 'Review & apply', exact: true });
+        const applyTransfer = async () => {
+            const [response] = await Promise.all([
+                page.waitForResponse(response => response.url() === base + transactions && response.request().method() === 'POST'),
+                submitReview(page, apply),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.locator('[data-inspector-status]').filter({ hasText: 'Changes applied.' }).waitFor();
+        };
+        const selectCopy = async region => {
+            await selectItem(page, region, ['Editor fixture']);
+            const branch = page.getByRole('tree', { name: 'Configuration structure' })
+                .getByRole('treeitem', { name: region, exact: true });
+            if (await branch.getAttribute('aria-expanded') === 'false') {
+                await branch.locator(':scope > .inspector-tree-line [data-tree-toggle]').click();
+            }
+            await branch.getByRole('treeitem', { name: 'Fixture clock, clock', exact: true })
+                .locator(':scope > .inspector-tree-line .inspector-tree-label').click();
+        };
+        const root = path.join(directory, 'config/glance.yml');
+        const before = await fs.readFile(root, 'utf8');
+        const included = path.join(directory, 'config/nested/clock.yml');
+        const clock = await fs.readFile(included, 'utf8');
+        const pageEntry = '  - name: Editor fixture\n';
+        const copy = clock.split('\n').filter(Boolean).map(line => '      ' + line + '\n').join('');
+
+        await selectItem(page, 'Fixture clock, clock', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
+        await settings.getByRole('combobox', { name: 'Duplicate widget to', exact: true }).selectOption('Head widgets');
+        await applyTransfer();
+        const copied = before.replace(pageEntry, pageEntry + '    head-widgets:\n' + copy);
+        assert.equal(await fs.readFile(root, 'utf8'), copied);
+
+        await selectCopy('Head widgets');
+        await settings.getByRole('combobox', { name: 'Move widget to', exact: true }).selectOption('Bottom widgets');
+        await applyTransfer();
+        const moved = before.replace(pageEntry, pageEntry + '    bottom-widgets:\n' + copy + '    head-widgets:\n      []\n');
+        assert.equal(await fs.readFile(root, 'utf8'), moved);
+
+        await selectCopy('Bottom widgets');
+        await settings.getByRole('button', { name: 'Remove widget', exact: true }).click();
+        await applyTransfer();
+        assert.equal(await fs.readFile(root, 'utf8'), moved.replace(copy, '      []\n'));
+        assert.equal(await fs.readFile(included, 'utf8'), clock);
+        console.log('Widget copy and movement preserved the included source and unrelated YAML.');
+    } finally {
+        await context.close();
+    }
+}
+
 async function pageOrder(browser, directory) {
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     try {
@@ -650,10 +706,34 @@ async function configurationStructure(browser, directory) {
         await openManagement(page, 'page');
         await screenshot(page, 'page-management.png');
         await createNamed('page', 'Add page', 'Ops notes');
+        await selectEditorContext(page, pages, { label: 'Editor fixture' });
+        await selectItem(page, 'Fixture clock, clock', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
+        const transfer = layout.getByRole('combobox', { name: 'Duplicate widget to', exact: true });
+        const target = (await transfer.locator('option').allTextContents()).filter(label => /^Page \d+ \/ Head widgets$/.test(label));
+        assert.equal(target.length, 1, 'Only the new page shares the source audience');
+        await transfer.selectOption(target[0]);
+        await apply();
         await selectEditorContext(page, pages, { label: 'Ops notes' });
+        await selectItem(page, 'Fixture clock, clock', ['Ops notes', 'Head widgets']);
+        await layout.getByRole('button', { name: 'Remove widget', exact: true }).click();
+        await apply();
+        await selectItem(page, 'Ops notes');
         await createNamed('page', 'Rename page', 'Operations notes');
         assert.equal(await pages.locator('option:checked').textContent(), 'Operations notes');
         assert.match(await fs.readFile(root, 'utf8'), /slug: "ops-notes"/);
+        await (await openManagement(page, 'page')).getByRole('button', { name: 'Change page route', exact: true }).click();
+        const routeForm = page.getByRole('dialog', { name: 'Change page route', exact: true });
+        const routeInput = routeForm.getByLabel('slug (required)', { exact: true });
+        await routeInput.fill('invalid/route');
+        assert.equal(await routeInput.evaluate(input => input.validity.patternMismatch), true);
+        await routeInput.fill('operations-notes');
+        await routeForm.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await apply();
+        const migrated = await fs.readFile(root, 'utf8');
+        assert.match(migrated, /slug: "operations-notes"/);
+        assert.match(migrated, /- "operations-notes"/);
+        assert.equal((await context.request.get(base + '/operations-notes')).status(), 200);
+        assert.equal((await context.request.get(base + '/ops-notes')).status(), 404);
         await layout.getByRole('combobox', { name: 'Add column', exact: true }).selectOption('small');
         await apply();
         await selectItem(page, 'Column 2 · small', ['Operations notes']);
@@ -764,12 +844,12 @@ async function collectionWorkspace(browser, directory) {
             const summary = links.getByText('Example: Guide', { exact: true });
             const sameTab = item.getByLabel('Same tab', { exact: true });
             await summary.click();
-            for (const name of ['Title', 'URL', 'Icon', 'Description', 'Hide arrow', 'Same tab']) {
+            for (const name of ['Title', 'URL', 'Icon', 'Description', 'Hide arrow', 'Same tab', 'Target']) {
                 await item.getByLabel(name, { exact: true }).waitFor();
             }
             assert.equal(await item.getByLabel('Title', { exact: true }).inputValue(), 'Example: Guide');
             assert.deepEqual(await item.locator('dt').allTextContents(),
-                ['Title', 'URL', 'Icon', 'Description', 'Hide arrow', 'Same tab']);
+                ['Title', 'URL', 'Icon', 'Description', 'Hide arrow', 'Same tab', 'Target']);
             const sameTabRow = item.locator('.inspector-property').filter({
                 has: page.getByLabel('Same tab', { exact: true }),
             });
@@ -843,6 +923,560 @@ async function collectionWorkspace(browser, directory) {
         }
     }
     console.log('Named bookmark settings stay together on desktop and mobile, with selection and YAML preserved.');
+}
+
+async function navigationAndContainerSettings(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+    try {
+        await signIn(context, 'fixture-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
+        const parents = ['Second fixture', 'Column 1 · full'];
+        const review = page.getByRole('button', { name: 'Review & apply', exact: true });
+        const apply = async () => {
+            const [response] = await Promise.all([
+                page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
+                submitReview(page, review),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+
+        await selectItem(page, 'Fixture search shortcuts, search', parents);
+        await page.getByText(/^Show all settings \(/).click();
+        const engine = page.getByRole('textbox', { name: 'Search engine', exact: true });
+        await engine.fill('https://example.org/search?q={QUERY}');
+        await engine.press('Tab');
+        await apply();
+        const searchDashboard = await context.newPage();
+        try {
+            assert.equal((await searchDashboard.goto(base + '/second-fixture')).status(), 200);
+            assert.ok(await searchDashboard.locator('.search[data-default-search-url="https://example.org/search?q=!QUERY!"]').count());
+        } finally {
+            await searchDashboard.close();
+        }
+        await page.getByRole('button', { name: 'Use default for Search engine' }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), original);
+
+        const shortcuts = page.getByRole('region', { name: 'Shortcuts', exact: true });
+        await shortcuts.getByRole('button', { name: 'Add shortcut', exact: true }).click();
+        const shortcutForm = page.getByRole('dialog', { name: 'Add shortcut', exact: true });
+        await shortcutForm.getByLabel('title (required)', { exact: true }).fill('Operations guide');
+        await shortcutForm.getByLabel('url (required)', { exact: true }).fill('/second-fixture');
+        await screenshot(page, 'search-shortcut-creation.png');
+        await shortcutForm.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await apply();
+        const dashboard = await context.newPage();
+        try {
+            assert.equal((await dashboard.goto(base + '/second-fixture')).status(), 200);
+            const target = dashboard.locator('.search-shortcuts input[data-title="Operations guide"]');
+            assert.equal(await target.getAttribute('data-url'), '/second-fixture');
+        } finally {
+            await dashboard.close();
+        }
+        const shortcut = shortcuts.locator('details').filter({ has: page.locator('summary').filter({ hasText: /^Operations guide$/ }) });
+        await shortcut.locator('summary').click();
+        const url = shortcut.getByRole('textbox', { name: 'URL', exact: true });
+        assert.equal(await url.inputValue(), '/second-fixture');
+        await url.fill('https://example.org/guide');
+        await url.press('Tab');
+        await apply();
+        assert.match(await fs.readFile(root, 'utf8'), /url: "https:\/\/example\.org\/guide"/);
+        await shortcut.getByRole('button', { name: /Remove item/ }).click();
+        await apply();
+        const afterShortcut = await fs.readFile(root, 'utf8');
+        assert.equal(afterShortcut.replace(/            shortcuts:\n +\[\]\n/, ''), original);
+
+        await selectItem(page, 'Fixture container display, docker-containers', parents);
+        await page.getByRole('button', { name: 'Containers · Add named entry', exact: true }).click();
+        const containerForm = page.getByRole('dialog', { name: 'Containers · Add named entry', exact: true });
+        await containerForm.getByLabel('name (required)', { exact: true }).fill('Review_1');
+        const stageContainer = containerForm.getByRole('button', { name: 'Stage creation', exact: true });
+        assert.equal(await stageContainer.isDisabled(), true);
+        await containerForm.getByText('Optional settings', { exact: true }).click();
+        await containerForm.getByLabel('name', { exact: true }).fill('Review display');
+        await screenshot(page, 'container-display-creation.png');
+        await stageContainer.click();
+        await apply();
+        assert.match(await fs.readFile(root, 'utf8'), /containers:  # keep container overrides here\n +Review_1:\n +name: "Review display"/);
+        const name = page.getByRole('textbox', { name: 'Name', exact: true });
+        await name.fill('Updated display');
+        await name.press('Tab');
+        await apply();
+        assert.match(await fs.readFile(root, 'utf8'), /name: "Updated display"/);
+        await page.getByRole('button', { name: 'Containers · Review_1 · Remove named entry', exact: true }).click();
+        await apply();
+        const afterContainer = await fs.readFile(root, 'utf8');
+        assert.equal(afterContainer, afterShortcut.replace('containers: {} # keep container overrides here', 'containers:  # keep container overrides here\n              {}'));
+
+        await selectItem(page, 'Fixture market links, markets', parents);
+        await page.getByText(/^Show all settings \(/).click();
+        const chart = page.getByRole('textbox', { name: 'Chart link template', exact: true });
+        await chart.fill('https://example.org/chart/{SYMBOL}');
+        await chart.press('Tab');
+        await apply();
+        assert.match(await fs.readFile(root, 'utf8'), /chart-link-template: "https:\/\/example\.org\/chart\/\{SYMBOL\}"/);
+        await page.getByRole('button', { name: 'Use default for Chart link template' }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), afterContainer);
+
+        await (await treeAdd(page, 'Column 1 · full', 'Add widget')).click();
+        const library = page.getByRole('dialog', { name: 'Widget library' });
+        await library.getByRole('searchbox').fill('custom api');
+        await library.getByRole('button', { name: 'Custom Api', exact: true }).click();
+        await library.getByLabel('template (required)', { exact: true }).fill('<p>Named settings fixture</p>');
+        await library.locator('form > details > summary').click();
+        await library.getByLabel('title', { exact: true }).fill('Named settings fixture');
+        await library.getByLabel('Set charts', { exact: true }).check();
+        await library.getByRole('button', { name: 'Add charts item', exact: true }).click();
+        await library.getByLabel('name (required)', { exact: true }).fill('overview');
+        await library.getByRole('combobox', { name: 'type (required)', exact: true }).selectOption('line');
+        await screenshot(page, 'widget-creation-named-settings.png');
+        await library.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await apply();
+        assert.match(await fs.readFile(root, 'utf8'), /charts:\n +overview:\n +type: line/);
+        await selectItem(page, 'Named settings fixture, custom-api', parents);
+        await page.locator('[data-inspector-properties]').getByRole('button', { name: 'Remove widget', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), afterContainer);
+    } finally {
+        await context.close();
+    }
+    console.log('Search shortcuts, Docker display overrides and market link templates applied and preserved surrounding YAML.');
+}
+
+async function mountpointDisplaySettings(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+        await signIn(context, 'fixture-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
+        const pages = page.getByRole('combobox', { name: 'Page', exact: true });
+        const second = await pages.getByRole('option', { name: 'Second fixture', exact: true }).getAttribute('value');
+        const capability = page.waitForResponse(response =>
+            isCapabilityResponse(response) && new URL(response.url()).searchParams.get('scope')?.endsWith(':' + second));
+        await selectEditorContext(page, pages, second);
+        const reply = await (await capability).text();
+        assert.ok(reply.includes('mountpoint-1.name'), 'Missing mountpoint display capability');
+        assert.ok(!reply.includes('private/editor-mountpoint'), 'Mountpoint capability disclosed a private path');
+        assert.ok(!reply.includes('add-approved-mountpoint'), 'Ordinary writer received an administrator operation');
+        await selectItem(page, 'Fixture mountpoint labels, server-stats', ['Second fixture', 'Column 1 · full']);
+        const server = page.getByRole('region', { name: 'Servers', exact: true }).locator('details.inspector-collection-item').first();
+        if (!await server.evaluate(element => element.open)) await server.locator('summary').click();
+        const entry = server.locator('.inspector-settings-group').filter({
+            has: page.getByRole('heading', { name: 'Mountpoints · Mountpoint 1', exact: true }),
+        });
+        const label = entry.getByRole('textbox', { name: 'Name', exact: true });
+        assert.equal(await entry.getByRole('button', { name: 'Use default for Name', exact: true }).count(), 0);
+        const review = page.getByRole('button', { name: 'Review & apply', exact: true });
+        const setName = async value => {
+            await label.fill(value);
+            await label.press('Tab');
+            const [response] = await Promise.all([
+                page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
+                submitReview(page, review),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+        assert.equal(await label.inputValue(), 'Archive disk');
+        await setName('Archive display');
+        assert.equal(await fs.readFile(root, 'utf8'), original.replace("'Archive disk'", "'Archive display'"));
+        await setName('Archive disk');
+        assert.equal(await fs.readFile(root, 'utf8'), original);
+    } finally {
+        await context.close();
+    }
+    console.log('Mountpoint display edit activated while retaining its private path and visibility policy.');
+}
+
+async function sourceConditionedProperties(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+        await signIn(context, 'fixture-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
+        const pages = page.getByRole('combobox', { name: 'Page', exact: true });
+        const second = await pages.getByRole('option', { name: 'Second fixture', exact: true }).getAttribute('value');
+        const capability = page.waitForResponse(response => isCapabilityResponse(response) &&
+            new URL(response.url()).searchParams.get('scope')?.endsWith(':' + second));
+        await selectEditorContext(page, pages, second);
+        assert.ok(!(await (await capability).text()).includes('protected-check'), 'Health-check address exposed in editor capabilities');
+        const parents = ['Second fixture', 'Column 1 · full'];
+        const review = page.getByRole('button', { name: 'Review & apply', exact: true });
+        const apply = async () => {
+            const [response] = await Promise.all([
+                page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
+                submitReview(page, review),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+        await selectItem(page, 'Fixture monitor links, monitor', parents);
+        const sites = page.getByRole('region', { name: 'Sites', exact: true }).locator('details.inspector-collection-item');
+        for (const site of await sites.all()) {
+            if (!await site.evaluate(el => el.open)) await site.locator('summary').click();
+        }
+        const url = sites.first().getByRole('textbox', { name: 'URL', exact: true });
+        assert.equal(await sites.last().getByRole('textbox', { name: 'URL', exact: true }).count(), 0);
+        const setLink = async suffix => {
+            await url.fill('https://dashboard.example.test/' + suffix);
+            await url.press('Tab');
+            await apply();
+        };
+        await setLink('updated');
+        assert.equal(await fs.readFile(root, 'utf8'), original.replace('dashboard.example.test/old', 'dashboard.example.test/updated'));
+        await setLink('old');
+
+        await selectItem(page, 'Fixture extension fallback, extension', parents);
+        const additional = page.locator('.inspector-more-settings').first();
+        if (await additional.count() && !await additional.evaluate(el => el.open)) await additional.locator('summary').click();
+        const fallback = page.getByRole('combobox', { name: 'Fallback content type', exact: true });
+        await fallback.selectOption('presentation-v1');
+        await apply();
+        const edited = await fs.readFile(root, 'utf8');
+        assert.equal(edited.replace(/^ +fallback-content-type: presentation-v1\n/m, ''), original);
+        const runtime = await context.newPage();
+        await runtime.goto(base + '/second-fixture');
+        await runtime.getByText('12,402', { exact: true }).waitFor();
+        await runtime.close();
+        await page.getByRole('button', { name: 'Use default for Fallback content type', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), original);
+    } finally {
+        await context.close();
+    }
+    console.log('Monitor browser navigation and Extension presentation fallback applied without changing request configuration.');
+}
+
+async function customAPISubrequestTimeout(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+        await signIn(context, 'fixture-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
+        await selectItem(page, 'Fixture JSON template, custom-api', ['Second fixture', 'Column 1 · full']);
+
+        const group = page.locator('.inspector-settings-group').filter({
+            has: page.getByRole('heading', { name: 'Subrequests · Reports', exact: true }),
+        });
+        const timeout = group.getByRole('textbox', { name: 'Timeout', exact: true });
+        await timeout.waitFor();
+        assert.equal(await timeout.inputValue(), '4s');
+        assert.equal(await group.getByRole('textbox').count(), 1);
+        assert.doesNotMatch(await page.locator('body').textContent(), /synthetic-subrequest-private-value/);
+        const review = page.getByRole('button', { name: 'Review & apply', exact: true });
+        const apply = async () => {
+            const [reply] = await Promise.all([
+                page.waitForResponse(response => response.url() === base + transactions && response.request().method() === 'POST'),
+                submitReview(page, review),
+            ]);
+            assert.equal((await reply.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+        for (const value of ['7s', '4s']) {
+            await timeout.fill(value);
+            await timeout.press('Tab');
+            await apply();
+            assert.equal(await fs.readFile(root, 'utf8'), original.replace("timeout: '4s'", "timeout: '" + value + "'"));
+        }
+
+        const single = page.locator('.inspector-settings-group').filter({
+            has: page.getByRole('heading', { name: 'Subrequests · Single', exact: true }),
+        });
+        await single.getByRole('button', { name: 'Use default for Timeout', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), original.replace('timeout: "9s"', '{}'));
+        const resetTimeout = single.getByRole('textbox', { name: 'Timeout', exact: true });
+        if (!await resetTimeout.isVisible()) await page.getByText(/^Show all settings \(/).click();
+        assert.equal(await resetTimeout.inputValue(), '');
+        await resetTimeout.fill('9s');
+        await resetTimeout.press('Tab');
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), original);
+    } finally {
+        await context.close();
+    }
+    console.log('Custom API named subrequest timeout applied and preserved private request settings.');
+}
+
+async function providerProfileLifecycle(browser, directory) {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+    try {
+        await signIn(context, 'fixture-profile-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
+        await selectItem(page, 'Column 1 · full', ['Second fixture']);
+        const source = path.join(directory, 'config/glance.yml');
+        const original = await fs.readFile(source, 'utf8');
+        const profile = page.getByRole('combobox', { name: 'Add widget from provider profile', exact: true });
+        assert.deepEqual(await profile.locator('option').evaluateAll(options => options.slice(1).map(option => option.value)),
+            ['fixture-file-note', 'fixture-presentation', 'fixture-presentation-extended']);
+        await profile.selectOption('fixture-presentation');
+        const review = page.getByRole('button', { name: 'Review & apply', exact: true });
+        const apply = async capture => {
+            const [response] = await Promise.all([
+                page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
+                submitReview(page, review, capture),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+        await apply('provider-profile-review.png');
+        const after = await fs.readFile(source, 'utf8');
+        assert.match(after, /- type: custom-api\n\s+title: Profile fixture\n\s+url: http:\/\/127\.0\.0\.1:18089\/custom-api-presentation/);
+        assert.equal(after.replace(/          - type: custom-api\n            title: Profile fixture\n            url: http:\/\/127\.0\.0\.1:18089\/custom-api-presentation\n            template: Profile content\n            follow-redirects: false\n            editor-provider-policy: isolated-v1\n/, ''), original);
+        await selectItem(page, 'Profile fixture, custom-api', ['Second fixture', 'Column 1 · full']);
+        await page.getByRole('combobox', { name: 'Replace widget from provider profile', exact: true }).selectOption('fixture-presentation-extended');
+        await apply();
+        const replaced = await fs.readFile(source, 'utf8');
+        assert.match(replaced, /- type: custom-api\n\s+title: Extended profile fixture[\s\S]*?method: POST[\s\S]*?parameters:[\s\S]*?body:[\s\S]*?options:[\s\S]*?subrequests:/);
+        assert.match(replaced, /details:\n\s+url: http:\/\/127\.0\.0\.1:18089\/custom-api-presentation\n\s+timeout: 5s\n\s+follow-redirects: false/);
+        assert.match(replaced, /template: Extended profile content\n\s+follow-redirects: false/);
+        await selectItem(page, 'Extended profile fixture, custom-api', ['Second fixture', 'Column 1 · full']);
+        await page.getByRole('button', { name: 'Remove profiled widget', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(source, 'utf8'), original);
+        await selectItem(page, 'Fixture legacy orphan, extension', ['Second fixture', 'Column 1 · full']);
+        assert.equal(await page.getByRole('combobox', { name: 'Replace widget from provider profile', exact: true }).count(), 0);
+        await page.getByRole('button', { name: 'Remove profiled widget', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(source, 'utf8'), original.replace(
+            /          - type: extension\n            title: Fixture legacy orphan\n            url: http:\/\/127\.0\.0\.1:18089\/visual-test-extension\n/, ''));
+    } finally {
+        await context.close();
+    }
+    console.log('Approved provider recipes activated without exposure and an orphaned legacy copy was removed under its separate grant.');
+}
+
+async function rootedFileProfileLifecycle(browser, directory) {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+    try {
+        await signIn(context, 'fixture-profile-writer');
+        const page = await context.newPage();
+        const capability = page.waitForResponse(isCapabilityResponse);
+        await page.goto(base + workspace);
+        const capabilityBody = await (await capability).text();
+        assert.ok(!capabilityBody.includes('private-approved-note.md') && !capabilityBody.includes(directory));
+        await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
+        await selectItem(page, 'Column 1 · full', ['Second fixture']);
+        const source = path.join(directory, 'config/glance.yml');
+        const original = await fs.readFile(source, 'utf8');
+        const apply = async () => {
+            const [response] = await Promise.all([
+                page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
+                submitReview(page, page.getByRole('button', { name: 'Review & apply', exact: true })),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+        await page.getByRole('combobox', { name: 'Add widget from provider profile', exact: true }).selectOption('fixture-file-note');
+        await apply();
+        const inserted = '          - type: markdown\n            title: Approved file fixture\n            file-profile: fixture-note\n            editor-provider-policy: isolated-v1\n';
+        const withNote = await fs.readFile(source, 'utf8');
+        assert.ok(withNote.includes(inserted));
+        assert.equal(withNote.replace(inserted, ''), original);
+
+        const dashboard = await context.newPage();
+        assert.equal((await dashboard.goto(base + '/second-fixture')).status(), 200);
+        const rendered = dashboard.getByText('This message came from an operator-approved Markdown file.', { exact: true });
+        await rendered.waitFor({ state: 'visible', timeout: 10000 });
+        await selectItem(page, 'Approved file fixture, markdown', ['Second fixture', 'Column 1 · full']);
+        await page.getByRole('button', { name: 'Remove profiled widget', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(source, 'utf8'), original);
+        assert.equal((await dashboard.reload()).status(), 200);
+        await dashboard.locator('#page[data-enhancements-ready="true"]').waitFor();
+        assert.equal(await rendered.count(), 0);
+    } finally {
+        await context.close();
+    }
+    console.log('Rooted Markdown profile applied, rendered from the approved file, stored only its label, and was removed.');
+}
+
+async function stylesheetProfileLifecycle(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const ordinary = await browser.newContext({ ignoreHTTPSErrors: true });
+    const writer = await browser.newContext({ ignoreHTTPSErrors: true });
+    const label = 'Custom css file';
+    const stylesheetPath = '/assets/theme-page.css';
+    const openPageTheme = async (context, username) => {
+        await signIn(context, username);
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
+        await selectItem(page, 'Page theme override', ['Second fixture']);
+        return page;
+    };
+    const stylesheet = page => page.getByRole('combobox', { name: label, exact: true });
+    try {
+        const ordinaryPage = await openPageTheme(ordinary, 'fixture-writer');
+        assert.equal(await stylesheet(ordinaryPage).count(), 0);
+        assert.equal(await ordinaryPage.getByText('Choose an operator-approved stylesheet.', { exact: true }).count(), 0);
+
+        const page = await openPageTheme(writer, 'fixture-profile-writer');
+        const control = stylesheet(page);
+        const apply = async () => {
+            const [response] = await Promise.all([
+                page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
+                submitReview(page, page.getByRole('button', { name: 'Review & apply', exact: true })),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+        await control.waitFor();
+        assert.deepEqual(await control.getByRole('option').evaluateAll(options => options.map(option => option.value).filter(Boolean)), ['page-style']);
+        assert.doesNotMatch(await control.innerText(), /theme-page\.css/);
+        await control.selectOption('page-style');
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), original.replace('      density: compact\n',
+            '      density: compact\n      custom-css-file: "' + stylesheetPath + '"\n'));
+
+        const dashboard = await writer.newPage();
+        const css = dashboard.waitForResponse(response => new URL(response.url()).pathname === stylesheetPath);
+        assert.equal((await dashboard.goto(base + '/second-fixture')).status(), 200);
+        assert.equal((await css).status(), 200);
+        const link = dashboard.locator('link#page-custom-css');
+        assert.equal(new URL(await link.getAttribute('href'), base).pathname, stylesheetPath);
+        assert.ok(await link.evaluate(node => Array.from(node.sheet.cssRules).some(rule => rule.selectorText === '.theme-css-page')));
+
+        await page.getByRole('button', { name: 'Use inherited value for ' + label, exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), original);
+        assert.equal((await dashboard.reload()).status(), 200);
+        assert.equal(await link.count(), 0);
+    } finally {
+        await Promise.all([ordinary.close(), writer.close()]);
+    }
+    console.log('Approved stylesheet selected and loaded on the dashboard, then reset without changing unrelated YAML.');
+}
+
+async function accessRouteMigration(browser, directory) {
+    const ordinary = await browser.newContext({ ignoreHTTPSErrors: true });
+    const writer = await browser.newContext({ ignoreHTTPSErrors: true });
+    const guest = await browser.newContext({ ignoreHTTPSErrors: true });
+    const oldSlug = 'second-fixture';
+    const newSlug = 'second-fixture-migrated';
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const openPageMenu = async (context, username) => {
+        await signIn(context, username);
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
+        await selectItem(page, 'Second fixture');
+        return { page, menu: await openManagement(page, 'page') };
+    };
+    const routeButton = menu => menu.getByRole('button', { name: 'Change page route', exact: true });
+    const getStatus = async (context, route) => (await context.request.get(base + route)).status();
+    try {
+        const readOnlyRoute = await openPageMenu(ordinary, 'fixture-writer');
+        assert.equal(await routeButton(readOnlyRoute.menu).count(), 0);
+        const guestPage = await guest.newPage();
+        await guestPage.goto(base);
+        await guestPage.getByRole('button', { name: 'CONTINUE AS GUEST' }).click();
+        await guestPage.waitForURL(url => !url.pathname.endsWith('/login'));
+        assert.equal(await getStatus(guest, '/' + oldSlug), 200);
+        assert.equal(await getStatus(guest, '/editor-fixture'), 404);
+
+        const { page, menu } = await openPageMenu(writer, 'fixture-layout-writer');
+        await routeButton(menu).click();
+        const routeForm = page.getByRole('dialog', { name: 'Change page route', exact: true });
+        await routeForm.getByLabel('slug (required)', { exact: true }).fill(newSlug);
+        await routeForm.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await page.getByRole('button', { name: 'Review & apply', exact: true }).click();
+        const review = page.getByRole('dialog', { name: 'Review changes' });
+        await review.getByText(/Update existing access and guest rules/).waitFor();
+        const apply = review.getByRole('button', { name: 'Apply changes', exact: true });
+        assert.equal(await apply.isDisabled(), true);
+        await review.getByRole('checkbox').check();
+        const [reply] = await Promise.all([
+            page.waitForResponse(response => response.url() === base + transactions && response.request().method() === 'POST'),
+            apply.click(),
+        ]);
+        assert.equal((await reply.json()).outcome, 'activated');
+        const expected = original
+            .replace('  - name: Second fixture\n', '  - name: Second fixture\n    slug: "' + newSlug + '"\n')
+            .replaceAll('[' + oldSlug + ']', '["' + newSlug + '"]')
+            .replace('    - ' + oldSlug + '\n', '    - "' + newSlug + '"\n');
+        assert.equal(await fs.readFile(root, 'utf8'), expected);
+        assert.equal(await getStatus(writer, '/workbench/' + newSlug), 200);
+        assert.equal(await getStatus(guest, '/' + newSlug), 200);
+        assert.equal(await getStatus(guest, '/' + oldSlug), 404);
+        assert.equal(await getStatus(guest, '/workbench/' + newSlug), 404);
+        assert.equal(await getStatus(guest, '/editor-fixture'), 404);
+    } finally {
+        await Promise.all([ordinary.close(), writer.close(), guest.close()]);
+    }
+    console.log('Dedicated route migration preserved guest access and verified dashboard references after confirmation.');
+}
+
+async function mountpointProfileSettings(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+        await signIn(context, 'fixture-profile-writer');
+        const page = await context.newPage();
+        await page.goto(base + workspace);
+        const pages = page.getByRole('combobox', { name: 'Page', exact: true });
+        await selectEditorContext(page, pages, { label: 'Second fixture' });
+        await selectItem(page, 'Fixture mountpoint labels, server-stats', ['Second fixture', 'Column 1 · full']);
+        const details = page.getByRole('region', { name: 'Servers', exact: true }).locator('details.inspector-collection-item').first();
+        const open = async () => {
+            if (!await details.evaluate(element => element.open)) await details.locator('summary').click();
+        };
+        const apply = async () => {
+            const [response] = await Promise.all([
+                page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST'),
+                submitReview(page, page.getByRole('button', { name: 'Review & apply', exact: true })),
+            ]);
+            assert.equal((await response.json()).outcome, 'activated');
+            await page.getByText('Changes applied.', { exact: true }).waitFor();
+        };
+        await open();
+        const add = details.getByRole('combobox', { name: /^Add approved mountpoint/ });
+        const aliases = await add.getByRole('option').evaluateAll(options => options.map(option => option.value).filter(Boolean));
+        assert.deepEqual(aliases, ['archive', 'backup']);
+        await add.selectOption('archive');
+        await apply();
+        const mounted = await fs.readFile(root, 'utf8');
+        assert.match(mounted, /\/tmp:\n +name: "archive"\n +hide: false/);
+        await open();
+        await details.getByRole('button', { name: /^Hide approved mountpoint/ }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), mounted.replace(/(name: "archive"\n +hide: )false/, '$1true'));
+        await open();
+        await details.getByRole('button', { name: /^Show approved mountpoint/ }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), mounted);
+        await open();
+        await details.getByRole('combobox', { name: /^Change approved mountpoint/ }).selectOption('backup');
+        await apply();
+        assert.match(await fs.readFile(root, 'utf8'), /"\/var\/tmp":\n +name: "archive"\n +hide: false/);
+        await open();
+        await details.getByRole('button', { name: /^Remove approved mountpoint/ }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), original);
+    } finally {
+        await context.close();
+    }
+    console.log('Approved local mountpoint add, hide, show, replacement and removal preserved unrelated YAML.');
 }
 
 async function includeAndTemplateLifecycle(browser, directory) {
@@ -1310,6 +1944,9 @@ async function main() {
             executablePath: process.env.GLANCE_VISUAL_CHROME || '/usr/bin/google-chrome',
             args: ['--no-sandbox'],
         });
+        if (process.argv.includes('--registry')) {
+            return await require('./config-editor-registry.js').run({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview });
+        }
         if (process.argv.includes('--read-only')) {
             const context = await browser.newContext({ ignoreHTTPSErrors: true });
             try {
@@ -1350,6 +1987,14 @@ async function main() {
         await collectionWorkspace(browser, directory);
         await includeAndTemplateLifecycle(browser, directory);
         await globalSettingsAndFiles(browser, directory);
+        await navigationAndContainerSettings(browser, directory);
+        await customAPISubrequestTimeout(browser, directory);
+        await mountpointDisplaySettings(browser, directory);
+        await sourceConditionedProperties(browser, directory);
+        await mountpointProfileSettings(browser, directory);
+        await widgetTransferLifecycle(browser, directory);
+        await providerProfileLifecycle(browser, directory);
+        await rootedFileProfileLifecycle(browser, directory);
         const reader = await browser.newContext({ ignoreHTTPSErrors: true });
         try {
             await signIn(reader, 'fixture-reader');
@@ -1370,6 +2015,8 @@ async function main() {
             await reader.close();
         }
         console.log('Read-only inspector behavior passed.');
+        await stylesheetProfileLifecycle(browser, directory);
+        await accessRouteMigration(browser, directory);
     } catch (error) {
         if (evidence) await evidence.finish().catch(reportError => console.error(reportError));
         throw error;

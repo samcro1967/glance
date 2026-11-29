@@ -82,7 +82,7 @@ export function collectionItemName(item) {
 // The inspector projection retains all page/column/widget indexes and flattens
 // only the synthetic "Child widgets" section around nested widgets.
 export function editorFieldKey(field, snapshot) {
-    if (!/^[a-z][a-z0-9-]*(?:\[\d+\])?(?:\.[a-z0-9][a-z0-9-]*(?:\[\d+\])?)*$/.test(field.property) || !fieldKind(field)) return undefined;
+    if (!/^[a-z][a-z0-9-]*(?:\[\d+\])?(?:\.[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\[\d+\])?)*$/.test(field.property) || !fieldKind(field)) return undefined;
     if (field.scope === 'root-page-file') {
         return Number.isSafeInteger(field.includeReference) && field.includeReference > 1 ?
             'root-file.' + field.includeReference + ':' + field.property : undefined;
@@ -94,7 +94,7 @@ export function editorFieldKey(field, snapshot) {
     }
     if (field.scope === 'footer') {
         const index = snapshot.global?.findIndex(node => node.scope === 'footer-' + field.region);
-        return index >= 0 && (field.widgets?.length || field.property === 'append-widget')
+        return index >= 0 && (field.widgets?.length || ['append-widget', 'append-provider-profile'].includes(field.property))
             ? 'global.' + [index, ...(field.widgets ?? [])].join('.') + ':' + field.property : undefined;
     }
     if (field.scope === 'dashboard-layout') {
@@ -119,7 +119,7 @@ export function editorFieldKey(field, snapshot) {
         }
         return key + ':' + field.property;
     }
-    if (!field.widgets?.length && field.property !== 'append-widget') return undefined;
+    if (!field.widgets?.length && !['append-widget', 'append-provider-profile'].includes(field.property)) return undefined;
     let region;
     switch (field.region) {
     case 'head-widgets': region = 0; break;
@@ -130,13 +130,24 @@ export function editorFieldKey(field, snapshot) {
     return key + '.' + [region, ...(field.widgets ?? [])].join('.') + ':' + field.property;
 }
 
+const validatedTextKinds = new Set([
+    'display-title', 'duration', 'color', 'icon', 'timezone', 'cron',
+    'decoration-icon', 'asset-image', 'search-shortcut-url', 'market-link-template',
+    'search-bang-template', 'search-engine-template', 'hacker-news-comments-template',
+    'reddit-comments-template', 'video-link-template',
+]);
+
 function fieldKind(field) {
+    if (field.kind === 'profile-choice') {
+        return typeof field.value === 'string' && Array.isArray(field.options) ? 'enum' : undefined;
+    }
     if (field.value === null && field.state === 'default') {
-        if (field.kind === 'text' && Array.isArray(field.options) && field.options.length) return 'enum';
+        if (['text', 'docker-label-flag'].includes(field.kind) && Array.isArray(field.options) && field.options.length) return 'enum';
         if (['boolean', 'integer', 'decimal', 'text'].includes(field.kind)) return field.kind;
-        if (['display-title', 'duration', 'color', 'icon', 'timezone', 'cron', 'decoration-icon', 'asset-image'].includes(field.kind)) return 'text';
+        if (validatedTextKinds.has(field.kind)) return 'text';
         if (field.kind === 'url') return 'url';
     }
+    if (validatedTextKinds.has(field.kind)) return typeof field.value === 'string' ? 'text' : undefined;
     switch (field.kind) {
     case 'action': return typeof field.value === 'boolean' ? 'action' : undefined;
     case 'add-widget':
@@ -147,19 +158,11 @@ function fieldKind(field) {
     case 'integer': return Number.isSafeInteger(field.value) ? 'integer' : undefined;
     case 'decimal': return Number.isFinite(field.value) ? 'decimal' : undefined;
     case 'url': return typeof field.value === 'string' ? 'url' : undefined;
-    case 'timezone':
-    case 'cron':
-    case 'decoration-icon':
-    case 'asset-image':
-    case 'icon':
-    case 'display-title':
-    case 'duration':
-    case 'color':
-        return typeof field.value === 'string' ? 'text' : undefined;
+    case 'docker-label-flag':
     case 'text':
         if (typeof field.value !== 'string') return undefined;
         if (!field.options) return 'text';
-        return Array.isArray(field.options) && field.options.includes(field.value) ? 'enum' : undefined;
+        return Array.isArray(field.options) && (field.value === '' || field.options.includes(field.value)) ? 'enum' : undefined;
     }
 }
 
@@ -405,7 +408,11 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const kind = fieldKind(field);
         const resetLabel = field.scope !== 'global' && field.property.startsWith('theme.') ? 'Use inherited value' : 'Use default';
         const includeFile = field.property.endsWith('extract-include') || field.property.endsWith('attach-include');
-        const stage = change => draft.set(field.handle, { field, label, context: context ?? selectionLabel?.(field), dashboardLabel, ...change });
+        const stage = change => {
+            const sharedDashboards = field.optionSharedDashboards?.[change.value];
+            const stagedField = sharedDashboards === undefined ? field : { ...field, sharedDashboards };
+            draft.set(field.handle, { field: stagedField, label, context: context ?? selectionLabel?.(field), dashboardLabel, ...change });
+        };
         if (includeFile) {
             const trigger = create('button', proposed ? label + ' · ' + proposed.value : label);
             trigger.type = 'button';
@@ -507,7 +514,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             booleanState.textContent = usingDefault ? resetLabel : input.checked ? 'Enabled' : 'Disabled';
             row.append(input, booleanState);
         } else if (kind === 'enum') {
-            if (isStructuralField(field) || value === null) {
+            if (isStructuralField(field) || value === null || value === '') {
                 const placeholder = create('option', label);
                 placeholder.value = '';
                 input.append(placeholder);
@@ -545,6 +552,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             if (field.kind === 'icon' || field.kind === 'decoration-icon') input.placeholder = 'mdi:home';
             if (field.kind === 'asset-image') input.placeholder = '/assets/background.png';
             if (field.kind === 'cron') input.placeholder = '15 6 * * *';
+            if (field.kind === 'search-shortcut-url') input.placeholder = '/dashboard or https://example.org';
+            if (field.kind === 'market-link-template') input.placeholder = 'https://example.org/chart/{SYMBOL}';
             if (field.kind === 'add-item') input.placeholder = label;
             row.append(input);
         }
@@ -765,11 +774,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 choice.choose(include?.value ? ['new-include', include.value, creation] : creation);
             }
         });
+        const requiresNamedSettings = choice.field.property.endsWith('.add-named-entry');
         const updateSubmit = () => {
-            submit.disabled = fields.unavailable ||
-                (choice.field.catalog === 'widget-defaults' && !fields.collect()?.length);
+            submit.disabled = fields.unavailable || requiresNamedSettings && !fields.collect()?.length;
         };
-        if (choice.field.catalog === 'widget-defaults') form.addEventListener('change', updateSubmit);
+        if (requiresNamedSettings) {
+            form.addEventListener('input', updateSubmit);
+            form.addEventListener('change', updateSubmit);
+        }
         updateSubmit();
         libraryList.append(form);
         (fields.firstRequired ?? submit).focus();
@@ -784,11 +796,11 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         for (const field of metadata) {
             const labelText = field.name.replaceAll('-', ' ') + (field.required ? ' (required)' : '');
             if (field.kind === 'unavailable') {
-                container.append(create('p', labelText + ': this input is not supported by the generated form.'));
+                container.append(create('p', labelText + '. ' + (field.reason || 'This setting is unavailable in the editor.')));
                 unavailable = unavailable || field.required;
                 continue;
             }
-            if (['mapping', 'collection', 'scalar-list', 'widget-list'].includes(field.kind)) {
+            if (['mapping', 'collection', 'scalar-list', 'widget-list', 'named-list'].includes(field.kind)) {
                 if (depth >= maxCreationDepth) {
                     container.append(create('p', labelText + ': nested creation limit reached. Add this item after creating its parent.'));
                     unavailable = unavailable || field.required;
@@ -874,7 +886,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     contents.append(rows, add);
                     if (field.required) appendItem();
                     collect = () => {
-                        if (field.required && !items.length) return null;
+                        if ((field.required || field.kind === 'named-list') && !items.length) return null;
                         const values = items.map(item => item.collect());
                         return values.includes(null) ? null : values;
                     };
@@ -929,6 +941,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             } else {
                 input.type = field.kind === 'url' ? 'url' : 'text';
                 input.maxLength = 160;
+                if (field.kind === 'page-route') {
+                    input.pattern = '[a-z0-9]+(-[a-z0-9]+)*';
+                    input.maxLength = 80;
+                    input.placeholder = 'operations-notes';
+                    input.title = 'Use lowercase letters, digits and single hyphens.';
+                    input.spellcheck = false;
+                    input.autocomplete = 'off';
+                }
                 if (field.kind === 'page-file') {
                     input.pattern = '(?:pages/)?' + includeFilename.source.slice(1, -1);
                     input.placeholder = 'pages/example.yml';
@@ -994,7 +1014,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (Array.isArray(value)) {
             if (value[0] === 'new-include') return reviewValue(value[2]);
             if (value[0] === 'item') {
-                for (const key of ['title', 'name', 'url']) {
+                for (const key of ['title', 'name', 'slug', 'url']) {
                     const index = value.findIndex((part, i) => i % 2 === 1 && part === key);
                     const label = index < 0 ? undefined : value[index + 1];
                     if (typeof label === 'string' && label.trim()) return label.trim();
@@ -1055,6 +1075,17 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 impacts.push('Remove ' + (context || 'this page') + ' from ' + (dashboardLabel || 'this dashboard') + '. The page definition will be kept.');
             } else if (field.property === 'remove-page') {
                 impacts.push('Delete ' + (context || 'this page') + ' and its dashboard references.');
+            } else if (field.property === 'change-page-route') {
+                impacts.push('Change the route for ' + (context || 'this page') + ' and update its dashboard references. Old URLs may stop working.');
+                if (field.accessRuleMigration) {
+                    impacts.push('Update existing access and guest rules for this page so current permissions follow the new route.');
+                }
+            } else if (field.property === 'append-provider-profile') {
+                impacts.push('Activate a new widget with the operator-defined provider settings for this profile.');
+            } else if (field.property === 'replace-provider-profile') {
+                impacts.push('Replace this widget’s entire definition with the selected operator-defined profile.');
+            } else if (field.property === 'remove-provider-profile') {
+                impacts.push('Remove the widget that matches the operator-defined profile.');
             } else if (field.property === 'remove-dashboard') {
                 impacts.push('Remove ' + (context || 'this dashboard') + '. Its page definitions will be kept.');
             } else if (field.property.endsWith('.reset-collection')) {
@@ -1079,7 +1110,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (busy || loading || !capability || !draft.size || pending || !review.open || (!reviewImpact.hidden && !reviewConfirm.checked)) return;
         const { revision, csrf } = capability;
         const changes = [...draft.values()];
-        const shared = changes.some(({ field }) => field.sharedDashboards > 1 || field.affectedDashboards?.length);
+        const shared = changes.some(({ field }) => field.sharedDashboards > 1 || field.affectedDashboards?.length || field.accessRuleMigration);
         const operations = changes.map(({ field, value, reset }) => reset ? { handle: field.handle, reset } : { handle: field.handle, value });
         pending = crypto.randomUUID();
         review.close();

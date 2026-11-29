@@ -32,7 +32,7 @@ type redditWidget struct {
 	Timeout             durationField       `yaml:"timeout"`
 	Posts               forumPostList       `yaml:"-"`
 	Subreddit           string              `yaml:"subreddit" editor-required:"true"`
-	Proxy               proxyOptionsField   `yaml:"proxy"`
+	Proxy               proxyOptionsField   `yaml:"proxy" editor-semantic:"existing-reddit-proxy"`
 	Style               string              `yaml:"style"`
 	ShowThumbnails      bool                `yaml:"show-thumbnails"`
 	ShowFlairs          bool                `yaml:"show-flairs"`
@@ -40,7 +40,7 @@ type redditWidget struct {
 	TopPeriod           string              `yaml:"top-period"`
 	Search              string              `yaml:"search"`
 	ExtraSortBy         string              `yaml:"extra-sort-by"`
-	CommentsURLTemplate string              `yaml:"comments-url-template"`
+	CommentsURLTemplate string              `yaml:"comments-url-template" editor-semantic:"reddit-comments-template"`
 	Limit               int                 `yaml:"limit"`
 	CollapseAfter       int                 `yaml:"collapse-after"`
 	RequestURLTemplate  string              `yaml:"request-url-template"`

@@ -439,6 +439,7 @@ func eventOverlapsWindow(start, end, windowStart, windowEnd time.Time) bool {
 type icsEventSource struct {
 	URL           string            `yaml:"url" editor-required:"true"`
 	File          string            `yaml:"file"`
+	FileProfile   string            `yaml:"file-profile,omitempty" editor:"protected"`
 	Title         string            `yaml:"title"`
 	Timeout       durationField     `yaml:"timeout"`
 	AllowInsecure bool              `yaml:"allow-insecure"`
@@ -475,7 +476,10 @@ func newICSSourceCache() *icsSourceCache {
 	return &icsSourceCache{sources: make(map[string]*cachedICSSource)}
 }
 
-func fetchICSSource(ctx context.Context, source icsEventSource, cache *icsSourceCache) ([]byte, error) {
+func fetchICSSource(ctx context.Context, source icsEventSource, cache *icsSourceCache, providers *widgetProviders) ([]byte, error) {
+	if source.FileProfile != "" {
+		return providers.readConfigFileProfile(ctx, "ics", source.FileProfile)
+	}
 	if source.File != "" {
 		body, err := os.ReadFile(source.File)
 		if err != nil {
@@ -594,22 +598,25 @@ func validateICSSources(sources []icsEventSource, requireSources bool) error {
 		hasURL := strings.TrimSpace(source.URL) != ""
 		hasFile := strings.TrimSpace(source.File) != ""
 
-		if hasURL == hasFile {
+		if source.FileProfile == "" && hasURL == hasFile {
 			return fmt.Errorf("ICS source %d must specify exactly one of url or file", i+1)
+		}
+		if source.FileProfile != "" && (!configEditorNamedKey(source.FileProfile) || hasURL || hasFile) {
+			return fmt.Errorf("ICS source %d file-profile must be a valid label and used by itself", i+1)
 		}
 	}
 
 	return nil
 }
 
-func fetchICSResources(ctx context.Context, sources []icsEventSource, cache *icsSourceCache, windowStart, windowEnd time.Time) ([]icsEvent, error) {
+func fetchICSResources(ctx context.Context, sources []icsEventSource, cache *icsSourceCache, windowStart, windowEnd time.Time, providers *widgetProviders) ([]icsEvent, error) {
 	type result struct {
 		events []icsEvent
 		err    error
 	}
 
 	task := func(source icsEventSource) (result, error) {
-		body, err := fetchICSSource(ctx, source, cache)
+		body, err := fetchICSSource(ctx, source, cache, providers)
 		if err != nil {
 			return result{err: err}, nil
 		}

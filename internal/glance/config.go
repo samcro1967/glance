@@ -57,14 +57,16 @@ type config struct {
 	} `yaml:"server"`
 
 	Auth struct {
-		SecretKey              string                     `yaml:"secret-key"`
-		Users                  map[string]*user           `yaml:"users"`
-		OIDC                   oidcConfig                 `yaml:"oidc"`
-		Groups                 map[string]authGroupConfig `yaml:"groups"`
-		Access                 authAccessConfig           `yaml:"access"`
-		Guest                  authGuestConfig            `yaml:"guest"`
-		ConfigInspectorWriters configInspectorGrants      `yaml:"config-inspector-writers"`
-		ConfigInspector        configInspectorGrants      `yaml:"config-inspector"`
+		SecretKey                  string                     `yaml:"secret-key"`
+		Users                      map[string]*user           `yaml:"users"`
+		OIDC                       oidcConfig                 `yaml:"oidc"`
+		Groups                     map[string]authGroupConfig `yaml:"groups"`
+		Access                     authAccessConfig           `yaml:"access"`
+		Guest                      authGuestConfig            `yaml:"guest"`
+		ConfigInspectorWriters     configInspectorGrants      `yaml:"config-inspector-writers"`
+		ConfigInspector            configInspectorGrants      `yaml:"config-inspector"`
+		ConfigEditorProfileWriters configInspectorGrants      `yaml:"config-editor-profile-writers"`
+		ConfigEditorRouteWriters   configInspectorGrants      `yaml:"config-editor-route-writers"`
 	} `yaml:"auth"`
 
 	Playwright redditBrowserConfig `yaml:"playwright"`
@@ -673,6 +675,9 @@ func compileExpandedConfig(parsed *parsedYAMLConfig, logDefaults bool) (*config,
 		logWidgetDefaultsConfigured(config.WidgetDefaults, defaultsLogSummary)
 	}
 
+	if err := validateConfiguredFileProfiles(config); err != nil {
+		return nil, semanticConfigDiagnostic(parsed, semanticSources.pages, err)
+	}
 	if err := normalizeAndValidateCompiledConfigWithSources(config, parsed, semanticSources); err != nil {
 		return nil, err
 	}

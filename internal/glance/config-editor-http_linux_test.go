@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,11 @@ func configEditorHTTPFixtureWithContent(t *testing.T, content string, additional
 }
 
 func configEditorHTTPFixturePolicy(t *testing.T, content string, restrictedTemplates bool, additional ...map[string]string) (*configEditor, string, string) {
+	t.Helper()
+	return configEditorHTTPFixtureWithSourceTransform(t, content, restrictedTemplates, nil, additional...)
+}
+
+func configEditorHTTPFixtureWithSourceTransform(t *testing.T, content string, restrictedTemplates bool, transform func(string) string, additional ...map[string]string) (*configEditor, string, string) {
 	t.Helper()
 	root, configDir, recoveryDir := configEditDiskFixture(t)
 	secret := base64.StdEncoding.EncodeToString(make([]byte, AUTH_SECRET_KEY_LENGTH))
@@ -49,6 +55,9 @@ auth:
   config-inspector: {local-users: [writer, reader]}
   config-inspector-writers: {local-users: [writer, second]}
 `, recoveryDir, restrictedTemplates, secret) + content
+	if transform != nil {
+		source = transform(source)
+	}
 	writeEditSourceFixture(t, configDir, "glance.yml", source)
 	for _, files := range additional {
 		for name, image := range files {
@@ -640,7 +649,7 @@ func TestConfigEditorReadOnlyMoveDestination(t *testing.T) {
 	if code != http.StatusOK || len(fields) == 0 || after.sourceProven != before.sourceProven || after.SelectorsChecked != before.SelectorsChecked {
 		t.Fatalf("filesystem eligibility changed source proof: %d %+v -> %+v", code, before, after)
 	}
-	if findMove(fields) != nil {
+	if move := findMove(fields); move != nil && slices.Contains(move.Options, "Column 2") {
 		t.Fatal("move capability issued despite an ineligible destination")
 	}
 	for _, described := range fields {

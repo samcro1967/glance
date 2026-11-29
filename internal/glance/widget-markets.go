@@ -20,8 +20,8 @@ type marketsWidget struct {
 	Timeout            durationField   `yaml:"timeout"`
 	StocksRequests     []marketRequest `yaml:"stocks"`
 	MarketRequests     []marketRequest `yaml:"markets"`
-	ChartLinkTemplate  string          `yaml:"chart-link-template"`
-	SymbolLinkTemplate string          `yaml:"symbol-link-template"`
+	ChartLinkTemplate  string          `yaml:"chart-link-template" editor-semantic:"market-link-template"`
+	SymbolLinkTemplate string          `yaml:"symbol-link-template" editor-semantic:"market-link-template"`
 	Sort               string          `yaml:"sort-by"`
 	Markets            marketList      `yaml:"-"`
 }

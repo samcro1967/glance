@@ -30,6 +30,7 @@ const (
 	configEditDashboardUp      = "move-dashboard-up"
 	configEditDashboardDown    = "move-dashboard-down"
 	configEditRenamePage       = "rename-page"
+	configEditChangePageRoute  = "change-page-route"
 )
 
 func configEditLayoutAction(action string) bool {
@@ -37,7 +38,7 @@ func configEditLayoutAction(action string) bool {
 	case configEditAddColumn, configEditRemoveColumn, configEditColumnLeft, configEditColumnRight,
 		configEditCreatePage, configEditCopyPage, configEditRemovePage, configEditAttachPage, configEditDetachPage,
 		configEditCreateDashboard, configEditRemoveDashboard, configEditRenameDashboard, configEditCopyDashboard,
-		configEditDashboardUp, configEditDashboardDown, configEditRenamePage:
+		configEditDashboardUp, configEditDashboardDown, configEditRenamePage, configEditChangePageRoute:
 		return true
 	}
 	return false
@@ -70,6 +71,8 @@ func planConfigEditLayout(d *configEditDocument, c *config, tree *yaml.Node, sel
 		return planConfigEditColumns(d, c, tree, selector, value)
 	case configEditAttachPage, configEditDetachPage:
 		return planConfigEditMembership(d, c, tree, selector.dashboard, selector.structure, selector.page, value)
+	case configEditChangePageRoute:
+		return planConfigEditPageRoute(d, c, tree, selector, value)
 	case configEditCreateDashboard, configEditRemoveDashboard, configEditRenameDashboard, configEditCopyDashboard,
 		configEditDashboardUp, configEditDashboardDown:
 		return planConfigEditDashboard(d, c, tree, selector, value)

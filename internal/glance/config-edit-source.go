@@ -123,10 +123,10 @@ func (d *configEditDocument) blockSequenceEntry(node *yaml.Node, allowNested boo
 	return d.blockSequenceEntryWithOwnership(node, allowNested, allowKey, true)
 }
 
-func (d *configEditDocument) blockSequenceEntryWithOwnership(node *yaml.Node, allowNested bool, allowKey func(string) bool, requireUnique bool) (configEditToken, bool) {
+func (d *configEditDocument) blockSequenceEntryWithOwnership(node *yaml.Node, allowNested bool, allowKey func(string) bool, requireUnique bool, allowProfileReferences ...bool) (configEditToken, bool) {
 	first := node.Content[0]
 	startIndex := first.Line - 1
-	last, ok := d.lastStructuralToken(node, allowNested, allowKey, 0)
+	last, ok := d.lastStructuralToken(node, allowNested, allowKey, 0, allowProfileReferences...)
 	if !ok || startIndex < 0 || last.Line <= startIndex || last.Line > len(d.lines) {
 		return configEditToken{}, false
 	}
@@ -195,16 +195,36 @@ func (d *configEditDocument) blockSequenceEntryWithOwnership(node *yaml.Node, al
 	return token, true
 }
 
-func (d *configEditDocument) lastStructuralToken(node *yaml.Node, allowNested bool, allowKey func(string) bool, depth int) (yaml.ScalarPosition, bool) {
+func (d *configEditDocument) lastStructuralToken(node *yaml.Node, allowNested bool, allowKey func(string) bool, depth int, allowProfileReferences ...bool) (yaml.ScalarPosition, bool) {
 	if depth > configInspectorMaxSyntaxDepth || node.Anchor != "" || node.HeadComment != "" ||
-		node.FootComment != "" || node.Style&(yaml.TaggedStyle|yaml.FlowStyle) != 0 {
+		node.FootComment != "" || node.Style&yaml.TaggedStyle != 0 {
 		return yaml.ScalarPosition{}, false
+	}
+	if node.Style&yaml.FlowStyle != 0 {
+		// The last-item removal emits an explicit empty collection. A
+		// containing page or widget can still have a provable block boundary.
+		if !allowNested || len(node.Content) != 0 || node.Line < 1 || node.Line > len(d.lines) {
+			return yaml.ScalarPosition{}, false
+		}
+		literal := "[]"
+		if node.Kind == yaml.MappingNode {
+			literal = "{}"
+		} else if node.Kind != yaml.SequenceNode {
+			return yaml.ScalarPosition{}, false
+		}
+		line := d.lines[node.Line-1]
+		column := configEditColumnOffset(line, node.Column, node.Line == 1 && bytes.HasPrefix(line, []byte("\xef\xbb\xbf")))
+		if column < 0 || !bytes.HasPrefix(line[column:], []byte(literal)) {
+			return yaml.ScalarPosition{}, false
+		}
+		return yaml.ScalarPosition{Line: node.Line, Column: node.Column + len(literal)}, true
 	}
 	switch node.Kind {
 	case yaml.ScalarNode:
 		span, ok := d.spans[node]
+		reference := len(allowProfileReferences) != 0 && allowProfileReferences[0] && configEditProviderProfileReference.MatchString(node.Value)
 		return span.End, ok && !span.Decorated && (allowNested || span.Start.Line == span.End.Line) &&
-			!strings.Contains(node.Value, "${")
+			(!strings.Contains(node.Value, "${") || reference)
 	case yaml.MappingNode:
 		if !directConfigEditorMapping(node) {
 			return yaml.ScalarPosition{}, false
@@ -223,7 +243,7 @@ func (d *configEditDocument) lastStructuralToken(node *yaml.Node, allowNested bo
 		if !allowNested && child.Kind != yaml.ScalarNode {
 			return yaml.ScalarPosition{}, false
 		}
-		position, ok := d.lastStructuralToken(child, allowNested, allowKey, depth+1)
+		position, ok := d.lastStructuralToken(child, allowNested, allowKey, depth+1, allowProfileReferences...)
 		if !ok {
 			return yaml.ScalarPosition{}, false
 		}
@@ -232,22 +252,29 @@ func (d *configEditDocument) lastStructuralToken(node *yaml.Node, allowNested bo
 	return end, end.Line != 0
 }
 
-// An explicit empty flow list can be replaced with a block list using the
+// An explicit empty flow collection can be replaced with a block collection using the
 // parser's opening delimiter position. Require the exact literal and keep
 // its original line suffix so an inline comment stays with the parent key.
-func (d *configEditDocument) emptyBlockListEntry(key, list *yaml.Node) (configEditToken, []byte, string, string, bool) {
-	if key == nil || list.Style != yaml.FlowStyle || list.Line < key.Line || list.Line > key.Line+1 {
+func (d *configEditDocument) emptyBlockCollection(key, collection *yaml.Node) (configEditToken, []byte, string, string, bool) {
+	if key == nil || collection == nil || collection.Style != yaml.FlowStyle || collection.Anchor != "" || len(collection.Content) != 0 ||
+		collection.Line < max(1, key.Line) || collection.Line > min(len(d.lines), key.Line+1) {
+		return configEditToken{}, nil, "", "", false
+	}
+	literal := "[]"
+	if collection.Kind == yaml.MappingNode {
+		literal = "{}"
+	} else if collection.Kind != yaml.SequenceNode {
 		return configEditToken{}, nil, "", "", false
 	}
 	token, err := d.token(key)
 	if err != nil {
 		return configEditToken{}, nil, "", "", false
 	}
-	index := list.Line - 1
+	index := collection.Line - 1
 	line, edit := d.lines[index], d.parsed.editLines[index]
 	bom := index == 0 && bytes.HasPrefix(line, []byte("\xef\xbb\xbf"))
-	column := configEditColumnOffset(line, list.Column, bom)
-	if column < edit.indent || !bytes.HasPrefix(line[column:], []byte("[]")) {
+	column := configEditColumnOffset(line, collection.Column, bom)
+	if column < edit.indent || !bytes.HasPrefix(line[column:], []byte(literal)) {
 		return configEditToken{}, nil, "", "", false
 	}
 	tail := bytes.TrimSpace(line[column+2:])
@@ -255,14 +282,20 @@ func (d *configEditDocument) emptyBlockListEntry(key, list *yaml.Node) (configEd
 	start, end := edit.offset+column-edit.indent, edit.offset+len(line)-edit.indent
 	source := d.parsed.inspector.editFiles[token.occurrence].contents
 	if int(d.parsed.inspectorOccurrences[index]) != token.occurrence || start <= token.end ||
-		end >= len(source) || source[end] != '\n' || !bytes.Equal(source[start:end], line[column:]) {
+		end >= len(source) || !bytes.Equal(source[start:end], line[column:]) {
+		return configEditToken{}, nil, "", "", false
+	}
+	if source[end] == '\r' {
+		end++
+	}
+	if end >= len(source) || source[end] != '\n' {
 		return configEditToken{}, nil, "", "", false
 	}
 	ending := "\n"
-	if source[end-1] == '\r' {
+	if bytes.HasSuffix(source[start:end+1], []byte("\r\n")) {
 		ending = "\r\n"
 	}
-	if list.Line != key.Line {
+	if collection.Line != key.Line {
 		if len(tail) > 0 || len(bytes.TrimSpace(source[edit.offset:start])) > 0 {
 			return configEditToken{}, nil, "", "", false
 		}

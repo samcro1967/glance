@@ -181,7 +181,7 @@ func widgetDefaultOverrideFields(candidate widget, defaults widgetDefaultsConfig
 		return nil
 	}
 
-	resolved := resolveWidgetDefaultValues(widgetDefaultsType(candidate), defaults)
+	resolved := resolveWidgetInstanceDefaults(candidate, base, defaults)
 	capabilities := resolved.configuredCapabilities()
 	fields := make([]string, 0, len(capabilities))
 

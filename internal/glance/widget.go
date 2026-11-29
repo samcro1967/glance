@@ -77,6 +77,7 @@ func newInvalidConfiguredWidget(candidate widget, widgetType string, generatedLi
 			invalid.CSSClass = base.CSSClass
 			invalid.OpenLinksInNewTab = base.OpenLinksInNewTab
 			invalid.configuredFields = base.configuredFields
+			invalid.EditorProviderPolicy = base.EditorProviderPolicy
 			invalid.WIP = base.WIP
 			invalid.ContentAvailable = false
 			invalid.Error = err
@@ -157,6 +158,10 @@ func (w *widgets) UnmarshalYAML(node *yaml.Node) error {
 		if base, ok := widgetBaseOf(candidate); ok {
 			base.configuredFields = yamlMappingFields(&node)
 			base.configLine = node.Line
+			if err := base.configureEditorProviderPolicy(&node); err != nil {
+				*w = append(*w, newInvalidConfiguredWidget(candidate, meta.Type, node.Line, err))
+				continue
+			}
 		}
 
 		*w = append(*w, candidate)
@@ -214,6 +219,9 @@ func refreshWidget(ctx context.Context, widget widget, schedulerNow *time.Time) 
 	base, hasBase := widgetBaseOf(widget)
 	if hasBase {
 		captureWidgetPresentation(widget, base)
+		if base.editorProviderNetwork != nil {
+			ctx = context.WithValue(ctx, editorProviderContextKey{}, base.editorProviderNetwork)
+		}
 	}
 	started := time.Now()
 
@@ -330,6 +338,8 @@ type widgetBase struct {
 	CSSClass                string                 `yaml:"css-class"`
 	CustomCacheDuration     durationField          `yaml:"cache"`
 	CustomCacheCron         string                 `yaml:"cache-cron" editor-semantic:"cache-schedule"`
+	EditorProviderPolicy    string                 `yaml:"editor-provider-policy" editor:"protected"`
+	editorProviderNetwork   *editorProviderNetwork `yaml:"-"`
 	OpenLinksInNewTab       bool                   `yaml:"-"`
 	ContentAvailable        bool                   `yaml:"-"`
 	Critical                bool                   `yaml:"-"`
@@ -378,6 +388,8 @@ type widgetBase struct {
 type widgetProviders struct {
 	assetResolver    func(string) string
 	resourceProxyURL func(string) (string, error)
+	fileProfileRoot  string
+	fileProfiles     map[string]configEditorFileProfile
 }
 
 func (w *widgetBase) requiresUpdate(now *time.Time) bool {

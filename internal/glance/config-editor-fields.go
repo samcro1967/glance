@@ -86,6 +86,7 @@ func configEditorValueType(t reflect.Type) reflect.Type {
 
 type configEditorScalar struct {
 	kind     string
+	semantic string
 	group    string
 	help     string
 	options  []string
@@ -103,8 +104,11 @@ func configEditorScalarField(owner reflect.Type, key string, field configPropert
 	switch field.semantic {
 	case "display-title":
 		return "display-title"
-	case "navigation-url":
+	case "navigation-url", "monitor-site-link":
 		return "url"
+	case "search-shortcut-url", "market-link-template", "search-bang-template", "search-engine-template",
+		"hacker-news-comments-template", "reddit-comments-template", "video-link-template", "docker-label-flag":
+		return field.semantic
 	case "timezone":
 		return "timezone"
 	case "cache-schedule":
@@ -150,8 +154,36 @@ func configEditorFieldAllowed(key string, field configPropertyField) bool {
 		switch field.semantic {
 		case "display-title":
 			return key == "title" && typ == reflect.TypeFor[string]()
+		case "mountpoint-display-name":
+			return key == "name" && typ == reflect.TypeFor[string]()
+		case "hide-default-mountpoints":
+			return key == "hide-mountpoints-by-default" && typ == reflect.TypeFor[bool]()
+		case "existing-reddit-proxy":
+			return key == "proxy" && typ == reflect.TypeFor[proxyOptionsField]()
 		case "navigation-url", "timezone":
 			return !configEditorHardProtectedKey(key) && typ == reflect.TypeFor[string]()
+		case "monitor-site-link":
+			return key == "url" && typ == reflect.TypeFor[string]()
+		case "extension-presentation-fallback":
+			return key == "fallback-content-type" && typ == reflect.TypeFor[string]() && slices.Equal(field.choices, []string{"presentation-v1"})
+		case "search-shortcut-url":
+			return key == "url" && typ == reflect.TypeFor[string]()
+		case "market-link-template":
+			return (key == "chart-link-template" || key == "symbol-link-template") && typ == reflect.TypeFor[string]()
+		case "search-bang-template":
+			return key == "url" && typ == reflect.TypeFor[string]()
+		case "search-engine-template":
+			return key == "search-engine" && typ == reflect.TypeFor[string]()
+		case "hacker-news-comments-template", "reddit-comments-template":
+			return key == "comments-url-template" && typ == reflect.TypeFor[string]()
+		case "video-link-template":
+			return key == "video-url-template" && typ == reflect.TypeFor[string]()
+		case "browser-target":
+			return key == "target" && typ == reflect.TypeFor[string]() && len(field.choices) != 0
+		case "horoscope-provider":
+			return key == "provider" && typ == reflect.TypeFor[string]() && slices.Equal(field.choices, []string{defaultHoroscopeProvider})
+		case "docker-label-flag":
+			return (key == "hide" || key == "same-tab") && typ == reflect.TypeFor[string]()
 		case "cache-schedule":
 			return key == "cache-cron" && typ == reflect.TypeFor[string]()
 		case "decoration-icon":
@@ -176,8 +208,13 @@ func configEditorFieldAllowed(key string, field configPropertyField) bool {
 		case "presentation-kind":
 			return key == "type" && typ == reflect.TypeFor[string]() && len(field.choices) != 0
 		case "named-settings":
+			if configEditorNamedLeavesType(typ) != nil {
+				return false
+			}
 			_, ok := configEditorNamedSettingsType(typ)
 			return ok
+		case "named-settings-leaves":
+			return configEditorNamedLeavesType(typ) != nil
 		default:
 			return false
 		}
@@ -188,8 +225,21 @@ func configEditorFieldAllowed(key string, field configPropertyField) bool {
 // Structural removal may use the same literal-link policy, but not an
 // expanded environment value, ambiguous scalar or unrelated server endpoint.
 func configEditorLiteralNavigationField(key string, field configPropertyField, node *yaml.Node) bool {
-	return field.semantic == "navigation-url" && configEditorFieldAllowed(key, field) &&
-		inspectorScalarCandidate(node) && node.Anchor == "" && node.ShortTag() == "!!str" && configEditorSafeNavigationURL(node.Value)
+	if !configEditorFieldAllowed(key, field) || !inspectorScalarCandidate(node) || node.Anchor != "" || node.ShortTag() != "!!str" {
+		return false
+	}
+	switch field.semantic {
+	case "navigation-url":
+		return configEditorSafeNavigationURL(node.Value)
+	case "search-shortcut-url":
+		return configEditorSafeSearchShortcutURL(node.Value)
+	case "market-link-template":
+		return configEditorSafeMarketLinkTemplate(node.Value)
+	case "search-bang-template", "search-engine-template", "hacker-news-comments-template", "reddit-comments-template", "video-link-template":
+		_, ok := configEditorText(field.semantic, node.Value)
+		return ok
+	}
+	return false
 }
 
 func configEditorProtectedKey(key string) bool {
@@ -211,7 +261,7 @@ func configEditorHardProtectedKey(key string) bool {
 	switch key {
 	case "type", "slug", "widgets", "head-widgets", "bottom-widgets", "columns", "presets",
 		"username", "id", "method", "provider", "query", "search", "server", "service",
-		"target", "archive-url", "cache-cron", "storage":
+		"target", "archive-url", "cache-cron", "storage", "follow-redirects", editorProviderPolicyKey:
 		return true
 	}
 	for _, part := range strings.Split(key, "-") {
@@ -256,6 +306,32 @@ type configEditorNamedMap interface {
 	configEditorNamedValue(string) reflect.Value
 }
 
+// An existing-only projection publishes individual typed leaves. Membership
+// is owned by a different policy and is never writable through this adapter.
+type configEditorNamedLeafMap interface {
+	configEditorNamedMap
+	configEditorNamedLeafType() reflect.Type
+}
+
+func configEditorNamedLeavesType(typ reflect.Type) reflect.Type {
+	typ = configEditorNamedAdapterType(typ)
+	if !reflect.PointerTo(typ).Implements(reflect.TypeFor[configEditorNamedLeafMap]()) {
+		return nil
+	}
+	return reflect.New(typ).Interface().(configEditorNamedLeafMap).configEditorNamedLeafType()
+}
+
+func configEditorHasNamedSettings(field configPropertyField) bool {
+	return field.semantic == "named-settings" || field.semantic == "named-settings-leaves"
+}
+
+func configEditorNamedSettingsKey(named configEditorNamedMap, name string) bool {
+	if policy, ok := named.(interface{ configEditorNamedKey(string) bool }); ok {
+		return policy.configEditorNamedKey(name)
+	}
+	return configEditorNamedKey(name)
+}
+
 func (om *orderedYAMLMap[K, V]) configEditorNamedValues(visit func(string, reflect.Value) bool) bool {
 	if reflect.TypeFor[K]() != reflect.TypeFor[string]() || configEditorValueType(reflect.TypeFor[V]()).Kind() != reflect.Struct {
 		return true
@@ -297,14 +373,17 @@ func (om *orderedYAMLMap[K, V]) configEditorNamedValue(name string) reflect.Valu
 }
 
 // Only explicitly annotated fields can use this adapter. A named Go map
-// may define a custom decoder, so only ordinary maps and the established
-// ordered-map interface qualify; arbitrary map values remain opaque.
+// may define a custom decoder, so it must explicitly supply the editor's
+// reflected value type and entry interface. Arbitrary map values stay opaque.
 func configEditorNamedSettingsType(typ reflect.Type) (reflect.Type, bool) {
 	typ = configEditorValueType(typ)
+	if item := configEditorNamedLeavesType(typ); item != nil {
+		return item, item.Kind() == reflect.Struct
+	}
 	if typ.Kind() == reflect.Map && typ.PkgPath() == "" && typ.Key() == reflect.TypeFor[string]() && typ.Elem().Kind() == reflect.Struct {
 		return typ.Elem(), true
 	}
-	if typ.Kind() == reflect.Struct {
+	if typ.Kind() == reflect.Struct || typ.Kind() == reflect.Map {
 		if named, ok := reflect.New(typ).Interface().(configPropertyMap); ok && reflect.PointerTo(typ).Implements(reflect.TypeFor[configEditorNamedMap]()) {
 			item := configEditorValueType(named.configPropertyValueType())
 			return item, item.Kind() == reflect.Struct
@@ -348,7 +427,10 @@ func configEditorNamedSettingsValue(value reflect.Value) (configEditorNamedMap, 
 	if !ok {
 		return nil, nil, false
 	}
-	if value.Kind() == reflect.Map {
+	if adapter := configEditorNamedAdapterType(value.Type()); adapter != value.Type() {
+		value = value.Convert(adapter)
+	}
+	if value.Kind() == reflect.Map && value.Type().PkgPath() == "" {
 		return configEditorPlainNamedMap{value}, typ, true
 	}
 	named, ok := configEditorNamedOwner(value)
@@ -368,7 +450,7 @@ func configEditorNamedKey(name string) bool {
 }
 
 func configEditorNamedOwner(owner reflect.Value) (configEditorNamedMap, bool) {
-	if !owner.IsValid() || owner.Kind() != reflect.Struct || !owner.CanInterface() {
+	if !owner.IsValid() || !owner.CanInterface() {
 		return nil, false
 	}
 	if !reflect.PointerTo(owner.Type()).Implements(reflect.TypeFor[configEditorNamedMap]()) {
@@ -434,17 +516,26 @@ func visitConfigEditorScalars(owner reflect.Value, path []configEditStep, visit 
 				continue
 			}
 			value := configEditorReadField(owner, field.index)
-			if field.semantic == "named-settings" {
+			if configEditorHasNamedSettings(field) {
 				named, item, ok := configEditorNamedSettingsValue(value)
 				if !ok {
 					continue
 				}
 				parts := append(slices.Clone(path), configEditStep{key: key})
-				if len(items) > 2 && !items[2](parts, item) {
+				if field.semantic == "named-settings" && len(items) > 2 && !items[2](parts, item) {
 					return false
 				}
+				labels, labeled := named.(interface{ configEditorNamedLabel(int) string })
+				index := 0
 				if !named.configEditorNamedValues(func(name string, entry reflect.Value) bool {
-					return visitConfigEditorScalars(entry, append(slices.Clone(parts), configEditStep{key: name}), visit, items...)
+					step := configEditStep{key: name}
+					if labeled {
+						// The display identifier is separate from the proved
+						// source key used to resolve this private entry.
+						step.label = labels.configEditorNamedLabel(index)
+						index++
+					}
+					return visitConfigEditorScalars(entry, append(slices.Clone(parts), step), visit, items...)
 				}) {
 					return false
 				}
@@ -541,7 +632,7 @@ func configEditorReflectOwner(owner reflect.Value, parts []configEditStep) refle
 		if !found || !configEditorFieldAllowed(part.key, field) {
 			return reflect.Value{}
 		}
-		namedSettings = field.semantic == "named-settings"
+		namedSettings = configEditorHasNamedSettings(field)
 		owner = configEditorReadField(owner, field.index)
 	}
 	return owner
@@ -560,6 +651,15 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 	if kind == "" {
 		return configEditorScalar{}, false
 	}
+	if field.semantic == "monitor-site-link" {
+		if owner.Type() != reflect.TypeFor[monitorSite]() || !owner.CanInterface() {
+			return configEditorScalar{}, false
+		}
+		site := owner.Interface().(monitorSite)
+		if site.SiteStatusRequest == nil || site.CheckURL == "" {
+			return configEditorScalar{}, false
+		}
+	}
 	value := configEditorReadField(owner, field.index)
 	if !value.IsValid() {
 		return configEditorScalar{}, false
@@ -567,7 +667,9 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 	for value.Kind() == reflect.Pointer && !value.IsNil() {
 		value = value.Elem()
 	}
-	scalar := configEditorScalar{kind: kind, group: field.group, help: field.help, options: configEditorOptions(owner.Type(), key)}
+	scalar := configEditorScalar{kind: kind, semantic: field.semantic, group: field.group, help: field.help, options: configEditorOptions(owner.Type(), key)}
+	// Clearing either setting can expose mountpoint paths.
+	scalar.required = field.semantic == "mountpoint-display-name" || field.semantic == "hide-default-mountpoints"
 	if value.Kind() == reflect.Pointer && value.IsNil() {
 		return scalar, true
 	}
@@ -584,6 +686,21 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 	case "url":
 		scalar.value = value.String()
 		return scalar, configEditorSafeNavigationURL(value.String())
+	case "search-shortcut-url", "market-link-template", "search-bang-template", "search-engine-template",
+		"hacker-news-comments-template", "reddit-comments-template", "video-link-template":
+		text := value.String()
+		// Search initialize converts placeholders and named engines to
+		// browser-ready links. Source proof needs the original YAML spelling.
+		if owner.CanAddr() && owner.Addr().CanInterface() {
+			if configured, ok := owner.Addr().Interface().(interface{ configEditorConfiguredString(string) (string, bool) }); ok {
+				if original, available := configured.configEditorConfiguredString(key); available {
+					text = original
+				}
+			}
+		}
+		scalar.value = text
+		_, ok := configEditorText(kind, text)
+		return scalar, ok
 	case "timezone":
 		scalar.value = value.String()
 		return scalar, configEditorSafeTimezone(value.String())
@@ -613,6 +730,10 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 		scalar.value = value.Bool()
 	case reflect.String:
 		text := value.String()
+		if scalar.semantic == "extension-presentation-fallback" && text == "" {
+			scalar.value = text
+			return scalar, true
+		}
 		if len(scalar.options) > 0 {
 			if text == "" {
 				text = field.choiceDefault
@@ -728,6 +849,23 @@ func configEditorText(kind, value string) (string, bool) {
 		return value, configEditorSafeDisplayTitle(value)
 	case "url":
 		return value, configEditorSafeNavigationURL(value)
+	case "search-shortcut-url":
+		return value, configEditorSafeSearchShortcutURL(value)
+	case "market-link-template":
+		return value, configEditorSafeMarketLinkTemplate(value)
+	case "search-bang-template":
+		return value, configEditorSafeBrowserTemplate(value, "{QUERY}")
+	case "search-engine-template":
+		_, builtIn := searchEngines[value]
+		return value, builtIn || configEditorSafeBrowserTemplate(value, "{QUERY}")
+	case "hacker-news-comments-template":
+		return value, configEditorSafeBrowserTemplate(value, "{POST-ID}")
+	case "reddit-comments-template":
+		return value, configEditorSafeBrowserTemplate(value, "{SUBREDDIT}", "{POST-ID}", "{POST-PATH}")
+	case "video-link-template":
+		return value, configEditorSafeBrowserTemplate(value, "{VIDEO-ID}")
+	case "docker-label-flag":
+		return value, value == "true" || value == "false"
 	case "icon":
 		return value, configEditorSafeIcon(value)
 	case "timezone":
@@ -738,6 +876,8 @@ func configEditorText(kind, value string) (string, bool) {
 		return value, configEditorSafeDecorationIcon(value)
 	case "asset-image":
 		return value, configEditorSafeAssetImage(value)
+	case "approved-stylesheet":
+		return value, value == "" || configEditorSafeStylesheet(value)
 	}
 	if !configEditorSafeText(value) {
 		return "", false
@@ -762,7 +902,7 @@ func configEditorText(kind, value string) (string, bool) {
 func (s configEditorScalar) encode(value any, style yaml.Style) (string, bool) {
 	switch requested := value.(type) {
 	case bool:
-		return strconv.FormatBool(requested), s.kind == "boolean"
+		return strconv.FormatBool(requested), s.kind == "boolean" && (s.semantic != "hide-default-mountpoints" || requested)
 	case string:
 		if s.required && requested == "" {
 			return "", false
@@ -780,6 +920,9 @@ func (s configEditorScalar) encode(value any, style yaml.Style) (string, bool) {
 			encoded, err := json.Marshal(requested)
 			return string(encoded), err == nil
 		case 0:
+			if s.kind == "docker-label-flag" {
+				return requested, true
+			}
 			if len(s.options) > 0 {
 				// Choice metadata is not a YAML escaping rule. Preserve the
 				// old plain style only when it decodes to the exact string.

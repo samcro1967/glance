@@ -20,6 +20,42 @@ import (
 
 type customAPIRoundTripperFunc func(*http.Request) (*http.Response, error)
 
+func TestCustomAPIRequestRedirectPolicyPreservesOriginalMethod(t *testing.T) {
+	targetRequests := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			targetRequests <- r.Method
+			_, _ = io.WriteString(w, `{"target":true}`)
+			return
+		}
+		if r.Method != http.MethodPost {
+			t.Errorf("original request method = %q", r.Method)
+		}
+		w.Header().Set("Location", "/target")
+		w.WriteHeader(http.StatusFound)
+		_, _ = io.WriteString(w, `{"redirect":true}`)
+	}))
+	defer server.Close()
+	policy := false
+	for _, configured := range []*bool{&policy, nil} {
+		request := &CustomAPIRequest{URL: server.URL + "/initial", Method: http.MethodPost, Body: map[string]string{"input": "fixture"}, FollowRedirects: configured}
+		if err := request.initialize(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := fetchCustomAPIResponse(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if configured != nil {
+			if data.Response.StatusCode != http.StatusFound || len(targetRequests) != 0 {
+				t.Fatal("disabled redirect did not retain the original response")
+			}
+		} else if data.Response.StatusCode != http.StatusOK || len(targetRequests) != 1 || <-targetRequests != http.MethodGet {
+			t.Fatal("legacy request did not follow its standard redirected method")
+		}
+	}
+}
+
 func (f customAPIRoundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return f(request)
 }

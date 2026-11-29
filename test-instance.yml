@@ -1730,17 +1730,14 @@ pages:
 
       - size: medium
         widgets:
-          - type: custom-api
+          # The styling fixture must be available before scheduled provider refreshes.
+          - type: html
             title: Semantic Components
-            url: https://api.github.com/repos/samcro1967/glance
-            cache: 1h
-            headers:
-              Accept: application/vnd.github+json
-            template: |
-              <div class="glance-grid">
+            source: |
+              <div class="glance-grid visual-fixture-theme-components">
                 <div class="glance-card">
                   <div class="glance-secondary">Secondary label</div>
-                  <div class="size-h2 color-highlight">{{ .JSON.Int "stargazers_count" | formatNumber }}</div>
+                  <div class="size-h2 color-highlight">1,967</div>
                   <div class="glance-muted">Muted supporting text</div>
                   <div class="margin-top-10"><span class="glance-badge">Badge</span> <span class="glance-status">Status</span></div>
                 </div>
@@ -1748,11 +1745,11 @@ pages:
                   <div class="glance-key-values">
                     <div class="glance-key-value">
                       <span class="glance-key">Repository</span>
-                      <strong class="glance-value">{{ .JSON.String "name" }}</strong>
+                      <strong class="glance-value">glance</strong>
                     </div>
                     <div class="glance-key-value">
                       <span class="glance-key">Issues</span>
-                      <strong class="glance-value">{{ .JSON.Int "open_issues_count" | formatNumber }}</strong>
+                      <strong class="glance-value">12</strong>
                     </div>
                   </div>
                 </div>

@@ -12,15 +12,56 @@ import (
 )
 
 type configEditorSettings struct {
-	Enabled             bool   `yaml:"enabled"`
-	Origin              string `yaml:"origin"`
-	Recovery            string `yaml:"recovery-directory"`
-	Coordination        string `yaml:"coordination"`
-	RestrictedTemplates bool   `yaml:"restricted-templates"`
+	Enabled                    bool                                     `yaml:"enabled"`
+	Origin                     string                                   `yaml:"origin"`
+	Recovery                   string                                   `yaml:"recovery-directory"`
+	Coordination               string                                   `yaml:"coordination"`
+	RestrictedTemplates        bool                                     `yaml:"restricted-templates"`
+	MountpointProfiles         map[string]configEditorMountpointProfile `yaml:"mountpoint-profiles" editor:"protected"`
+	AssetProfiles              map[string]configEditorAssetProfile      `yaml:"asset-profiles" editor:"protected"`
+	FileProfileRoot            string                                   `yaml:"file-profile-root" editor:"protected"`
+	FileProfiles               map[string]configEditorFileProfile       `yaml:"file-profiles" editor:"protected"`
+	AccessRuleMigration        bool                                     `yaml:"access-rule-migration"`
+	ProviderProfiles           map[string]configEditorProviderProfile   `yaml:"provider-profiles"`
+	AllowLegacyProviderRemoval bool                                     `yaml:"allow-legacy-provider-removal" editor:"protected"`
+}
+
+type configEditorPrivilege uint8
+
+const (
+	configEditorProfilePrivilege configEditorPrivilege = 1 << iota
+	configEditorAccessRoutePrivilege
+)
+
+func (a *application) canUseConfigEditorPrivilege(session authenticatedSession, privilege configEditorPrivilege) bool {
+	if privilege == 0 {
+		return true
+	}
+	if session.Method == authMethodGuest || !a.canWriteConfig(session) ||
+		privilege & ^(configEditorProfilePrivilege|configEditorAccessRoutePrivilege) != 0 {
+		return false
+	}
+	if privilege&configEditorProfilePrivilege != 0 && !a.Config.Auth.ConfigEditorProfileWriters.matches(session) {
+		return false
+	}
+	return privilege&configEditorAccessRoutePrivilege == 0 ||
+		a.Config.Server.ConfigInspector.Editor.AccessRuleMigration && a.Config.Auth.ConfigEditorRouteWriters.matches(session)
 }
 
 func validateConfigEditor(c *config) error {
 	editor := &c.Server.ConfigInspector.Editor
+	if err := validateConfigEditorFileProfiles(editor.FileProfileRoot, editor.FileProfiles); err != nil {
+		return err
+	}
+	if err := validateConfigEditorProviderProfiles(editor.ProviderProfiles, editor.RestrictedTemplates); err != nil {
+		return err
+	}
+	if err := validateConfigInspectorGrants(c, c.Auth.ConfigEditorProfileWriters, "auth.config-editor-profile-writers"); err != nil {
+		return err
+	}
+	if err := validateConfigInspectorGrants(c, c.Auth.ConfigEditorRouteWriters, "auth.config-editor-route-writers"); err != nil {
+		return err
+	}
 	if !editor.Enabled {
 		return nil
 	}
@@ -32,10 +73,13 @@ func validateConfigEditor(c *config) error {
 		return errors.New("server.config-inspector.editor.origin must be an HTTPS origin")
 	}
 	editor.Origin = origin
+	if err := validateConfigEditorAssetProfiles(editor.AssetProfiles); err != nil {
+		return err
+	}
 	if editor.Coordination != "cooperative" || !filepath.IsAbs(editor.Recovery) || filepath.Clean(editor.Recovery) != editor.Recovery {
 		return errors.New("server.config-inspector.editor requires cooperative coordination and an absolute recovery-directory")
 	}
-	return nil
+	return validateConfigEditorMountpointProfiles(editor.MountpointProfiles)
 }
 
 func configEditorHTTPSOrigin(raw string) (string, bool) {

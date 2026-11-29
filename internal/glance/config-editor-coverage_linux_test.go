@@ -579,10 +579,12 @@ func TestConfigEditNestedScalarListRoundTrip(t *testing.T) {
 
 func TestConfigEditNamedSettingsLifecycle(t *testing.T) {
 	const page = "pages:\n  - name: Home\n    columns:\n      - size: full\n"
-	for _, fixture := range []struct{ name, prefix, want string }{
-		{"absent", "", "theme:\n  presets:\n    evening:\n      light: false\n"},
-		{"parent", "theme:\n  light: true # keep\n", "theme:\n  light: true # keep\n  presets:\n    evening:\n      light: false\n"},
-		{"existing", "theme:\n  presets:\n    morning:\n      light: true # keep\n", "theme:\n  presets:\n    evening:\n      light: false\n    morning:\n      light: true # keep\n"},
+	for _, fixture := range []struct{ name, prefix, want, afterRemove string }{
+		{"absent", "", "theme:\n  presets:\n    evening:\n      light: false\n", ""},
+		{"parent", "theme:\n  light: true # keep\n", "theme:\n  light: true # keep\n  presets:\n    evening:\n      light: false\n", "theme:\n  light: true # keep\n"},
+		{"existing", "theme:\n  presets:\n    morning:\n      light: true # keep\n", "theme:\n  presets:\n    evening:\n      light: false\n    morning:\n      light: true # keep\n", "theme:\n  presets:\n    morning:\n      light: true # keep\n"},
+		{"empty with comment", "theme:\n  presets: {} # keep\n", "theme:\n  presets:  # keep\n    evening:\n      light: false\n", "theme:\n  presets:  # keep\n    {}\n"},
+		{"empty CRLF", "theme:\r\n  presets: {} # keep\r\n", "theme:\r\n  presets:  # keep\r\n    evening:\r\n      light: false\r\n", "theme:\r\n  presets:  # keep\r\n    {}\r\n"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -618,7 +620,10 @@ func TestConfigEditNamedSettingsLifecycle(t *testing.T) {
 			}
 			candidate, err := buildConfigEditCandidate(document, []configEditOperation{{add, []any{"item", "name", "evening", "settings", []any{"light", false}}}})
 			if err != nil || string(candidate.post) != fixture.want+page {
-				t.Fatalf("named insertion failed: %v", err)
+				if err != nil {
+					t.Fatalf("named insertion failed: %v", err)
+				}
+				t.Fatalf("named insertion source = %q, want %q", candidate.post, fixture.want+page)
 			}
 			if err = os.WriteFile(root, candidate.post, 0o600); err != nil {
 				t.Fatal(err)
@@ -629,7 +634,7 @@ func TestConfigEditNamedSettingsLifecycle(t *testing.T) {
 			}
 			remove := configEditSelector{scope: configEditorGlobalScope, parts: []configEditStep{{key: "theme"}, {key: "presets"}, {key: "evening"}}, property: configEditRemoveNamedEntry, structure: configEditRemoveNamedEntry}
 			candidate, err = buildConfigEditCandidate(document, []configEditOperation{{remove, true}})
-			if err != nil || string(candidate.post) != fixture.prefix+page {
+			if err != nil || string(candidate.post) != fixture.afterRemove+page {
 				t.Fatalf("named removal did not restore source: %v", err)
 			}
 			if fixture.name == "existing" {
@@ -640,6 +645,67 @@ func TestConfigEditNamedSettingsLifecycle(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfigEditDockerDisplayOverrides(t *testing.T) {
+	const baseline = "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          - type: docker-containers\n            containers:\n              retained:\n                name: Keep # unrelated\n                vendor-label: 'original'\n"
+	dir := t.TempDir()
+	requireEditRoot(t, dir)
+	root := writeEditSourceFixture(t, dir, "glance.yml", baseline)
+	document, err := readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := func(property, action string, parts ...configEditStep) configEditSelector {
+		return configEditSelector{region: "widgets", widgets: []int{0}, parts: parts, property: property, structure: action}
+	}
+	containers := configEditStep{key: "containers"}
+	review := configEditStep{key: "review"}
+	add := edit(configEditAddNamedEntry, configEditAddNamedEntry, containers)
+	for _, input := range [][]any{
+		{"sock-path", "/var/run/docker.sock"},
+		{"vendor-label", "fixture"},
+		{"url", "https://secret:fixture@example.org/"},
+	} {
+		if _, err := buildConfigEditCandidate(document, []configEditOperation{{add, []any{"item", "name", "review", "settings", input}}}); err == nil {
+			t.Fatalf("accepted an excluded container label %q", input[0])
+		}
+	}
+	if _, err := buildConfigEditCandidate(document, []configEditOperation{{edit(configEditRemoveNamedEntry, configEditRemoveNamedEntry, containers, configEditStep{key: "retained"}), true}}); err == nil {
+		t.Fatal("removed a definition with an undisclosed label")
+	}
+	save := func(operation configEditOperation, want string) {
+		t.Helper()
+		candidate, err := buildConfigEditCandidate(document, []configEditOperation{operation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(candidate.post) != want {
+			t.Fatalf("source = %q, want %q", candidate.post, want)
+		}
+		if err := os.WriteFile(root, candidate.post, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		document, err = readConfigEditDocument(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	added := strings.Replace(baseline, "              retained:", "              review:\n                name: \"Review\"\n              retained:", 1)
+	save(configEditOperation{add, []any{"item", "name", "review", "settings", []any{"name", "Review"}}}, added)
+	changed := strings.Replace(added, "\"Review\"", "\"Updated\"", 1)
+	save(configEditOperation{edit("name", "", containers, review), "Updated"}, changed)
+	// Existing Docker examples use a plain YAML boolean in a string map.
+	withPlainFlag := strings.Replace(changed, "                name: \"Updated\"\n", "                name: \"Updated\"\n                hide: false\n", 1)
+	if err := os.WriteFile(root, []byte(withPlainFlag), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	document, err = readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(configEditOperation{edit("hide", "", containers, review), "true"}, strings.Replace(withPlainFlag, "hide: false", "hide: true", 1))
+	save(configEditOperation{edit(configEditRemoveNamedEntry, configEditRemoveNamedEntry, containers, review), true}, baseline)
 }
 
 func TestConfigEditNestedRegistryRoundTrip(t *testing.T) {
@@ -736,6 +802,52 @@ func TestConfigEditWidgetNamedSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestConfigEditCreatesWidgetWithNamedEntries(t *testing.T) {
+	const baseline = "server:\n  config-inspector:\n    editor:\n      restricted-templates: true\npages:\n  - name: Home\n    head-widgets:\n      - type: clock # keep\n    columns:\n      - size: full\n"
+	dir := t.TempDir()
+	requireEditRoot(t, dir)
+	root := writeEditSourceFixture(t, dir, "glance.yml", baseline)
+	document, err := readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := configEditSelector{region: "head-widgets", structure: configEditAppendWidget}
+	entry := []any{"name", "overview", "settings", []any{"type", "line", "height", json.Number("200")}}
+	add := func(items []any) (*configEditCandidate, error) {
+		return buildConfigEditCandidate(document, []configEditOperation{{create, []any{"custom-api", "template", "<p>Fixture</p>", "charts", items}}})
+	}
+	for _, invalid := range [][]any{
+		{},
+		{entry, entry},
+		{[]any{"name", "a: injected", "settings", []any{"type", "line"}}},
+		{[]any{"name", "overview", "settings", []any{"type", "line", "url", "https://example.org/"}}},
+	} {
+		if _, err := add(invalid); err == nil {
+			t.Fatal("invalid named creation accepted")
+		}
+	}
+	candidate, err := add([]any{entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(baseline, "      - type: clock # keep\n", "      - type: clock # keep\n      - type: custom-api\n        template: \"\\u003cp\\u003eFixture\\u003c/p\\u003e\"\n        charts:\n          overview:\n            type: line\n            height: 200\n", 1)
+	if string(candidate.post) != want {
+		t.Fatalf("named creation source differs: %s", candidate.post)
+	}
+	if err := os.WriteFile(root, candidate.post, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	document, err = readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove := configEditSelector{region: "head-widgets", widgets: []int{1}, structure: configEditRemove}
+	candidate, err = buildConfigEditCandidate(document, []configEditOperation{{remove, true}})
+	if err != nil || string(candidate.post) != baseline {
+		t.Fatalf("could not remove the created widget and restore exact source: %v", err)
+	}
+}
+
 // The registry audit uses generated required inputs, not a second creation
 // schema. It distinguishes a blocked form, a rejected representative, and
 // a real source-proven candidate. It never starts providers or modifies
@@ -743,6 +855,7 @@ func TestConfigEditWidgetNamedSettingsRoundTrip(t *testing.T) {
 type editorCreationAuditRow struct {
 	Catalog, Type, Status, Reason string
 	Restored                      bool
+	Pairs                         []any `json:",omitempty"`
 }
 
 func editorAuditCreationPairs(fields []configEditorCreationField, depth int) ([]any, string) {
@@ -757,7 +870,7 @@ func editorAuditCreationPairs(fields []configEditorCreationField, depth int) ([]
 		var value any
 		switch field.Kind {
 		case "unavailable":
-			return nil, field.Name + ": required input is protected or unsupported"
+			return nil, field.Name + ": " + field.Reason
 		case "mapping", "collection":
 			child, reason := editorAuditCreationPairs(field.Children, depth+1)
 			if reason != "" {
@@ -863,27 +976,36 @@ func TestConfigEditorRegistryCreationAudit(t *testing.T) {
 		for _, kind := range catalog.kinds {
 			t.Run(catalog.name+"/"+kind, func(t *testing.T) {
 				row := editorCreationAuditRow{Catalog: catalog.name, Type: kind}
+				restricted := !catalog.micro && kind == "custom-api"
 				defer func() {
 					rows = append(rows, row)
 					// The formerly failing representatives must stay creatable.
-					if !t.Skipped() && !t.Failed() && (kind == "astronomy" || kind == "horoscope" || catalog.micro && kind == "docker") && row.Status != "candidate-accepted" {
+					if !t.Skipped() && !t.Failed() && (restricted || kind == "astronomy" || kind == "horoscope" || catalog.micro && kind == "docker") && row.Status != "candidate-accepted" {
 						t.Errorf("valid alternative not accepted: %s (%s)", row.Status, row.Reason)
 					}
 				}()
 				owner := configEditWidgetOwner(kind, catalog.micro)
 				pairs, reason := editorAuditWidgetPairs(kind, catalog.micro, 0)
+				baseline := catalog.baseline
+				if restricted {
+					baseline = "server:\n  config-inspector:\n    editor:\n      restricted-templates: true\n" + baseline
+					pairs, reason = []any{"template", "<p>Fixture content</p>"}, ""
+				}
 				if reason != "" {
 					row.Status, row.Reason = "required-input-blocked", reason
 					return
 				}
 				lines, ok := configEditCreationLines(owner, pairs)
+				if restricted {
+					lines, ok = configEditCreationLinesWithPolicy(configEditCreationWidgetFields(kind, false, true), pairs, 0, true)
+				}
 				if !ok {
 					row.Status, row.Reason = "sample-encoding-rejected", "representative did not pass the typed encoder"
 					return
 				}
 				dir := t.TempDir()
 				requireEditRoot(t, dir)
-				root := writeEditSourceFixture(t, dir, "glance.yml", catalog.baseline)
+				root := writeEditSourceFixture(t, dir, "glance.yml", baseline)
 				document, err := readConfigEditDocument(root)
 				if err != nil {
 					t.Fatal(err)
@@ -906,7 +1028,7 @@ func TestConfigEditorRegistryCreationAudit(t *testing.T) {
 					for _, line := range lines {
 						insert += catalog.indent + "  " + line + "\n"
 					}
-					fixture := writeEditSourceFixture(t, dir, "candidate.yml", strings.Replace(catalog.baseline, catalog.marker, catalog.marker+insert, 1))
+					fixture := writeEditSourceFixture(t, dir, "candidate.yml", strings.Replace(baseline, catalog.marker, catalog.marker+insert, 1))
 					parsed, parseErr := parseYAMLIncludesWithSources(fixture)
 					if parseErr != nil {
 						t.Fatal(parseErr)
@@ -923,6 +1045,10 @@ func TestConfigEditorRegistryCreationAudit(t *testing.T) {
 					return
 				}
 				row.Status, row.Reason = "candidate-accepted", "synthetic representative passed canonical and source validation; provider data availability is not tested"
+				row.Pairs = pairs
+				if restricted {
+					row.Reason += "; uses the existing restricted-template opt-in"
+				}
 				if fixture != "" && catalog.name != "footer" {
 					writeEditorRegistryPage(&fixturePages, catalog.name, kind, lines)
 				}
@@ -934,7 +1060,7 @@ func TestConfigEditorRegistryCreationAudit(t *testing.T) {
 					t.Fatal(err)
 				}
 				removed, err := buildConfigEditCandidate(document, []configEditOperation{{catalog.remove, true}})
-				row.Restored = err == nil && string(removed.post) == catalog.baseline
+				row.Restored = err == nil && string(removed.post) == baseline
 				if !row.Restored {
 					if err != nil {
 						row.Reason += "; inverse source restoration rejected: " + err.Error()

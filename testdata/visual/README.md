@@ -29,6 +29,15 @@ is copied onto the repository filesystem so the test can qualify the local
 write profile. The runner uses ports 18080 and 18443 and removes the copy and
 recovery records when it finishes.
 
+`make config-editor-registry-check` runs the generated creation audit through
+Chromium on the same disposable runtime. It creates, activates, and removes
+each applicable widget and micro-widget and compares all fixture source bytes
+after removal. For operator-managed settings it verifies that an ordinary
+writer sees the disabled creation form and that the separate profile writer
+can create and remove the same widget from a local fixture profile. The runner
+prints each case outcome as JSON. Its assertions cover configuration activation
+and source restoration. Provider response content is outside this check.
+
 `make config-editor-docker-check GLANCE_EDITOR_CADDY_IMAGE=<local-image-id>`
 repeats the browser checks with the selected Caddy image and a disposable
 Glance image on a dedicated Docker network. It tests a writable directory bind

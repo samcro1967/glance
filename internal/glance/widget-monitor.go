@@ -167,7 +167,7 @@ func statusCodeToStyle(status int, altStatusCodes []int) string {
 }
 
 type SiteStatusRequest struct {
-	DefaultURL    string            `yaml:"url"`
+	DefaultURL    string            `yaml:"url" editor-semantic:"monitor-site-link" editor-help:"Change the browser link for a site whose health check uses a separately configured address."`
 	CheckURL      string            `yaml:"check-url"`
 	AllowInsecure bool              `yaml:"allow-insecure"`
 	Timeout       durationField     `yaml:"timeout"`

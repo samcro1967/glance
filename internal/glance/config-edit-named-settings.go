@@ -84,18 +84,27 @@ func configEditNamedSettingsOwner(c *config, selector configEditSelector, path [
 	}
 	key := path[len(path)-1].key
 	field, ok := configEditorFields()(owner.Type())[key]
-	if !ok || field.semantic != "named-settings" || !configEditorFieldAllowed(key, field) {
+	if !ok || !configEditorHasNamedSettings(field) || !configEditorFieldAllowed(key, field) {
 		return nil, nil, false
 	}
 	return configEditorNamedSettingsValue(configEditorReadField(owner, field.index))
 }
 
-func configEditNamedSettingsName(selector configEditSelector, name string) bool {
+func configEditExistingNamedEntry(c *config, selector configEditSelector) bool {
+	if len(selector.parts) < 2 {
+		return false
+	}
+	named, _, ok := configEditNamedSettingsOwner(c, selector, selector.parts[:len(selector.parts)-1])
+	_, leavesOnly := named.(configEditorNamedLeafMap)
+	return ok && leavesOnly
+}
+
+func configEditNamedSettingsName(selector configEditSelector, named configEditorNamedMap, name string) bool {
 	if len(selector.parts) >= 2 && configEditWidgetDefaultsPath(selector, selector.parts[:2]) {
 		_, ok := widgetRegistry[name]
 		return ok
 	}
-	if !configEditorNamedKey(name) {
+	if !configEditorNamedSettingsKey(named, name) {
 		return false
 	}
 	if selector.scope == configEditorGlobalScope && len(selector.parts) >= 2 && selector.parts[0].key == "theme" && selector.parts[1].key == "presets" {
@@ -109,7 +118,7 @@ func configEditNamedSettingsSelectors(c *config, selector configEditSelector, li
 		return nil
 	}
 	named, _, ok := configEditNamedSettingsOwner(c, selector, selector.parts)
-	if !ok {
+	if _, leavesOnly := named.(configEditorNamedLeafMap); !ok || leavesOnly {
 		return nil
 	}
 	selector.property, selector.structure = configEditAddNamedEntry, configEditAddNamedEntry
@@ -118,7 +127,7 @@ func configEditNamedSettingsSelectors(c *config, selector configEditSelector, li
 		if len(selectors) >= limit {
 			return false
 		}
-		if configEditNamedSettingsName(selector, key) {
+		if configEditNamedSettingsName(selector, named, key) {
 			entry := selector
 			entry.parts = append(slices.Clone(selector.parts), configEditStep{key: key})
 			entry.property, entry.structure = configEditRemoveNamedEntry, configEditRemoveNamedEntry
@@ -130,15 +139,29 @@ func configEditNamedSettingsSelectors(c *config, selector configEditSelector, li
 }
 
 func configEditNamedSettingsCreationFields(c *config, selector configEditSelector) []configEditorCreationField {
-	_, item, ok := configEditNamedSettingsOwner(c, selector, selector.parts)
-	if !ok {
+	named, item, ok := configEditNamedSettingsOwner(c, selector, selector.parts)
+	if _, leavesOnly := named.(configEditorNamedLeafMap); !ok || leavesOnly {
 		return nil
 	}
 	children := configEditNamedSettingsFields(item)
 	if len(children) == 0 {
 		return nil
 	}
+	return configEditNamedEntryFields(children)
+}
+
+func configEditNamedEntryFields(children []configEditorCreationField) []configEditorCreationField {
 	return []configEditorCreationField{{Name: "name", Kind: "text", Required: true}, {Name: "settings", Kind: "mapping", Required: true, NonEmpty: true, Children: children}}
+}
+
+func configEditNamedEntryValue(value any) (string, []any, bool) {
+	pairs, ok := value.([]any)
+	if !ok || len(pairs) != 4 || pairs[0] != "name" || pairs[2] != "settings" {
+		return "", nil, false
+	}
+	name, nameOK := pairs[1].(string)
+	settings, settingsOK := pairs[3].([]any)
+	return name, settings, nameOK && settingsOK
 }
 
 // Keep preset forms within the block-map planner's reversible surface. An
@@ -180,17 +203,21 @@ func planConfigEditNamedSettings(d *configEditDocument, c *config, tree *yaml.No
 		}
 		name := path[len(path)-1].key
 		named, _, ok := configEditNamedSettingsOwner(c, selector, selector.parts[:len(selector.parts)-1])
-		if !ok || !configEditNamedSettingsName(selector, name) {
+		if _, leavesOnly := named.(configEditorNamedLeafMap); !ok || leavesOnly || !configEditNamedSettingsName(selector, named, name) {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
 		owner := named.configEditorNamedValue(name)
 		if !owner.IsValid() || !configEditNamedSettingsLiteral(owner, configEditOwner(d.root, path), 0) {
 			return configEditSequencePlan{}, errConfigEditSource
 		}
-		return d.planConfigEditNamedSettingsRemoval(tree, path, minimum)
+		plan, err := d.planConfigEditNamedSettingsRemoval(tree, path, minimum)
+		if err == nil {
+			return plan, nil
+		}
+		return d.planConfigEditLastNamedEntryRemoval(tree, path)
 	}
 	named, item, ok := configEditNamedSettingsOwner(c, selector, selector.parts)
-	if !ok || selector.structure != configEditAddNamedEntry {
+	if _, leavesOnly := named.(configEditorNamedLeafMap); !ok || leavesOnly || selector.structure != configEditAddNamedEntry {
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
 	name := "editor-new-preset"
@@ -212,25 +239,52 @@ func planConfigEditNamedSettings(d *configEditDocument, c *config, tree *yaml.No
 			}
 			return d.planConfigEditNamedSettingsInsertion(tree, path, name, lines, true)
 		}
-		if !ok || len(pairs) != 5 || pairs[0] != "item" || pairs[1] != "name" || pairs[3] != "settings" || !validConfigEditCreationValue(pairs) {
+		if !ok || len(pairs) != 5 || pairs[0] != "item" || !validConfigEditCreationValue(pairs) {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
-		name, ok = pairs[2].(string)
-		settings, valid := pairs[4].([]any)
-		if !ok || !valid || !configEditNamedSettingsName(selector, name) || named.configEditorNamedValue(name).IsValid() {
+		var settings []any
+		name, settings, ok = configEditNamedEntryValue(pairs[1:])
+		if !ok || !configEditNamedSettingsName(selector, named, name) || named.configEditorNamedValue(name).IsValid() {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
-		lines, valid = configEditCreationMappingLines(configEditNamedSettingsFields(item), settings, 0)
-		if !valid || len(lines) == 0 {
+		lines, ok = configEditCreationMappingLines(configEditNamedSettingsFields(item), settings, 0)
+		if !ok || len(lines) == 0 {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
 	}
 	return d.planConfigEditNamedSettingsInsertion(tree, path, name, lines, value != nil)
 }
 
+// If removing the final definition would consume an enclosing key or comment
+// without proof of ownership, preserve the mapping as an explicit empty map.
+func (d *configEditDocument) planConfigEditLastNamedEntryRemoval(tree *yaml.Node, path []configEditStep) (configEditSequencePlan, error) {
+	parent, name := path[:len(path)-1], path[len(path)-1].key
+	raw, expanded := configEditOwner(d.root, parent), configEditOwner(tree, parent)
+	if !directConfigEditorMapping(raw) || !directConfigEditorMapping(expanded) || raw.Style != 0 || len(raw.Content) != 2 || !sameInspectorYAMLNode(raw, expanded) {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	key, value := configEditMappingValue(raw, name)
+	token, ok := d.namedSettingsEntryBounds(key, value)
+	if !ok {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	first, err := d.token(key)
+	if err != nil || first.occurrence != token.occurrence || first.start < token.start {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	source := d.parsed.inspector.editFiles[token.occurrence].contents
+	ending := "\n"
+	if bytes.HasSuffix(source[token.start:token.end], []byte("\r\n")) {
+		ending = "\r\n"
+	}
+	return configEditSequencePlan{token: token, sequence: expanded, emptyCollection: true,
+		post: append(bytes.Clone(source[token.start:first.start]), "{}"+ending...)}, nil
+}
+
 // Insert a new typed mapping entry at a verified block boundary. The same
 // missing-parent proof used by scalar editing establishes absent ancestors.
-// Existing inline/flow maps remain restricted; never rewrite them wholesale.
+// An empty flow map can become a block map after its delimiters are proven.
+// Nonempty flow maps remain restricted.
 func (d *configEditDocument) planConfigEditNamedSettingsInsertion(tree *yaml.Node, path []configEditStep, name string, lines []string, stage bool) (configEditSequencePlan, error) {
 	raw, expanded := configEditOwner(d.root, path), configEditOwner(tree, path)
 	keys := []string{name}
@@ -243,7 +297,7 @@ func (d *configEditDocument) planConfigEditNamedSettingsInsertion(tree *yaml.Nod
 		parent := path[:len(path)-len(property.missing)]
 		raw, expanded = configEditOwner(d.root, parent), property.owner
 	}
-	if !directConfigEditorMapping(raw) || !directConfigEditorMapping(expanded) || raw.Style != 0 || expanded.Style != 0 || len(raw.Content) != len(expanded.Content) || len(raw.Content) >= 2*configInspectorMaxNodes {
+	if !directConfigEditorMapping(raw) || !directConfigEditorMapping(expanded) || len(raw.Content) != len(expanded.Content) || len(raw.Content) >= 2*configInspectorMaxNodes {
 		return configEditSequencePlan{}, errConfigEditSource
 	}
 	if stage {
@@ -253,16 +307,33 @@ func (d *configEditDocument) planConfigEditNamedSettingsInsertion(tree *yaml.Nod
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
 	}
-	index := 2
-	token, indent, ending, ok := d.mappingInsert(raw, expanded)
-	if !ok {
-		token, indent, ending, ok = d.mappingInsertBefore(raw, expanded)
-		index = 0
+	plan := configEditSequencePlan{sequence: expanded}
+	var indent, ending string
+	var ok bool
+	index := 0
+	if len(path) > 0 && raw.Style == yaml.FlowStyle && sameInspectorYAMLNode(raw, expanded) {
+		parent, name := path[:len(path)-1], path[len(path)-1].key
+		rawOwner, expandedOwner := configEditOwner(d.root, parent), configEditOwner(tree, parent)
+		key, _ := configEditMappingValue(rawOwner, name)
+		other, _ := configEditMappingValue(expandedOwner, name)
+		if key == nil || other == nil || !sameInspectorYAMLNode(key, other) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		plan.token, plan.post, indent, ending, ok = d.emptyBlockCollection(key, raw)
+		plan.expandEmptyCollection = true
+		// The suffix aliases the original file. Appending must not alter it.
+		plan.post = bytes.Clone(plan.post)
+	} else {
+		plan.token, indent, ending, ok = d.mappingInsert(raw, expanded)
+		if ok {
+			index = 2
+		} else {
+			plan.token, indent, ending, ok = d.mappingInsertBefore(raw, expanded)
+		}
 	}
 	if !ok || index > len(expanded.Content) {
 		return configEditSequencePlan{}, errConfigEditSource
 	}
-	plan := configEditSequencePlan{token: token, sequence: expanded}
 	if !stage {
 		return plan, nil
 	}
@@ -311,7 +382,7 @@ func configEditNamedSettingsLiteral(owner reflect.Value, node *yaml.Node, depth 
 			}
 			for j := 0; j < len(value.Content); j += 2 {
 				k, v := value.Content[j], value.Content[j+1]
-				if !configEditorNamedKey(k.Value) || k.HeadComment != "" || k.LineComment != "" || k.FootComment != "" || !configEditNamedSettingsLiteral(named.configEditorNamedValue(k.Value), v, depth+1) {
+				if !configEditorNamedSettingsKey(named, k.Value) || k.HeadComment != "" || k.LineComment != "" || k.FootComment != "" || !configEditNamedSettingsLiteral(named.configEditorNamedValue(k.Value), v, depth+1) {
 					return false
 				}
 			}

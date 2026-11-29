@@ -78,6 +78,7 @@ func parseCustomAPITemplateErrorLine(message string) int {
 type CustomAPIRequest struct {
 	URL                string               `yaml:"url"`
 	AllowInsecure      bool                 `yaml:"allow-insecure"`
+	FollowRedirects    *bool                `yaml:"follow-redirects"`
 	Headers            map[string]string    `yaml:"headers"`
 	Parameters         queryParametersField `yaml:"parameters"`
 	Method             string               `yaml:"method"`
@@ -135,7 +136,7 @@ type statusBarCustomAPIItem struct {
 type customAPIWidget struct {
 	widgetBase               `yaml:",inline"`
 	*CustomAPIRequest        `yaml:",inline"`                      // the primary request
-	Subrequests              customAPISubrequests                  `yaml:"subrequests"`
+	Subrequests              customAPISubrequests                  `yaml:"subrequests" editor-semantic:"named-settings-leaves"`
 	Options                  customAPIOptions                      `yaml:"options"`
 	Template                 string                                `yaml:"template" editor-required:"true"`
 	EditorTemplateJSONFields []string                              `yaml:"editor-template-json-fields" editor:"protected"`
@@ -646,6 +647,9 @@ func fetchCustomAPIResponse(ctx context.Context, req *CustomAPIRequest) (*custom
 	}
 
 	client := newHTTPClient(req.Timeout, req.AllowInsecure)
+	if req.FollowRedirects != nil && !*req.FollowRedirects {
+		client.CheckRedirect = stopHTTPRequestRedirect
+	}
 
 	resp, err := client.Do(req.httpRequest.WithContext(ctx))
 	if err != nil {

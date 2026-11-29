@@ -192,6 +192,21 @@ func resolveWidgetDefaultValues(widgetType string, defaults widgetDefaultsConfig
 	return resolved
 }
 
+func resolveWidgetInstanceDefaults(candidate widget, base *widgetBase, defaults widgetDefaultsConfig) widgetDefaultValues {
+	kind := widgetDefaultsType(candidate)
+	resolved := resolveWidgetDefaultValues(kind, defaults)
+	if base.EditorProviderPolicy == editorProviderIsolatedPolicy {
+		// Request transport, volume and cadence belong to the copied recipe.
+		// A presentation default can still apply to that widget.
+		builtin := builtinWidgetDefaults[kind]
+		resolved.Headers, resolved.BasicAuth = builtin.Headers, builtin.BasicAuth
+		resolved.AllowInsecure, resolved.Proxy = builtin.AllowInsecure, builtin.Proxy
+		resolved.Timeout, resolved.Limit = builtin.Timeout, builtin.Limit
+		resolved.Cache, resolved.CacheCron = builtin.Cache, builtin.CacheCron
+	}
+	return resolved
+}
+
 func overlayWidgetDefaultValues(base, override widgetDefaultValues) widgetDefaultValues {
 	if override.Title != nil {
 		base.Title = override.Title
@@ -268,7 +283,7 @@ func applyWidgetCapabilityDefaults(candidate widget, defaults widgetDefaultsConf
 		return nil
 	}
 
-	resolved := resolveWidgetDefaultValues(widgetDefaultsType(candidate), defaults)
+	resolved := resolveWidgetInstanceDefaults(candidate, base, defaults)
 
 	if base.configuredFields["cache"] && base.configuredFields["cache-cron"] {
 		return fmt.Errorf("cache and cache-cron cannot both be configured on the same widget")
@@ -372,7 +387,7 @@ func applyWidgetBaseDefaults(candidate widget, defaults widgetDefaultsConfig) {
 		return
 	}
 
-	resolved := resolveWidgetDefaultValues(widgetDefaultsType(candidate), defaults)
+	resolved := resolveWidgetInstanceDefaults(candidate, base, defaults)
 
 	if resolved.Title != nil && !base.configuredFields["title"] {
 		base.Title = *resolved.Title

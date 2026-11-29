@@ -113,7 +113,7 @@ Optional text displayed beneath the site title in the standard monitor style. It
 
 `url`
 
-The URL of the monitored service, which must be reachable by Glance, and will be used as the link to go to when clicking on the title. If `check-url` is not specified, this is used as the status check.
+The browser destination when a user clicks the site title. Glance uses this address for the status check when `check-url` is omitted. The configuration editor exposes this link for existing sites with a separate, literal `check-url`.
 
 `check-url`
 

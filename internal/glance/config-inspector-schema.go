@@ -126,10 +126,12 @@ func (b *configInspectorBuilder) configuredFields(node *yaml.Node, allowed map[s
 func (b *configInspectorBuilder) widgetFields(node *yaml.Node, item widget, name, kind string) []configInspectorField {
 	var fields []configInspectorField
 	scopes := widgetDefaultsType(item)
-	defaults := b.config.WidgetDefaults
-	resolved := resolveWidgetDefaultValues(scopes, defaults)
 	base, hasBase := widgetBaseOf(item)
 	usesDefaults := kind != "micro" || microWidgetRegistry[name].applyWidgetDefaults
+	var resolved widgetDefaultValues
+	if hasBase && usesDefaults {
+		resolved = resolveWidgetInstanceDefaults(item, base, b.config.WidgetDefaults)
+	}
 	for _, descriptor := range configInspectorSchema() {
 		if descriptor.Type != name || descriptor.Kind != kind {
 			continue

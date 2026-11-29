@@ -49,6 +49,8 @@ The absolute HTTP or HTTPS URL of the extension. Userinfo and URL fragments are 
 ### `fallback-content-type`
 Optionally specify the fallback content type of the extension if the URL does not return a valid `Widget-Content-Type` header. Supported values are `html` and `presentation-v1`.
 
+The configuration editor can select or reset `presentation-v1` when raw HTML is disabled and the existing fallback is empty or `presentation-v1`.
+
 ### `timeout`
 The maximum time to wait for the extension request.
 

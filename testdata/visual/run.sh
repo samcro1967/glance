@@ -7,7 +7,7 @@ MODE="${1:-qa}"
 shift || true
 
 case "$MODE" in
-    config-editor|config-editor-gallery)
+    config-editor|config-editor-gallery|config-editor-registry)
         RUNNER="testdata/visual/config-editor-browser.js"
         RUNNER_ARGS=()
         ACTIVITY="Configuration editor browser check"
@@ -54,7 +54,7 @@ case "$MODE" in
         ;;
     *)
         echo "ERROR: unknown visual runner mode: $MODE" >&2
-        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-gallery, qa, docs, or all" >&2
+        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-gallery, config-editor-registry, qa, docs, or all" >&2
         exit 2
         ;;
 esac
@@ -109,11 +109,12 @@ elif [ "$MODE" = "widget-loading" ]; then
     make test-instance-start TEST_CONFIG=testdata/widget-loading.yml
 elif [ "$MODE" = "config-inspector" ]; then
     make test-instance-start TEST_CONFIG=testdata/config-inspector.yml
-elif [ "$MODE" = "config-editor" ] || [ "$MODE" = "config-editor-gallery" ]; then
+elif [[ "$MODE" == config-editor* ]]; then
     fixture_dir="$(mktemp -d "$ROOT/.glance-editor-browser.XXXXXX")"
     # shellcheck source=testdata/visual/config-editor-fixture.sh
     source testdata/visual/config-editor-fixture.sh
     prepare_config_editor_fixture "$fixture_dir"
+    RUNNER_ARGS=("$fixture_dir")
     if [ "$MODE" = "config-editor-gallery" ]; then
         GLANCE_EDITOR_CREATION_AUDIT_PATH="$(realpath -- "$GLANCE_EDITOR_GALLERY")/creation.json" \
             GLANCE_EDITOR_REGISTRY_FIXTURE="$fixture_dir/config/gallery-registry.yml" \
@@ -124,10 +125,18 @@ elif [ "$MODE" = "config-editor" ] || [ "$MODE" = "config-editor-gallery" ]; the
             sed -n 's/^- name: //p' "$fixture_dir/config/gallery-registry.yml" |
                 tr 'A-Z ' 'a-z-' | sed 's/^/    - /'
         } >> "$fixture_dir/config/glance.yml"
+    elif [ "$MODE" = "config-editor-registry" ]; then
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_ARR=visual-fixture-arr-token
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_MEDIA=visual-fixture-media-token
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_SEERR=visual-fixture-seerr-token
+        GLANCE_EDITOR_CREATION_AUDIT_PATH="$fixture_dir/creation.json" \
+            GLANCE_EDITOR_PROVIDER_FIXTURE_DIR="$fixture_dir" \
+            make test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditor(RegistryCreation|ProviderProfileRegistry)Audit$'
+        node testdata/visual/config-editor-registry.js "$fixture_dir"
+        RUNNER_ARGS+=(--registry)
     fi
     export GLANCE_EDITOR_BROWSER_RECOVERY="$fixture_dir/recovery"
     make test-instance-start TEST_CONFIG="$fixture_dir/config/glance.yml"
-    RUNNER_ARGS=("$fixture_dir")
 elif [ "$MODE" = "config-inspector-scale" ]; then
     fixture_dir="$(mktemp -d /tmp/glance-inspector-scale.XXXXXX)"
     GLANCE_INSPECTOR_SCALE_FIXTURE="$fixture_dir" make test-focused \

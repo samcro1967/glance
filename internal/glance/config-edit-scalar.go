@@ -36,17 +36,20 @@ var errConfigEditOperations = errors.New("configuration edit operations are inva
 // A selector is server-owned. Browser submissions will resolve opaque handles
 // to these positions in the accepted configuration.
 type configEditSelector struct {
-	page, column int
-	region       string
-	widgets      []int
-	property     string
-	parts        []configEditStep
-	scope        string
-	allowShared  bool
-	structure    string
-	collection   bool
-	dashboard    string
-	dashboardID  int
+	page, column          int
+	region                string
+	widgets               []int
+	property              string
+	parts                 []configEditStep
+	scope                 string
+	allowShared           bool
+	structure             string
+	collection            bool
+	dashboard             string
+	dashboardID           int
+	widgetTransferOptions []string
+	privilege             configEditorPrivilege
+	profileOptions        []string
 }
 
 type configEditOperation struct {
@@ -57,6 +60,7 @@ type configEditOperation struct {
 type configEditStep struct {
 	key   string
 	index int
+	label string
 }
 
 func (selector configEditSelector) propertyName() string {
@@ -70,7 +74,11 @@ func (selector configEditSelector) propertyName() string {
 			if name.Len() > 0 {
 				name.WriteByte('.')
 			}
-			name.WriteString(step.key)
+			if step.label != "" {
+				name.WriteString(step.label)
+			} else {
+				name.WriteString(step.key)
+			}
 		}
 	}
 	if name.Len() > 0 {
@@ -90,9 +98,13 @@ type configEditCandidate struct {
 	graphEdit      bool
 	changes        []configEditChange // Journaled batches and include graph changes.
 	persistedFiles map[string]configEditSource
+	privilege      configEditorPrivilege
 }
 
 func (selector configEditSelector) resolve(c *config) ([]configEditStep, string, configEditorScalar, bool) {
+	if selector.stylesheetProfile() {
+		return selector.resolveStylesheetProfile(c)
+	}
 	if selector.scope == configEditorGlobalScope {
 		if len(selector.parts) == 0 || !configEditorGlobalProperty(selector.parts[0].key) {
 			return nil, "", configEditorScalar{}, false
@@ -284,7 +296,8 @@ func configEditScalarNode(node *yaml.Node, want any) bool {
 	switch want := want.(type) {
 	case configEditTypedValue:
 		if text, ok := want.value.(string); ok {
-			if node.ShortTag() != "!!str" {
+			// Docker's canonical string map accepts YAML boolean literals too.
+			if node.ShortTag() != "!!str" && !(want.kind == "docker-label-flag" && node.ShortTag() == "!!bool") {
 				return false
 			}
 			raw, rawOK := configEditorText(want.kind, node.Value)
@@ -348,6 +361,10 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 	if selector.region != "" {
 		widgetPath := path[:len(path)-len(selector.parts)]
 		_, item, _ := selector.widgetLocation(baseline.config)
+		if configEditIsolatedProvider(item) && (len(selector.parts) != 0 ||
+			!slices.Contains([]string{"title", "title-url", "icon", "hide-header", "css-class", "same-tab", "position"}, field)) {
+			return configEditProperty{}, errConfigEditSource
+		}
 		widgetPath = configEditWidgetSourcePath(item, beforeTree, widgetPath)
 		if len(widgetPath) == 0 {
 			return configEditProperty{}, errConfigEditSource
@@ -363,6 +380,22 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 	}
 	owner := configEditOwner(document.root, path)
 	expandedOwner := configEditOwner(beforeTree, path)
+	if !configEditScalarContextProven(document, baseline, owner, expandedOwner, scalar.semantic) {
+		return configEditProperty{}, errConfigEditSource
+	}
+	if widgetKind == "custom-api" && len(selector.parts) == 0 && field == "body-type" {
+		_, body := configEditMappingValue(expandedOwner, "body")
+		_, redirects := configEditMappingValue(expandedOwner, "follow-redirects")
+		// Approved requests persist redirect denial. Preserve the encoding
+		// of a payload in these definitions unless the whole recipe is replaced.
+		if body != nil && configEditScalarNode(redirects, false) {
+			return configEditProperty{}, errConfigEditSource
+		}
+	}
+	if widgetKind == "reddit" && len(selector.parts) == 1 && selector.parts[0].key == "proxy" && field == "timeout" &&
+		!configEditRedditProxyMapping(document, baseline, beforeTree, path, owner, expandedOwner) {
+		return configEditProperty{}, errConfigEditSource
+	}
 	if owner == nil || expandedOwner == nil {
 		if property, ok := document.missingMapping(path, beforeTree, field, scalar); ok {
 			return property, nil
@@ -389,6 +422,18 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 		if scalar.kind == "url" || scalar.kind == "icon" {
 			property.scalar.value = nil
 		}
+		if len(path) > 0 && owner.Style == yaml.FlowStyle && len(owner.Content) == 0 &&
+			sameInspectorYAMLNode(owner, expandedOwner) && configEditExistingNamedEntry(baseline.config, selector) {
+			parent := configEditOwner(document.root, path[:len(path)-1])
+			key, _ := configEditMappingValue(parent, path[len(path)-1].key)
+			token, suffix, indent, ending, ok := document.emptyBlockCollection(key, owner)
+			if !ok {
+				return configEditProperty{}, errConfigEditSource
+			}
+			property.token, property.insertion, property.lineEnding = token, indent, ending
+			property.namedMapTransition, property.insertPrefix = true, string(suffix)
+			return property, nil
+		}
 		token, indent, ending, ok := document.mappingInsert(owner, expandedOwner)
 		if !ok {
 			token, indent, ending, ok = document.mappingInsertBefore(owner, expandedOwner)
@@ -413,8 +458,28 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 		return configEditProperty{}, errConfigEditSource
 	}
 	property.token = token
+	if scalar.required {
+		return property, nil
+	}
 	property.removal = document.mappingRemove(owner, field, token)
 	if property.removal.occurrence == 0 && len(owner.Content) == 2 && len(expandedOwner.Content) == 2 {
+		if len(path) > 0 && configEditExistingNamedEntry(baseline.config, selector) {
+			parent := configEditOwner(document.root, path[:len(path)-1])
+			key, _ := configEditMappingValue(parent, path[len(path)-1].key)
+			whole, ok := document.namedSettingsEntryBounds(key, owner)
+			first, err := document.token(owner.Content[0])
+			if ok && err == nil && first.occurrence == token.occurrence && whole.occurrence == token.occurrence &&
+				first.start >= whole.start && first.end < token.start && token.end < whole.end {
+				source := document.parsed.inspector.editFiles[token.occurrence].contents
+				// The round trip from a standalone empty mapping needs
+				// an uncommented delimiter line.
+				if len(bytes.TrimSpace(source[token.end:whole.end])) == 0 {
+					property.removal = configEditToken{occurrence: token.occurrence, start: first.start, end: token.end}
+					property.namedMapTransition = true
+				}
+			}
+			return property, nil
+		}
 		// A scalar reset must not implicitly remove a named entry. Derive the
 		// boundary from the same declared map semantics used for discovery.
 		minimum := 0
@@ -444,6 +509,22 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 	if err != nil {
 		return nil, err
 	}
+	if slices.ContainsFunc(operations, func(operation configEditOperation) bool { return operation.selector.stylesheetProfile() }) {
+		operations = slices.Clone(operations)
+		for i, operation := range operations {
+			if !operation.selector.stylesheetProfile() {
+				continue
+			}
+			if id, ok := operation.value.(string); ok && !slices.Contains(operation.selector.profileOptions, id) {
+				return nil, errConfigEditOperations
+			}
+			value, allowed := configEditorStylesheetProfileValue(document, baseline.config, beforeTree, operation.value)
+			if !allowed {
+				return nil, errConfigEditOperations
+			}
+			operations[i].value = value
+		}
+	}
 	if operations[0].selector.structure != "" {
 		if len(operations) != 1 {
 			return nil, errConfigEditOperations
@@ -470,6 +551,7 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 	// Preserve the original order of insertion groups at a common offset.
 	var groups []*insertionGroup
 	grouped := make(map[*yaml.Node]map[string]*insertionGroup)
+	changedLines := false
 	for _, operation := range operations {
 		property, err := describeConfigEdit(document, baseline, beforeTree, operation.selector)
 		if err != nil {
@@ -492,6 +574,11 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 		}
 		fields[identity] = true
 		if _, reset := operation.value.(configEditReset); reset {
+			if property.namedMapTransition && property.node != nil {
+				edited[property.owner] = configEditEmptyMapping{}
+				splices = append(splices, configEditSplice{property.removal, "{}", true})
+				continue
+			}
 			owner, field := property.owner, property.field
 			if property.resetOwner != nil {
 				owner, field = property.resetOwner, property.resetField
@@ -511,6 +598,18 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 			return nil, errConfigEditOperations
 		}
 		if property.node == nil {
+			if property.namedMapTransition {
+				if _, exists := edited[property.owner]; exists {
+					return nil, errConfigEditOperations
+				}
+				edited[property.owner] = configEditInsertedMapping{
+					property.field: configEditInsertedScalar{configEditTypedValue{property.scalar.kind, operation.value}, text},
+				}
+				text = property.insertPrefix + property.insertion + configEditMappingKeyText(property.field) + ": " + text + property.lineEnding
+				splices = append(splices, configEditSplice{property.token, text, true})
+				changedLines = true
+				continue
+			}
 			if len(property.missing) != 0 {
 				byKey := grouped[property.owner]
 				if byKey == nil {
@@ -554,7 +653,7 @@ func buildConfigEditCandidate(document *configEditDocument, operations []configE
 	if len(changes) == 0 {
 		return &configEditCandidate{inputs: inputs, target: document.parsed.inspector.editFiles[splices[0].token.occurrence], baseline: baselineDigest}, nil
 	}
-	candidate, err := inputs.compileChanges(changes, len(mappings) != 0)
+	candidate, err := inputs.compileChanges(changes, changedLines || len(mappings) != 0)
 	if err != nil {
 		return nil, err
 	}
@@ -630,7 +729,7 @@ func configEditSyntaxTree(contents []byte) (*yaml.Node, error) {
 
 func sameConfigEditSyntax(before, after *yaml.Node, edited map[*yaml.Node]any, mappings configEditMappingChanges) bool {
 	if expected, ok := edited[before]; ok {
-		return configEditScalarNode(after, expected)
+		return matchesConfigEditInsertedValue(after, expected)
 	}
 	if before.Kind != after.Kind || before.Style != after.Style || before.Tag != after.Tag ||
 		before.Anchor != after.Anchor {

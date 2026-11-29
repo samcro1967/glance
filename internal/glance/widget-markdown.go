@@ -14,11 +14,12 @@ import (
 var markdownWidgetTemplate = mustParseTemplate("markdown.html", "widget-base.html")
 
 type markdownWidget struct {
-	widgetBase `yaml:",inline"`
-	Source     string        `yaml:"source" editor-required:"true"`
-	File       string        `yaml:"file"`
-	Content    template.HTML `yaml:"-"`
-	markdown   goldmark.Markdown
+	widgetBase  `yaml:",inline"`
+	Source      string        `yaml:"source" editor-required:"true"`
+	File        string        `yaml:"file"`
+	FileProfile string        `yaml:"file-profile,omitempty" editor:"protected"`
+	Content     template.HTML `yaml:"-"`
+	markdown    goldmark.Markdown
 }
 
 func (widget *markdownWidget) initialize() error {
@@ -27,8 +28,11 @@ func (widget *markdownWidget) initialize() error {
 	hasSource := strings.TrimSpace(widget.Source) != ""
 	hasFile := strings.TrimSpace(widget.File) != ""
 
-	if hasSource == hasFile {
+	if widget.FileProfile == "" && hasSource == hasFile {
 		return fmt.Errorf("markdown widget must specify exactly one of source or file")
+	}
+	if widget.FileProfile != "" && (!configEditorNamedKey(widget.FileProfile) || hasSource || hasFile) {
+		return fmt.Errorf("markdown file-profile must be a valid label and used by itself")
 	}
 
 	widget.markdown = newMarkdownRenderer()
@@ -56,7 +60,13 @@ func (widget *markdownWidget) update(ctx context.Context) {
 	default:
 	}
 
-	body, err := os.ReadFile(widget.File)
+	var body []byte
+	var err error
+	if widget.FileProfile != "" {
+		body, err = widget.Providers.readConfigFileProfile(ctx, "markdown", widget.FileProfile)
+	} else {
+		body, err = os.ReadFile(widget.File)
+	}
 	if err != nil {
 		widget.canContinueUpdateAfterHandlingErr(fmt.Errorf("reading markdown file: %w", err))
 		return

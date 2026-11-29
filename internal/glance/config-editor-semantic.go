@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -40,6 +41,82 @@ func configEditorSafeNavigationURL(text string) bool {
 		return false
 	}
 	return safeExternalURL(text) == text
+}
+
+// Shortcuts are client-side destinations. Allow Glance-relative paths in
+// addition to the ordinary browser URL policy. Check decoded paths too, so
+// encoded delimiters cannot disguise a protocol-relative URL or substitution.
+func configEditorSafeSearchShortcutURL(text string) bool {
+	if !strings.HasPrefix(text, "/") {
+		return configEditorSafeNavigationURL(text)
+	}
+	if !safeSearchDestination(text) || !configEditorSafeNavigationURL("https://shortcut.invalid"+text) {
+		return false
+	}
+	decoded, err := url.PathUnescape(text)
+	return err == nil && !strings.HasPrefix(decoded, "//")
+}
+
+// Markets substitute the symbol into browser links. Keep the origin fixed
+// and permit substitution only in the path. Legacy forms with query strings
+// or other placeholder locations remain readable only from their YAML source.
+func configEditorSafeMarketLinkTemplate(text string) bool {
+	if text == "" {
+		return true
+	}
+	const placeholder = "{SYMBOL}"
+	prefix, suffix, found := strings.Cut(text, placeholder)
+	if !found {
+		return configEditorSafeNavigationURL(text)
+	}
+	_, hostAndPath, absolute := strings.Cut(prefix, "://")
+	return absolute && strings.Contains(hostAndPath, "/") && len(text) <= 160 &&
+		!strings.ContainsAny(prefix+suffix, "{}") && configEditorSafeNavigationURL(prefix+"GLANCE"+suffix)
+}
+
+var configEditorTemplateQueryKey = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// Browser links substitute values after the authority. A path can combine
+// literal text and provider placeholders. Every query value must be a single
+// known placeholder so an existing literal credential never becomes an
+// editable value. Runtime-only search markers also stay outside the editor.
+func configEditorSafeBrowserTemplate(text string, placeholders ...string) bool {
+	if text == "" {
+		return true
+	}
+	if len(text) > 160 || strings.Contains(text, "${") || strings.Contains(text, "!QUERY!") {
+		return false
+	}
+	scheme, rest, ok := strings.Cut(text, "://")
+	if !ok {
+		return false
+	}
+	delimiter := strings.IndexAny(rest, "/?")
+	if delimiter < 0 {
+		return configEditorSafeNavigationURL(text) && !strings.ContainsAny(text, "{}")
+	}
+	authority := scheme + "://" + rest[:delimiter]
+	if strings.ContainsAny(authority, "{}") || !configEditorSafeNavigationURL(authority) {
+		return false
+	}
+	pathTemplate, query, queryPresent := strings.Cut(rest[delimiter:], "?")
+	probePath := pathTemplate
+	for _, placeholder := range placeholders {
+		probePath = strings.ReplaceAll(probePath, placeholder, "glance")
+	}
+	if strings.ContainsAny(probePath, "{}") || !configEditorSafeNavigationURL(authority+probePath) {
+		return false
+	}
+	if !queryPresent {
+		return true
+	}
+	for _, parameter := range strings.Split(query, "&") {
+		key, value, ok := strings.Cut(parameter, "=")
+		if !ok || !configEditorTemplateQueryKey.MatchString(key) || !slices.Contains(placeholders, value) {
+			return false
+		}
+	}
+	return true
 }
 
 var configEditorIconName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\.(?:svg|png|webp))?$`)
