@@ -128,6 +128,7 @@ type configEditorField struct {
 	Sources             []int                       `json:"sources,omitempty"`
 	OptionSources       map[string][]int            `json:"optionSources,omitempty"`
 	OptionShared        map[string]int              `json:"optionSharedDashboards,omitempty"`
+	OptionStart         map[string]bool             `json:"optionAtBeginning,omitempty"`
 }
 
 type configEditorStatus struct {

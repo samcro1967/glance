@@ -11,8 +11,14 @@ import (
 )
 
 func configEditWidgetTransferAction(action string) bool {
-	return action == configEditMoveColumn || action == configEditDuplicateTo
+	return action == configEditMoveColumn || action == configEditDuplicateTo || action == configEditMoveWidgetRange
 }
+
+const (
+	configEditMoveWidgetRange   = "move-widgets-to"
+	configEditWidgetRangeLimit  = 4
+	configEditTransferBeginning = " / Beginning"
+)
 
 type configEditWidgetTransferTarget struct {
 	label  string
@@ -128,9 +134,19 @@ func configEditWidgetTransferDashboards(c *config, source, target int) int {
 
 // Reuse the ordinary append geometry for an existing, empty or omitted
 // destination. The discovery probe only needs its physical write range.
-func (target configEditWidgetTransferTarget) appendPlan(d *configEditDocument, before *yaml.Node, lines []string, stage bool) (configEditSequencePlan, error) {
-	return d.planConfigEditListAppend(before, target.path, target.count, lines,
-		func(node *yaml.Node) (configEditToken, bool) { return d.widgetEntry(node, true, false) }, stage)
+func (target configEditWidgetTransferTarget) insertionPlan(d *configEditDocument, before *yaml.Node, entries [][]string, stage, beginning bool) (configEditSequencePlan, error) {
+	return d.planConfigEditListAppendMany(before, target.path, target.count, entries,
+		func(node *yaml.Node) (configEditToken, bool) { return d.widgetEntry(node, true, false) }, stage, beginning)
+}
+
+func configEditWidgetRangeChoice(action, value string) (int, string, bool, bool) {
+	value, beginning := strings.CutSuffix(value, configEditTransferBeginning)
+	if action != configEditMoveWidgetRange {
+		return 1, value, beginning, true
+	}
+	count, label, ok := strings.Cut(value, " | ")
+	size, err := strconv.Atoi(count)
+	return size, label, beginning, ok && err == nil && size >= 2 && size <= configEditWidgetRangeLimit && strconv.Itoa(size) == count
 }
 
 type configEditWidgetTransferSource struct {
@@ -200,31 +216,72 @@ func (target configEditWidgetTransferTarget) verifyInsert(source configEditWidge
 	return nil
 }
 
-func planConfigEditWidgetTransfer(d *configEditDocument, c *config, before *yaml.Node, selector configEditSelector, target configEditWidgetTransferTarget) (configEditSequencePlan, error) {
-	if target.page != selector.page && !configEditTransferAudienceMatches(c, selector.page, target.page) ||
-		!selector.allowShared && configEditWidgetTransferDashboards(c, selector.page, target.page) > 1 {
-		return configEditSequencePlan{}, errConfigEditOperations
-	}
-	source, err := describeConfigEditWidgetTransferSource(d, c, before, selector)
-	if err != nil {
-		return configEditSequencePlan{}, err
-	}
+func configEditTransferLines(d *configEditDocument, source configEditWidgetTransferSource) ([]string, bool) {
 	file := d.parsed.inspector.editFiles[source.token.occurrence].contents
 	entry := source.token
 	lines := strings.Split(strings.TrimSuffix(string(file[source.first.start:entry.end]), "\n"), "\n")
 	indent := strings.Repeat(" ", source.first.start-entry.start)
 	for index, line := range lines {
 		if index > 0 && !strings.HasPrefix(line, indent) && strings.TrimSpace(line) != "" {
-			return configEditSequencePlan{}, errConfigEditSource
+			return nil, false
 		}
 		lines[index] = strings.TrimSuffix(strings.TrimPrefix(line, indent), "\r")
 	}
-	insert, err := target.appendPlan(d, before, lines, true)
+	return lines, true
+}
+
+func planConfigEditWidgetRangeTransfer(d *configEditDocument, c *config, before *yaml.Node, selector configEditSelector, target configEditWidgetTransferTarget, count int, beginning bool) (configEditSequencePlan, error) {
+	if target.page != selector.page && !configEditTransferAudienceMatches(c, selector.page, target.page) ||
+		!selector.allowShared && configEditWidgetTransferDashboards(c, selector.page, target.page) > 1 ||
+		count < 1 || count > configEditWidgetRangeLimit || count > 1 && target.page != selector.page {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	source, err := describeConfigEditWidgetTransferSource(d, c, before, selector)
 	if err != nil {
 		return configEditSequencePlan{}, err
 	}
-	if err = target.verifyInsert(source, insert.token); err != nil {
+	entry := source.token
+	index := source.location[len(source.location)-1].index
+	if count > len(source.sequence.Content)-index ||
+		count > 1 && (source.duplicate || len(selector.widgets) > 1 && count == len(source.sequence.Content)) {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	members := []configEditWidgetTransferSource{source}
+	for offset := 1; offset < count; offset++ {
+		next := selector
+		next.widgets = slices.Clone(next.widgets)
+		next.widgets[len(next.widgets)-1] += offset
+		member, err := describeConfigEditWidgetTransferSource(d, c, before, next)
+		if err != nil || member.token.occurrence != entry.occurrence || member.token.start != entry.end ||
+			member.sequence != source.sequence {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		entry.end = member.token.end
+		members = append(members, member)
+	}
+	lines := make([][]string, 0, len(members))
+	for _, member := range members {
+		item, ok := configEditTransferLines(d, member)
+		if !ok {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
+		lines = append(lines, item)
+	}
+	insert, err := target.insertionPlan(d, before, lines, true, beginning)
+	if err != nil {
 		return configEditSequencePlan{}, err
+	}
+	start := slices.Index(insert.items, insert.insertedNode)
+	if start < 0 || count > len(insert.items)-start {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	for i, member := range members {
+		if err = target.verifyInsert(member, insert.token); err != nil {
+			return configEditSequencePlan{}, err
+		}
+		if !sameInspectorYAMLNode(member.node, insert.items[start+i]) {
+			return configEditSequencePlan{}, errConfigEditSource
+		}
 	}
 	// The whole-document syntax validator checks the intended edit after
 	// applying the splices. Also bind the proposal to the original node:
@@ -235,10 +292,10 @@ func planConfigEditWidgetTransfer(d *configEditDocument, c *config, before *yaml
 	if source.duplicate {
 		return insert, nil
 	}
-	index := source.location[len(source.location)-1].index
 	plan := configEditSequencePlan{token: entry, sequence: source.sequence,
-		items: slices.Delete(slices.Clone(source.sequence.Content), index, index+1), extra: []configEditSequencePlan{insert}}
-	if len(source.sequence.Content) == 1 {
+		items: slices.Delete(slices.Clone(source.sequence.Content), index, index+count), extra: []configEditSequencePlan{insert}}
+	if len(plan.items) == 0 {
+		file := d.parsed.inspector.editFiles[entry.occurrence].contents
 		ending := "\n"
 		if bytes.HasSuffix(file[entry.start:entry.end], []byte("\r\n")) {
 			ending = "\r\n"

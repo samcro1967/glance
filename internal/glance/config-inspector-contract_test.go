@@ -6,6 +6,21 @@ import (
 	"testing"
 )
 
+func TestConfigInspectorWidgetDescriptions(t *testing.T) {
+	for _, name := range []string{"clock", "hacker-news"} {
+		got := inspectorWidgetDescription(name)
+		if len(got) == 0 || len([]rune(got)) > 220 {
+			t.Fatalf("invalid description for %s: %q", name, got)
+		}
+	}
+	if got := inspectorWidgetDescription("hacker-news"); got != "Display stories from Hacker News with configurable sorting and comment links." {
+		t.Fatalf("expected plain documented description, got %q", got)
+	}
+	if got := inspectorWidgetDescription("missing-fixture"); got != "" {
+		t.Fatalf("unknown widget returned a description: %q", got)
+	}
+}
+
 // This checks fixture semantics against literal expectations rather than
 // deriving them from the editor's schema or the widget defaults resolver.
 func TestConfigInspectorFixtureSemantics(t *testing.T) {

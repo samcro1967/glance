@@ -2,11 +2,53 @@ const maxOperations = 16;
 const maxFiles = 8;
 const maxCreationDepth = 4;
 const includeFilename = /^[A-Za-z0-9][A-Za-z0-9_\-]{0,79}\.ya?ml$/;
+const recentWidgetPreference = 'glance.config-editor.recent-widget-types';
+
+const widgetCategories = [
+    ['Containers', /^(group|stack|split-column|status-bar)$/],
+    ['Time and planning', /clock|calendar|ics-|timer|stopwatch|to-do|date|events/],
+    ['Feeds and reading', /news|reddit|rss|lobsters|releases|videos|markdown|on-this-day|quote|wikipedia/],
+    ['Tools and links', /search|bookmarks|link|calculator|converter|sudoku|minesweeper|trivia/],
+    ['Monitoring and services', /monitor|api|docker|server|extension|stats|torrent|prometheus|traffic/],
+];
+
+function readRecentWidgets() {
+    try {
+        const values = JSON.parse(globalThis.localStorage?.getItem(recentWidgetPreference));
+        return Array.isArray(values) ? values.filter(value => typeof value === 'string' && /^[a-z0-9-]+$/.test(value)).slice(0, 5) : [];
+    } catch {
+        return [];
+    }
+}
+
+function rememberWidget(kind) {
+    try {
+        const previous = readRecentWidgets().filter(existing => existing !== kind);
+        globalThis.localStorage?.setItem(recentWidgetPreference, JSON.stringify([kind, ...previous].slice(0, 5)));
+    } catch {
+        // Creation still works if storage is unavailable.
+    }
+}
 
 export function reviewScalar(value) {
     if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
     if (value === '') return 'Empty string';
     return value == null ? 'Not set' : String(value);
+}
+
+export function localIconPreview(value, endpoint) {
+    if (typeof value !== 'string') return;
+    const icon = value.replace(/^auto-invert /, '');
+    if (/^twemoji:[0-9a-f]{1,6}(?:-[0-9a-f]{1,6}){0,7}$/.test(icon)) {
+        const points = icon.slice(8).split('-').map(part => Number.parseInt(part, 16));
+        if (points.every(point => point > 32 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff))) {
+            return { text: String.fromCodePoint(...points) };
+        }
+    }
+    if (/^\/assets\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:svg|png|webp|jpe?g|gif|ico|avif)$/i.test(icon)) {
+        const prefix = endpoint.replace(/\/api\/config-inspector\/editor$/, '');
+        if (prefix === '' || /^\/(?!\/)[a-zA-Z0-9_/-]*$/.test(prefix)) return { src: prefix + icon };
+    }
 }
 
 export function isStructuralField(field) {
@@ -172,7 +214,8 @@ function fieldKind(field) {
     }
 }
 
-export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel, contextScope, describeSource, sharedDashboardLabels }) {
+export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel, contextScope, describeSource, sharedDashboardLabels,
+    draftChanged, markDraftChanges, selectionMembers }) {
     if (!endpoint) return {
         snapshot() {}, navigate() {}, reset() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
     };
@@ -180,8 +223,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     const status = find('edit-status');
     const limits = find('edit-limits');
     const mode = find('mode');
+    const pendingCount = find('pending-count');
     const apply = find('apply');
     const discard = find('discard');
+    const discardDialog = find('discard-dialog');
+    const undo = find('undo');
+    const redo = find('redo');
     const check = find('check');
     const refresh = find('refresh');
     const review = find('review');
@@ -195,12 +242,48 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     let epoch = 0;
     let snapshotResult, loadedScope, desiredScope, scopeLoad;
     let loading = false;
+    let structuralChange;
     const fields = new Map();
     const fieldsByNode = new Map();
     const draft = new Map();
+    const past = [];
+    const future = [];
     let libraryChoice, includeChoice;
     const includeDialog = find('include-dialog');
     const includeInput = find('include-name');
+    const destination = find('destination');
+    const destinationSearch = find('destination-search');
+    const destinationList = find('destination-list');
+    const destinationStage = find('destination-stage');
+    let destinationChoice;
+
+    function changeDraft(handle, next) {
+        const previous = draft.get(handle);
+        if (previous === next || previous && next && previous.reset === next.reset &&
+            JSON.stringify(previous.value) === JSON.stringify(next.value)) return;
+        past.push([...draft]);
+        if (past.length > 32) past.shift();
+        future.length = 0;
+        if (next === undefined) draft.delete(handle);
+        else draft.set(handle, next);
+    }
+
+    function restoreDraft(from, to) {
+        if (!from.length || busy || loading || blocked || pending) return;
+        to.push([...draft]);
+        const restored = from.pop();
+        draft.clear();
+        for (const [handle, change] of restored) draft.set(handle, change);
+        message = draft.size ? '' : 'No staged changes.';
+        render();
+        update();
+        if (globalThis.document?.activeElement === globalThis.document?.body) focusSelection();
+    }
+
+    function protectDraft(event) {
+        event.preventDefault();
+        event.returnValue = true;
+    }
 
     function draftFiles() {
         return new Set([...draft.values()].map(change => change.field.file));
@@ -220,10 +303,16 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         mode.textContent = loading ? 'Loading' : editable ? 'Editable' : 'Read only';
         mode.dataset.display = editable && !loading ? 'editable' : 'status';
         mode.dataset.editorScope = loading ? '' : loadedScope ?? '';
+        pendingCount.hidden = !draft.size;
+        pendingCount.textContent = draft.size ? draft.size + ' pending' : '';
         limits.hidden = loading || !enumerationIncomplete();
         limits.textContent = limits.hidden ? '' :
             'Editing options are incomplete because this configuration context reached an editor enumeration limit. Shown controls are available. Other controls may not have been checked.';
-        bar.hidden = !loading && !draft.size && !pending && !blocked && !message;
+        bar.hidden = !loading && !draft.size && !future.length && !pending && !blocked && !message;
+        undo.disabled = !past.length || busy || loading || Boolean(blocked || pending);
+        redo.disabled = !future.length || busy || loading || Boolean(blocked || pending);
+        if (draft.size) globalThis.addEventListener?.('beforeunload', protectDraft);
+        else globalThis.removeEventListener?.('beforeunload', protectDraft);
         apply.hidden = discard.hidden = !editable || !draft.size;
         check.hidden = !pending || Boolean(blocked);
         apply.disabled = discard.disabled = loading || busy || !draft.size;
@@ -245,6 +334,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             }
         }
         const staged = draft.values().next().value;
+        const change = isStructuralField(staged?.field) ? staged : undefined;
+        if (change !== structuralChange) {
+            structuralChange = change;
+            draftChanged?.(change);
+        }
+        markDraftChanges?.(new Set([...draft.values()].map(item => item.key)));
         const draftStatus = !staged ? (message ? '' : 'No staged changes.')
             : stagedAction ? staged.label + ' staged. Apply or discard it to make other edits.'
                 : draft.size === maxOperations ? draft.size + ' changes staged. Apply or discard to stage more.'
@@ -254,13 +349,16 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
 
     function clearCapability() {
         if (review.open) review.close();
+        if (discardDialog.open) discardDialog.close();
         if (library.open) library.close();
         if (includeDialog.open) includeDialog.close();
+        if (destination.open) destination.close();
         libraryChoice = undefined;
         capability = loadedScope = undefined;
         fields.clear();
         fieldsByNode.clear();
         draft.clear();
+        past.length = future.length = 0;
         clearTimeout(timer);
     }
 
@@ -285,6 +383,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         desiredScope = contextScope();
         if (scopeLoad) return scopeLoad;
         if (capability && loadedScope === desiredScope) return;
+        // Only current draft handles are retained by the server during a scope
+        // change. Do not restore history that could include evicted handles.
+        past.length = future.length = 0;
         const current = ++epoch;
         loading = true;
         fields.clear();
@@ -376,6 +477,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             for (const field of data.fields) {
                 const key = editorFieldKey(field, result.snapshot);
                 if (!key) continue;
+                if (field.property === 'group-siblings') {
+                    field.optionLabels = Object.fromEntries(field.options.map(count => [count, count + ' consecutive widgets']));
+                }
                 fields.set(key, field);
                 const node = key.slice(0, key.lastIndexOf(':'));
                 if (!fieldsByNode.has(node)) fieldsByNode.set(node, []);
@@ -410,6 +514,56 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         return fieldsByNode.get(key) ?? [];
     }
 
+    function destinationBreadcrumb(option) {
+        const range = /^(\d+) \| (.*)$/.exec(option);
+        const trail = (range?.[2] ?? option).replace(/^Page (\d+)(?= \/ )/, (placeholder, index) =>
+            snapshotResult?.snapshot?.pages[Number(index) - 1]?.label ?? placeholder);
+        return range ? range[1] + ' widgets · ' + trail : trail;
+    }
+
+    function renderDestinations() {
+        if (!destinationChoice) return;
+        const { field } = destinationChoice;
+        const query = destinationSearch.value.trim().toLowerCase();
+        const matching = field.options.filter(option => destinationBreadcrumb(option).toLowerCase().includes(query));
+        const groups = new Map();
+        destinationList.replaceChildren();
+        for (const option of matching.slice(0, 60)) {
+            const trail = destinationBreadcrumb(option);
+            const prefix = /^(?:\d+ \| )?Page \d+ \/ /.test(option) ? trail.split(' · ').at(-1).split(' / ')[0] :
+                snapshotResult?.snapshot?.pages[field.page]?.label ?? 'Current page';
+            if (!groups.has(prefix)) {
+                const section = create('section', undefined, 'inspector-destination-group');
+                section.append(create('h3', prefix));
+                groups.set(prefix, section);
+                destinationList.append(section);
+            }
+            const choice = create('button', trail);
+            choice.type = 'button';
+            choice.setAttribute('aria-pressed', String(option === destinationChoice.value));
+            choice.addEventListener('click', () => {
+                destinationChoice.value = option;
+                for (const item of destinationList.querySelectorAll('[aria-pressed]')) {
+                    item.setAttribute('aria-pressed', String(item === choice));
+                }
+                describeDestinationSelection(option);
+                destinationStage.disabled = false;
+            });
+            groups.get(prefix).append(choice);
+        }
+        if (!matching.length) destinationList.append(create('p', 'No eligible destinations match this search.'));
+        if (matching.length > 60) destinationList.append(create('p', 'Showing the first 60 destinations. Search to narrow the list.'));
+    }
+
+    function describeDestinationSelection(option) {
+        const { field, key } = destinationChoice;
+        const count = Number(/^(\d+) \| /.exec(option)?.[1]);
+        const members = count ? selectionMembers?.(key, count) ?? [] : [];
+        find('destination-selection').textContent = [
+            members.join(', '), destinationBreadcrumb(option), field.optionAtBeginning?.[option] ? 'Beginning' : 'End',
+        ].filter(Boolean).join(' · ');
+    }
+
     function control(key, label, property, create, context, compact = false, dashboardLabel) {
         const field = fields.get(key + ':' + property);
         if (!capability || loading || blocked || pending || !field) return undefined;
@@ -424,8 +578,30 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const stage = change => {
             const sharedDashboards = field.optionSharedDashboards?.[change.value];
             const stagedField = sharedDashboards === undefined ? field : { ...field, sharedDashboards };
-            draft.set(field.handle, { field: stagedField, label, context: context ?? selectionLabel?.(field), dashboardLabel, ...change });
+            changeDraft(field.handle, { field: stagedField, key, label, context: context ?? selectionLabel?.(field), dashboardLabel, ...change });
         };
+        if (field.kind === 'move-column' && ['move-to-column', 'duplicate-widget-to', 'move-widgets-to'].includes(property)) {
+            const copy = property === 'duplicate-widget-to';
+            const trigger = create('button', label);
+            trigger.type = 'button';
+            trigger.dataset.editorHandle = field.handle;
+            trigger.dataset.editorFile = field.file;
+            trigger.dataset.editorAction = 'true';
+            trigger.setAttribute('aria-haspopup', 'dialog');
+            trigger.addEventListener('click', () => {
+                destinationChoice = { field, key, value: proposed?.value, stage };
+                find('destination-heading').textContent = (copy ? 'Copy ' : 'Move ') + (context ?? 'widget');
+                destinationSearch.value = '';
+                if (proposed?.value) describeDestinationSelection(proposed.value);
+                else find('destination-selection').textContent = 'Choose a verified destination and insertion position.';
+                destinationStage.textContent = copy ? 'Stage copy' : 'Stage move';
+                destinationStage.disabled = !destinationChoice.value;
+                renderDestinations();
+                destination.showModal();
+                destinationSearch.focus();
+            });
+            return trigger;
+        }
         if (includeFile) {
             const trigger = create('button', proposed ? label + ' · ' + proposed.value : label);
             trigger.type = 'button';
@@ -466,6 +642,11 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             trigger.addEventListener('click', () => {
                 libraryChoice = { field, label, choose: choice => {
                     stage({ value: choice });
+                    if (field.catalog === 'widget' || field.catalog === 'micro') {
+                        const creation = Array.isArray(choice) && choice[0] === 'new-include' ? choice[2] : choice;
+                        const type = Array.isArray(creation) ? creation[0] : creation;
+                        if (field.options.includes(type)) rememberWidget(type);
+                    }
                     message = '';
                     update();
                     library.close();
@@ -509,7 +690,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             action.dataset.editorHandle = field.handle;
             action.dataset.editorFile = field.file;
             action.addEventListener('click', () => {
-                if (draft.has(field.handle)) draft.delete(field.handle);
+                if (draft.has(field.handle)) changeDraft(field.handle);
                 else if (!draft.size) stage({ value: true });
                 showAction(draft.has(field.handle));
                 message = '';
@@ -538,7 +719,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 input.append(placeholder);
             }
             for (const optionValue of field.options) {
-                const option = create('option', field.optionLabels?.[optionValue] ?? optionValue[0].toUpperCase() + optionValue.slice(1));
+                const members = property === 'group-siblings' ? selectionMembers?.(key, Number(optionValue)) : undefined;
+                const caption = field.optionLabels?.[optionValue] ?? optionValue[0].toUpperCase() + optionValue.slice(1);
+                const option = create('option', members?.length ? caption + ' · ' + members.join(', ') : caption);
                 option.value = optionValue;
                 input.append(option);
             }
@@ -575,6 +758,16 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             if (field.kind === 'add-item') input.placeholder = label;
             row.append(input);
         }
+        const icon = field.kind === 'icon' ? localIconPreview(value, endpoint) : undefined;
+        if (icon) {
+            const preview = create(icon.src ? 'img' : 'span', icon.text, 'inspector-icon-preview');
+            preview.setAttribute('aria-hidden', 'true');
+            if (icon.src) {
+                preview.alt = '';
+                preview.src = icon.src;
+            }
+            row.prepend(preview);
+        }
         const reset = field.canReset ? create('button') : undefined;
         const labelReset = () => {
             const removing = draft.get(field.handle)?.reset;
@@ -592,12 +785,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             }
             const filename = templateInclude?.value ?? '';
             if (filename && !includeFilename.test(filename)) {
-                draft.delete(field.handle);
+                changeDraft(field.handle);
                 message = 'Enter a filename in this source directory ending in .yml or .yaml.';
                 update();
                 return;
             }
-            if (next === field.value && field.state !== 'default') draft.delete(field.handle);
+            if (next === field.value && field.state !== 'default') changeDraft(field.handle);
             else stage({ value: filename ? ['new-include', filename, next] : next });
             if (booleanState) booleanState.textContent = input.checked ? 'Enabled' : 'Disabled';
             if (reset) labelReset();
@@ -615,7 +808,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         labelReset();
         reset.addEventListener('click', () => {
             const removing = draft.get(field.handle)?.reset;
-            if (removing) draft.delete(field.handle);
+            if (removing) changeDraft(field.handle);
             else stage({ reset: true });
             message = removing ? '' : 'Override will be removed on Apply.';
             render();
@@ -730,13 +923,35 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         libraryList.replaceChildren();
         if (!libraryChoice) return;
         const filter = librarySearch.value.trim().toLowerCase();
-        for (const value of libraryChoice.field.options) {
+        const { field } = libraryChoice;
+        const grouped = field.catalog === 'widget' || field.catalog === 'micro';
+        const recent = grouped && !filter ? readRecentWidgets().filter(value => field.options.includes(value)) : [];
+        const categories = new Map();
+        const ordered = [...recent, ...field.options.filter(value => !recent.includes(value))];
+        for (const value of ordered) {
             if (!value.replaceAll('-', ' ').includes(filter) && !value.includes(filter)) continue;
             const title = value.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
             const item = create('button', title, 'inspector-library-item');
             item.type = 'button';
+            const description = grouped && snapshotResult?.snapshot?.schema?.find(type =>
+                type.kind === field.catalog && type.type === value)?.description;
+            if (description) {
+                item.setAttribute('aria-label', title);
+                item.setAttribute('aria-description', description);
+                item.append(create('small', description, 'inspector-library-description'));
+            }
             item.addEventListener('click', () => configureCreation(value));
-            libraryList.append(item);
+            if (grouped) {
+                const title = recent.includes(value) ? 'Recently used' :
+                    widgetCategories.find(([, pattern]) => pattern.test(value))?.[0] ?? 'More widgets';
+                if (!categories.has(title)) {
+                    const section = create('section', undefined, 'inspector-library-category');
+                    section.append(create('h3', title));
+                    categories.set(title, section);
+                    libraryList.append(section);
+                }
+                categories.get(title).append(item);
+            } else libraryList.append(item);
         }
         if (!libraryList.childElementCount) libraryList.append(create('p', 'No matching widgets.'));
     }
@@ -1067,7 +1282,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const impacts = [];
         const groups = new Map();
         const files = new Set();
-        for (const { field, label, context, dashboardLabel, value, reset } of draft.values()) {
+        for (const [handle, { field, label, context, dashboardLabel, value, reset }] of draft) {
             const row = create('li');
             row.append(create('strong', [context, label].filter(Boolean).join(' · ')));
             const previous = field.state !== 'default' ? reviewValue(field.value)
@@ -1078,6 +1293,18 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 : isStructuralField(field) ? reviewValue(value)
                 : previous + ' → ' + reviewValue(value);
             row.append(create('span', description));
+            const remove = create('button', 'Remove from draft');
+            remove.type = 'button';
+            remove.setAttribute('aria-label', 'Remove ' + label + ' from draft');
+            remove.addEventListener('click', () => {
+                changeDraft(handle);
+                review.close();
+                render();
+                update();
+                if (draft.size) openReview();
+                else focusSelection();
+            });
+            row.append(remove);
             const sources = field.optionSources?.[value] ?? field.sources;
             const action = field.property.split('.').at(-1);
             if (['add-page-include', 'create-page-include', 'retarget-page-include'].includes(action)) {
@@ -1134,6 +1361,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 impacts.push('Remove ' + (context || 'this dashboard') + '. Its page definitions will be kept.');
             } else if (field.property.endsWith('.reset-collection')) {
                 impacts.push('Remove the configured list and use its default.');
+            } else if (action === 'ungroup') {
+                impacts.push('Remove the group wrapper and keep its members in their current order.');
+            } else if (action === 'remove-column') {
+                impacts.push('Remove this empty column and its column settings.');
+            } else if (action === 'remove-widget') {
+                impacts.push('Remove this widget and any widgets it contains.');
             } else if (field.property.startsWith('remove-') || field.property.endsWith('.remove-item') || field.property.endsWith('.remove-named-entry')) {
                 impacts.push('Remove this item from the configuration.');
             }
@@ -1202,8 +1435,27 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     includeDialog.addEventListener('close', () => { includeChoice = undefined; });
     library.addEventListener('close', () => { libraryChoice = undefined; });
     check.addEventListener('click', checkStatus);
+    destinationSearch.addEventListener('input', renderDestinations);
+    find('destination-cancel').addEventListener('click', () => destination.close());
+    destinationStage.addEventListener('click', () => {
+        if (!destinationChoice?.field.options.includes(destinationChoice.value)) return;
+        destinationChoice.stage({ value: destinationChoice.value });
+        destination.close();
+        message = '';
+        update();
+    });
+    destination.addEventListener('close', () => { destinationChoice = undefined; });
+    undo.addEventListener('click', () => restoreDraft(past, future));
+    redo.addEventListener('click', () => restoreDraft(future, past));
     discard.addEventListener('click', () => {
+        if (draft.size && !busy && !loading && !pending) discardDialog.showModal();
+    });
+    find('discard-cancel').addEventListener('click', () => discardDialog.close());
+    find('discard-confirm').addEventListener('click', () => {
+        if (!discardDialog.open) return;
+        discardDialog.close();
         draft.clear();
+        past.length = future.length = 0;
         message = 'Staged changes discarded.';
         render();
         update();

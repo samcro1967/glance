@@ -46,6 +46,7 @@ type configEditSequencePlan struct {
 	changedLines          bool
 	extra                 []configEditSequencePlan
 	scalar                string
+	listIndex             int
 }
 
 func configEditWidgetSequence(tree *yaml.Node, path []configEditStep) *yaml.Node {
@@ -171,6 +172,9 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 	if configEditLayoutAction(selector.structure) || selector.scope == configEditDefinition {
 		return planConfigEditLayout(document, config, before, selector, value)
 	}
+	if selector.structure == configEditGroupSiblings || selector.structure == configEditUngroup {
+		return planConfigEditGrouping(document, config, before, selector, value)
+	}
 	if selector.structure == configEditResetCollection {
 		return planConfigEditScalarListReset(document, config, before, selector, value)
 	}
@@ -186,9 +190,13 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 	if configEditWidgetTransferAction(selector.structure) {
 		label, ok := value.(string)
 		if ok && (selector.widgetTransferOptions == nil || slices.Contains(selector.widgetTransferOptions, label)) {
+			count, targetName, beginning, valid := configEditWidgetRangeChoice(selector.structure, label)
+			if !valid {
+				return configEditSequencePlan{}, errConfigEditOperations
+			}
 			for _, target := range configEditScopedWidgetTransferTargets(config, selector.page) {
-				if target.label == label {
-					return planConfigEditWidgetTransfer(document, config, before, selector, target)
+				if target.label == targetName {
+					return planConfigEditWidgetRangeTransfer(document, config, before, selector, target, count, beginning)
 				}
 			}
 		}
@@ -514,6 +522,11 @@ func planConfigEditWidgetAppend(d *configEditDocument, c *config, before *yaml.N
 
 func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []configEditStep, length int, lines []string,
 	bounds func(*yaml.Node) (configEditToken, bool), stage bool) (configEditSequencePlan, error) {
+	return d.planConfigEditListAppendMany(before, path, length, [][]string{lines}, bounds, stage, false)
+}
+
+func (d *configEditDocument) planConfigEditListAppendMany(before *yaml.Node, path []configEditStep, length int, entries [][]string,
+	bounds func(*yaml.Node) (configEditToken, bool), stage, beginning bool) (configEditSequencePlan, error) {
 	parent, name := path[:len(path)-1], path[len(path)-1].key
 	rawOwner, expandedOwner := configEditOwner(d.root, parent), configEditOwner(before, parent)
 	key, raw := configEditMappingValue(rawOwner, name)
@@ -527,7 +540,7 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 		return configEditSequencePlan{}, errConfigEditSource
 	}
 	plan := configEditSequencePlan{sequence: expanded}
-	var continuation, ending string
+	var prefix, continuation, ending string
 	insertIndex := length
 	if omitted {
 		token, indent, lineEnding, ok := d.mappingInsert(rawOwner, expandedOwner)
@@ -540,9 +553,10 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 			return configEditSequencePlan{}, errConfigEditSource
 		}
 		ending, continuation = lineEnding, indent+"    "
+		prefix = indent + "  - "
 		plan.token, plan.insertOwner, plan.insertKey = token, expandedOwner, name
 		plan.sequence = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		plan.post = []byte(indent + configEditMappingKeyText(name) + ":" + ending + indent + "  - " + lines[0] + ending)
+		plan.post = []byte(indent + configEditMappingKeyText(name) + ":" + ending)
 	} else if length == 0 {
 		if !sameInspectorYAMLNode(raw, expanded) {
 			return configEditSequencePlan{}, errConfigEditSource
@@ -552,8 +566,9 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 			return configEditSequencePlan{}, errConfigEditSource
 		}
 		ending, continuation = lineEnding, indent+"  "
+		prefix = indent + "- "
 		plan.token, plan.expandEmptyCollection = token, true
-		plan.post = append(bytes.Clone(suffix), indent+"- "+lines[0]+ending...)
+		plan.post = bytes.Clone(suffix)
 	} else {
 		if raw.Style != 0 || expanded.Style != 0 {
 			return configEditSequencePlan{}, errConfigEditSource
@@ -561,7 +576,7 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 		item := raw.Content[length-1]
 		anchor, ok := bounds(item)
 		offset := anchor.end
-		if !ok || !sameInspectorYAMLNode(item, expanded.Content[length-1]) {
+		if beginning || !ok || !sameInspectorYAMLNode(item, expanded.Content[length-1]) {
 			// A trailing item may contain a flow value, a substitution or
 			// an include. A verified opening dash still gives us a safe
 			// insertion point without copying or rewriting that item.
@@ -587,21 +602,32 @@ func (d *configEditDocument) planConfigEditListAppend(before *yaml.Node, path []
 		if source[anchor.end-2] == '\r' {
 			ending = "\r\n"
 		}
-		continuation = strings.Repeat(" ", first.start-anchor.start)
+		prefix = string(source[anchor.start:first.start])
+		continuation = strings.Repeat(" ", len(prefix))
 		plan.token = configEditToken{anchor.occurrence, offset, offset}
-		plan.post = append(bytes.Clone(source[anchor.start:first.start]), lines[0]+ending...)
 	}
-	for _, field := range lines[1:] {
-		plan.post = append(plan.post, continuation+field+ending...)
-	}
-	if stage {
-		var node yaml.Node
-		if yaml.Unmarshal([]byte(strings.Join(lines, "\n")), &node) != nil || len(node.Content) != 1 {
+	var items []*yaml.Node
+	for _, lines := range entries {
+		if len(lines) == 0 {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
-		plan.insertedNode = node.Content[0]
-		plan.items = slices.Insert(slices.Clone(plan.sequence.Content), insertIndex, plan.insertedNode)
+		plan.post = append(plan.post, prefix+lines[0]+ending...)
+		for _, field := range lines[1:] {
+			plan.post = append(plan.post, continuation+field+ending...)
+		}
+		if stage {
+			var node yaml.Node
+			if yaml.Unmarshal([]byte(strings.Join(lines, "\n")), &node) != nil || len(node.Content) != 1 {
+				return configEditSequencePlan{}, errConfigEditOperations
+			}
+			items = append(items, node.Content[0])
+		}
 	}
+	if stage && len(items) != 0 {
+		plan.insertedNode = items[0]
+		plan.items = slices.Insert(slices.Clone(plan.sequence.Content), insertIndex, items...)
+	}
+	plan.listIndex = insertIndex
 	return plan, nil
 }
 
@@ -677,6 +703,7 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 	operation.value = value
 	if operation.value == nil || !configEditLayoutAction(selector.structure) && selector.structure != configEditAdd && selector.structure != configEditAppendWidget &&
 		selector.structure != configEditAddItem && selector.structure != configEditAppendCollection && selector.structure != configEditAddNamedEntry &&
+		selector.structure != configEditGroupSiblings &&
 		!configEditProviderProfileAction(selector.structure) && !configEditWidgetTransferAction(selector.structure) &&
 		!configEditMountpointAction(selector.structure) && operation.value != true {
 		return nil, errConfigEditOperations

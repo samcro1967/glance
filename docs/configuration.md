@@ -899,10 +899,28 @@ Open **Edit config** from a dashboard page. Use **Configuration** to select
 picker available. The configuration tree contains the selected page and its
 widgets, including page-owned status bars, or the global configuration areas.
 On a narrow screen, selecting an item opens **Settings**. Use **Structure**
-to return to the configuration tree.
+to return to the configuration tree, or **Layout** to work on the page.
+Tablet layouts keep Settings alongside Structure or Layout. Desktop gives
+most space to Layout. Use **Structure** and **Properties** in the desktop
+toolbar to hide or show either side pane independently. Resize either visible
+pane using its splitter or the arrow keys. **Maximize layout** on desktop and
+tablet opens Layout on its own. **Restore workspace** brings back the previous
+desktop pane choices. Panel visibility and sizing preferences apply only to
+this browser.
+
+The layout shows configuration structure, including empty columns and the
+head and bottom widget areas. When the pane is too narrow to show the
+configured widths legibly, columns stack in their configured order. Use the
+**Column 1**, **Column 2**, and other column controls to focus a column, then
+choose **All columns** to show the page. The contextual **Focus in layout**
+action can also focus an individual group. Staging a structural operation
+shows the entire page so its effects and destination can be seen together.
+Groups list their members vertically. Split columns stay side by side where
+there is room. Use the member disclosure to expand a nested group or stack.
 
 The settings form shows configured properties and contextual actions for the
-selected item. **Show all settings** reveals additional eligible defaults and
+selected item. Use the parent links to return to an enclosing item or
+**Find properties** to search the current item. **Show all settings** reveals additional eligible defaults and
 inherited settings. Settings can show their source filename and links to shared
 usage when the editor can establish ownership.
 The dashboard link
@@ -914,9 +932,42 @@ staged changes and asks for confirmation when an operation removes an item or
 affects multiple dashboards. **Apply changes** submits the reviewed edits.
 You can stage up to 16 ordinary edits across at most eight verified source
 files in one Apply. Review groups changes under verified relative filenames,
-with a generic source label when a filename cannot be shown. Switching configuration areas keeps that draft available. Use **Discard** to clear it. After a conflict, review the refreshed
+with a generic source label when a filename cannot be shown. **Undo** and
+**Redo** restore previous unapplied draft states in the current editing
+context. Switching configuration areas keeps the current draft, but clears
+undo history because obsolete handles may no longer be valid. Remove an
+individual change in review, or use **Discard** and confirm to clear the
+draft. Use the layout controls to switch between a staged structural preview
+and the accepted layout. The preview does not write YAML, activate widgets,
+or run templates.
+After a conflict, review the refreshed
 configuration before staging again. If the Apply response is interrupted,
 use **Check apply status** to retrieve its outcome.
+
+#### Structural editing
+
+Use the item actions beside a tree or layout row to find compatible editing
+commands. The selected layout row offers direct reorder arrows where a
+neighbor can be exchanged. The page menu retains its page and dashboard
+actions. Column actions can insert a column before or after a verified
+neighbor, subject to the configured page width and grid. Move widgets out
+of a nonempty column before removing it.
+
+**Move widget to** and **Duplicate widget to** open a searchable list of
+verified destinations. Choose the beginning or end of the destination list
+where both insertion points can be verified. Single-widget cross-page
+transfers require equivalent access audiences. **Move consecutive widgets**
+moves two to four adjacent siblings within one page. It checks every member
+before offering the destination and applies the whole range in order.
+
+**Group consecutive widgets** wraps two to eight compatible adjacent widgets.
+**Ungroup** removes an eligible group wrapper and keeps its children in order.
+These operations require literal, contiguous entries in a verified source.
+Group wrappers with settings other than the title and member list remain
+operator-managed for ungrouping. Shared includes, incompatible container
+types, invalid last-child removals, and protected settings may limit the
+actions. A structural operation is staged as one transaction. Apply,
+discard, or undo it before staging a different structural operation.
 
 The editor retrieves capabilities for the selected Global or page/dashboard
 context. It checks at most 12,000 candidate controls and returns at most 4,096

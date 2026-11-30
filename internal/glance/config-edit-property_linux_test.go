@@ -372,6 +372,10 @@ func TestConfigEditPageColumnAndMembershipSingleFile(t *testing.T) {
 	}{
 		{addPage, "New page", prefix + "  - name: \"New page\"\n    columns:\n      - size: full\n" + end + "    - \"new-page\"\n"},
 		{addColumn, "small", prefix + "      - size: small\n" + end},
+		{configEditSelector{structure: configEditInsertColumnBefore, scope: configEditorColumnScope}, "small",
+			"pages:\n  - name: Home\n    columns:\n      - size: small\n      - size: full # preserve\n" + end},
+		{configEditSelector{structure: configEditInsertColumnAfter, scope: configEditorColumnScope}, "small",
+			prefix + "      - size: small\n" + end},
 		{addDashboard, "Operations", config + "  \"Operations\":\n    - \"home\"\n"},
 	} {
 		t.Run(scenario.selector.structure, func(t *testing.T) {

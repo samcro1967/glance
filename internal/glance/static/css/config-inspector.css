@@ -958,7 +958,8 @@
     --editor-control-border: var(--theme-control-border-color, var(--color-widget-content-border));
     --editor-control-contrast: 60%;
     --editor-edge: clamp(1.2rem, 2.2vw, 3rem);
-    --editor-pane-padding: clamp(1.2rem, 1.5vw, 2.2rem);
+    --editor-pane-padding: clamp(0.9rem, 1.05vw, 1.6rem);
+    --editor-row-target: 28px;
     inline-size: 100%;
     max-inline-size: 192rem;
     margin-inline: auto;
@@ -1012,22 +1013,16 @@
     padding: 0;
 }
 
-.inspector-main[data-config-editor] .inspector-badge[data-display="editable"] {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-}
+.inspector-main[data-config-editor] .inspector-badge[data-display="editable"] { color: var(--editor-muted); }
 
 .inspector-main[data-config-editor] .inspector-controls {
-    min-block-size: 6.2rem;
+    min-block-size: 5.5rem;
     align-items: end;
     gap: 0.8rem;
 }
 
 .inspector-main[data-config-editor] .inspector-control:not(.inspector-sizing) {
-    flex-basis: min(24rem, 34%);
+    flex-basis: min(22rem, 32%);
 }
 
 .inspector-main[data-config-editor] .inspector-workspace {
@@ -1050,7 +1045,7 @@
 }
 
 .inspector-main[data-config-editor] .inspector-panel-title {
-    padding: 1.05rem var(--editor-pane-padding) 0.5rem;
+    padding: 0.75rem var(--editor-pane-padding) 0.4rem;
     border: 0;
     font-size: 1.42rem;
 }
@@ -1065,17 +1060,20 @@
 }
 
 .inspector-main[data-config-editor] .inspector-panel-body {
-    padding: 1rem var(--editor-pane-padding) 2rem;
+    padding: 0.65rem var(--editor-pane-padding) 1.5rem;
     overflow: visible;
 }
 
 .inspector-main[data-config-editor] [data-panel-name="properties"] .inspector-panel-body {
-    padding-block-start: 1.45rem;
+    padding-block-start: 0.85rem;
 }
+
+.inspector-main[data-config-editor] [data-panel-name="properties"] { container: editor-settings / inline-size; }
+.inspector-main[data-config-editor] [data-panel-name="structure"] { container: editor-tree / inline-size; }
 
 .inspector-main[data-config-editor] #inspector-selection {
     color: var(--editor-ink);
-    font-size: clamp(1.9rem, 1.7vw, 2.6rem);
+    font-size: clamp(1.8rem, 1.5vw, 2.2rem);
     font-weight: 650;
     line-height: 1.2;
     margin-block-end: 0.8rem;
@@ -1096,23 +1094,24 @@
 }
 
 .inspector-main[data-config-editor] .inspector-tree-line {
-    min-block-size: var(--editor-target);
-    padding-inline: 0.3rem 0.45rem;
-    grid-template-columns: 24px minmax(0, 1fr) auto;
-    column-gap: 0.1rem;
+    min-block-size: var(--editor-row-target);
+    margin-inline-start: calc(min(var(--tree-level), 6) * 0.42rem);
+    padding: 0 0.25rem;
+    align-items: center;
+    column-gap: 0.2rem;
 }
 
-.inspector-main[data-config-editor] .inspector-tree-line .inspector-icon { display: none; }
 .inspector-main[data-config-editor] .inspector-tree-label { color: var(--editor-ink); }
-.inspector-main[data-config-editor] .inspector-tree-type { grid-column: 2; }
 .inspector-main[data-config-editor] .inspector-tree-add { grid-column: 3; }
 .inspector-main[data-config-editor] button.inspector-tree-add { min-inline-size: var(--editor-target); }
-.inspector-main[data-config-editor] .inspector-tree-add[open] { grid-column: 1 / -1; }
 
 .inspector-main .inspector-tree-toggle[data-tree-toggle] {
     display: grid;
     place-items: center;
     min-block-size: 24px;
+}
+.inspector-main[data-config-editor] .inspector-tree-toggle[data-tree-toggle] {
+    min-block-size: var(--editor-row-target);
 }
 
 .inspector-main[data-config-editor] :is([role="treeitem"][aria-selected="true"] > .inspector-tree-line, .inspector-card[aria-pressed="true"]) {
@@ -1194,9 +1193,9 @@
     display: grid;
     grid-template-columns: minmax(9rem, 0.8fr) minmax(0, 1.6fr);
     align-items: start;
-    column-gap: 1.1rem;
+    column-gap: 0.65rem;
     border-block-end-color: var(--editor-rule);
-    padding-block: 0.55rem;
+    padding-block: 0.42rem;
 }
 
 .inspector-main[data-config-editor] .inspector-settings-group .inspector-property dt {
@@ -1208,6 +1207,27 @@
 .inspector-main[data-config-editor] .inspector-settings-group .inspector-property small {
     margin-block-start: 0.3rem;
     color: var(--editor-muted);
+}
+
+@container editor-settings (max-width: 45rem) {
+    .inspector-main[data-config-editor] .inspector-settings-group .inspector-property {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 0.3rem;
+    }
+    .inspector-main[data-config-editor] .inspector-settings-group .inspector-property dt { padding-block-start: 0; }
+
+    .inspector-main[data-config-editor] .inspector-selection-actions :is(button, select) {
+        min-block-size: var(--editor-row-target);
+        max-inline-size: 100%;
+        padding: 0.35rem 0.5rem;
+        font-size: 0.93em;
+    }
+    .inspector-main[data-config-editor] .inspector-selection-actions > .inspector-edit-field:has(select) { flex-basis: 100%; }
+    .inspector-main[data-config-editor] .inspector-selection-actions select { inline-size: 100%; }
+}
+
+@container editor-settings (max-width: 31rem) {
+    .inspector-main[data-config-editor] #inspector-selection { font-size: 1.8rem; }
 }
 
 .inspector-main[data-config-editor] .inspector-settings-group + .inspector-settings-group {
@@ -1247,9 +1267,14 @@
 .inspector-main[data-config-editor] .inspector-collection-body { padding-inline: 0 0.2rem; }
 
 .inspector-main[data-config-editor] .inspector-region {
-    padding: 0.6rem;
-    border-color: var(--editor-rule);
+    padding: 0 0.35rem 0.25rem;
+    border: 0;
 }
+
+.inspector-main[data-config-editor] .inspector-region[data-region] { border-block-start: 1px solid var(--editor-rule); }
+.inspector-main[data-config-editor] .inspector-page-map { gap: 0.65rem; }
+.inspector-main[data-config-editor] .inspector-page-map[data-column-focus] { max-inline-size: 112rem; margin-inline: auto; }
+.inspector-main[data-config-editor] .inspector-cards { row-gap: 0.15rem; }
 
 .inspector-main[data-config-editor] .inspector-columns {
     flex-direction: row;
@@ -1262,15 +1287,26 @@
 }
 
 .inspector-main[data-config-editor] .inspector-panel .inspector-card {
+    min-block-size: var(--editor-row-target);
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0.35rem 0.55rem;
     border-color: transparent;
-    background: var(--editor-surface);
-}
-
-.inspector-main[data-config-editor] .inspector-region > .inspector-card:not([aria-pressed="true"]) {
     background: transparent;
-    font-weight: 650;
 }
 
+.inspector-main[data-config-editor] :is(.inspector-card[data-layout-kind="column"], .inspector-region[data-region] > .inspector-layout-row > .inspector-card) {
+    font-weight: 700;
+    color: var(--editor-ink);
+}
+
+.inspector-main[data-config-editor] .inspector-region[data-width] > .inspector-layout-row {
+    margin-block-end: 0.25rem;
+    border-block-end: 1px solid var(--editor-rule);
+}
+.inspector-main[data-config-editor] .inspector-card:is([data-layout-kind="group"], [data-layout-kind="stack"], [data-layout-kind="split-column"]) {
+    font-weight: 640;
+}
 .inspector-main[data-config-editor] .inspector-panel .inspector-card:not([aria-pressed="true"]):hover {
     background: var(--color-widget-background-highlight);
 }
@@ -1280,7 +1316,8 @@
 }
 
 .inspector-main[data-config-editor] .inspector-card .inspector-icon {
-    display: none;
+    flex: 0 0 1.15rem;
+    color: var(--editor-muted);
 }
 
 .inspector-main[data-config-editor] .inspector-edit-bar {
@@ -1365,17 +1402,49 @@
 .inspector-main[data-config-editor] .inspector-impact { margin-block-start: 0.8rem; }
 .inspector-main[data-config-editor] .inspector-property .inspector-staged-value { color: var(--color-primary); font-weight: 600; }
 
-.inspector-divider { display: none; }
+.inspector-divider, .inspector-side-toggles { display: none; }
 
 @media (min-width: 1100px) {
     .inspector-main[data-config-editor] .inspector-workspace {
-        --editor-structure: clamp(21rem, 18vw, 31rem);
-        --editor-properties: clamp(36rem, 39vw, 72rem);
-        grid-template-columns: var(--editor-structure) 24px minmax(0, 1fr) 24px var(--editor-properties);
+        --editor-structure: clamp(192px, calc(18vw - 9px), 440px);
+        --editor-properties: clamp(250px, calc(22vw - 11px), 640px);
+        --structure-track: var(--editor-structure);
+        --properties-track: var(--editor-properties);
+        --structure-divider: 24px;
+        --properties-divider: 24px;
+        grid-template-columns: var(--structure-track) var(--structure-divider) minmax(0, 1fr) var(--properties-divider) var(--properties-track);
     }
-    .inspector-main[data-config-editor] .inspector-workspace[data-sizing="structure"] { --editor-structure: clamp(26rem, 23vw, 38rem); }
-    .inspector-main[data-config-editor] .inspector-workspace[data-sizing="layout"] { --editor-properties: clamp(36rem, 33vw, 62rem); }
-    .inspector-main[data-config-editor] .inspector-workspace[data-sizing="properties"] { --editor-properties: clamp(39rem, 44vw, 72rem); }
+    .inspector-main[data-config-editor] .inspector-workspace[data-sizing="structure"] { --editor-structure: clamp(220px, 23vw, 440px); }
+    .inspector-main[data-config-editor] .inspector-workspace[data-sizing="layout"] {
+        --editor-structure: clamp(192px, 14vw, 370px);
+        --editor-properties: clamp(250px, 18vw, 520px);
+    }
+    .inspector-main[data-config-editor] .inspector-workspace[data-sizing="properties"] { --editor-properties: clamp(300px, 29vw, 580px); }
+    .inspector-main[data-config-editor] .inspector-side-toggles { display: flex; gap: 0.35rem; }
+    .inspector-main[data-config-editor] .inspector-side-toggles button { border-color: var(--editor-control-border); }
+    .inspector-main[data-config-editor] .inspector-side-toggles button[aria-pressed="true"] {
+        background: var(--color-widget-background-highlight);
+        box-shadow: none;
+    }
+    .inspector-main[data-config-editor]:has(.inspector-workspace[data-layout-maximized]) :is(.inspector-side-toggles, .inspector-sizing),
+    .inspector-main[data-config-editor]:has(.inspector-workspace[data-layout-unavailable]) .inspector-side-toggles { display: none; }
+    .inspector-main[data-config-editor] .inspector-workspace:not([data-layout-unavailable], [data-layout-maximized]) {
+        [data-panel-name="structure"] { grid-area: 1 / 1; }
+        [data-inspector-divider="structure"] { grid-area: 1 / 2; }
+        [data-panel-name="layout"] { grid-area: 1 / 3; }
+        [data-inspector-divider="properties"] { grid-area: 1 / 4; }
+        [data-panel-name="properties"] { grid-area: 1 / 5; }
+        &[data-structure-collapsed] {
+            --structure-track: 0px;
+            --structure-divider: 0px;
+            :is([data-panel-name="structure"], [data-inspector-divider="structure"]) { display: none; }
+        }
+        &[data-properties-collapsed] {
+            --properties-track: 0px;
+            --properties-divider: 0px;
+            :is([data-panel-name="properties"], [data-inspector-divider="properties"]) { display: none; }
+        }
+    }
     .inspector-main[data-config-editor] .inspector-divider {
         display: grid;
         place-items: center;
@@ -1415,6 +1484,9 @@
     }
     .inspector-main[data-config-editor] .inspector-workspace[data-panel] [data-panel-name="structure"] { display: flex; }
     .inspector-main[data-config-editor] .inspector-workspace[data-panel] [data-panel-name="layout"] { display: none; }
+    .inspector-main[data-config-editor] .inspector-workspace[data-navigator="layout"]:not([data-layout-unavailable], [data-layout-maximized]) {
+        grid-template-columns: minmax(0, 1fr) minmax(24rem, 34%);
+    }
     .inspector-main[data-config-editor] .inspector-workspace[data-navigator="layout"]:not([data-layout-unavailable]) [data-panel-name="layout"] { display: flex; }
     .inspector-main[data-config-editor] .inspector-workspace[data-navigator="layout"]:not([data-layout-unavailable]) [data-panel-name="structure"] { display: none; }
 }
@@ -1448,7 +1520,7 @@
 }
 
 @media (max-width: 739px) {
-    .inspector-main[data-config-editor] { --editor-target: 44px; }
+    .inspector-main[data-config-editor] { --editor-target: 44px; --editor-row-target: 44px; }
     html:has(.inspector-main[data-config-editor] .inspector-edit-bar:not([hidden])) { scroll-padding-block-end: 11rem; }
     .inspector-main[data-config-editor] .inspector-controls { min-block-size: 0; }
     .inspector-main[data-config-editor] .inspector-control:not(.inspector-sizing) { flex: 1 1 12rem; }
@@ -1460,11 +1532,6 @@
         padding: 0.65rem var(--editor-edge);
         border-block-end: 1px solid var(--editor-rule);
     }
-    .inspector-main[data-config-editor] .inspector-settings-group .inspector-property {
-        grid-template-columns: minmax(0, 1fr);
-        row-gap: 0.3rem;
-    }
-    .inspector-main[data-config-editor] .inspector-settings-group .inspector-property dt { padding-block-start: 0; }
     .inspector-main[data-config-editor] .inspector-back-to-tree { min-block-size: var(--editor-target); border-color: transparent; }
     .inspector-main[data-config-editor] :is(.inspector-dialog-heading, .inspector-dialog-body, .inspector-library-header, .inspector-library-list, .inspector-dialog-footer) {
         padding-inline: 1.2rem;
@@ -1474,4 +1541,228 @@
 @media (max-width: 419px) {
     .inspector-dashboard-label { display: none; }
     .inspector-dashboard-short { display: inline; }
+}
+
+/* Keep nested structure readable at the width of the actual layout pane. */
+.inspector-main[data-config-editor] [data-inspector-layout] { container: editor-layout / inline-size; }
+.inspector-main[data-config-editor] .inspector-layout-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0.1rem;
+    min-inline-size: 0;
+}
+.inspector-main[data-config-editor] .inspector-card-name,
+.inspector-main[data-config-editor] .inspector-card-title {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.inspector-main[data-config-editor] .inspector-card small { display: inline; font-weight: normal; }
+.inspector-main[data-config-editor] .inspector-card[data-layout-kind="column"] .inspector-card-title { white-space: nowrap; }
+.inspector-main[data-config-editor] .inspector-card[data-layout-kind="column"] small { margin-inline-start: 0.45rem; }
+.inspector-main[data-config-editor] button.inspector-context-trigger {
+    min-inline-size: var(--editor-row-target);
+    min-block-size: var(--editor-row-target);
+    padding-inline: 0.35rem;
+    border-color: transparent;
+    align-self: start;
+}
+.inspector-main[data-config-editor] .inspector-layout-tools,
+.inspector-main[data-config-editor] .inspector-structure-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding-inline: var(--editor-pane-padding);
+}
+.inspector-main[data-config-editor] .inspector-layout-tools[hidden] { display: none; }
+.inspector-main[data-config-editor] .inspector-layout-tools .inspector-muted { margin-inline-end: auto; }
+.inspector-main[data-config-editor] .inspector-column-shortcuts { display: flex; flex-wrap: wrap; gap: 0.2rem; }
+.inspector-main[data-config-editor] :is(.inspector-structure-tools, .inspector-layout-reorder, .inspector-column-shortcuts) button,
+.inspector-main[data-config-editor] .inspector-selection-context button {
+    border-color: transparent;
+    padding-inline: 0.55rem;
+}
+.inspector-main[data-config-editor] .inspector-column-shortcuts button {
+    min-inline-size: var(--editor-target);
+    min-block-size: var(--editor-row-target);
+    padding-inline: 0.65rem;
+}
+.inspector-main[data-config-editor] .inspector-column-shortcuts button[aria-pressed="true"] {
+    background: var(--color-widget-background-highlight);
+    box-shadow: inset 0 -2px var(--color-primary);
+}
+.inspector-main[data-config-editor] .inspector-selection-context button {
+    color: var(--color-primary);
+    min-block-size: 24px;
+}
+.inspector-main[data-config-editor] .inspector-context-actions {
+    display: grid;
+    gap: 0.5rem;
+}
+.inspector-main[data-config-editor] .inspector-context-actions button { text-align: start; }
+.inspector-main[data-config-editor] .inspector-destination-list {
+    display: grid;
+    gap: 0.9rem;
+}
+.inspector-main[data-config-editor] .inspector-destination-group {
+    display: grid;
+    gap: 0.35rem;
+    min-inline-size: 0;
+}
+.inspector-main[data-config-editor] .inspector-destination-group button {
+    text-align: start;
+    white-space: normal;
+}
+.inspector-main[data-config-editor] .inspector-library-category {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+.inspector-main[data-config-editor] .inspector-library-category h3 {
+    flex-basis: 100%;
+    margin-block: 0.55rem 0.15rem;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-editor] .inspector-library-description {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    margin-block-start: 0.25rem;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-editor] .inspector-edit-field:has(.inspector-icon-preview) {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.5rem;
+}
+.inspector-main[data-config-editor] .inspector-icon-preview {
+    inline-size: 24px;
+    max-block-size: 24px;
+    object-fit: contain;
+    text-align: center;
+}
+.inspector-main[data-config-editor] [data-draft-change] > .inspector-tree-line .inspector-tree-label::after {
+    content: " •";
+    color: var(--color-primary);
+}
+.inspector-main[data-config-editor] .inspector-card[data-draft-change] { border-inline-start-color: var(--color-primary); }
+.inspector-main[data-config-editor] .inspector-layout-reorder {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+.inspector-main[data-config-editor] .inspector-layout-reorder button,
+.inspector-main[data-config-editor] button.inspector-layout-add-button,
+.inspector-main[data-config-editor] :is(.inspector-structure-tools, .inspector-tree-line) button {
+    min-inline-size: var(--editor-row-target);
+    min-block-size: var(--editor-row-target);
+}
+.inspector-main[data-config-editor] :is(button.inspector-layout-add-button, button.inspector-tree-add) {
+    border-color: transparent;
+}
+.inspector-main[data-config-editor] button.inspector-layout-add-button { padding-inline: 0.35rem; }
+.inspector-main[data-config-editor] [data-draft-widget] {
+    opacity: 1;
+    border-inline-start-color: var(--color-primary);
+}
+.inspector-main[data-config-editor] [data-inspector-property-search] {
+    inline-size: 100%;
+    margin-block: 0.65rem;
+}
+.inspector-main[data-config-editor] .inspector-tree-symbol {
+    flex: 0 0 1.05rem;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-editor] :is(.inspector-property, .inspector-settings-group)[hidden] { display: none; }
+.inspector-main[data-config-editor] .inspector-maximize { align-self: end; }
+.inspector-main[data-config-editor] .inspector-card-block,
+.inspector-main[data-config-editor] .inspector-container { container-type: inline-size; }
+.inspector-main[data-config-editor] .inspector-container {
+    margin-block-start: 0;
+    margin-inline-start: 0.6rem;
+    padding-inline-start: 0.4rem;
+    border-inline-start: 1px solid var(--editor-rule);
+}
+.inspector-main[data-config-editor] .inspector-container .inspector-cards { margin-block-start: 0; }
+.inspector-main[data-config-editor] .inspector-cards[data-composition="group"] {
+    grid-template-columns: minmax(0, 1fr);
+}
+.inspector-main[data-config-editor] .inspector-cards[data-composition="strip"] > .inspector-card-block {
+    flex: 1 1 14rem;
+    min-inline-size: min(100%, 10rem);
+}
+.inspector-main[data-config-editor] .inspector-container summary {
+    min-block-size: var(--editor-row-target);
+    padding-block: 0.3rem;
+    color: var(--editor-muted);
+    font-size: 0.93em;
+    cursor: pointer;
+}
+@container editor-layout (max-width: 39rem) {
+    .inspector-main[data-config-editor] .inspector-columns {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+@container editor-layout (max-width: 68rem) {
+    .inspector-main[data-config-editor] .inspector-columns:has(> :nth-child(3)) {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+@container (max-width: 18rem) {
+    .inspector-main[data-config-editor] .inspector-cards[data-columns] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.inspector-main[data-config-editor] .inspector-tree-line {
+    grid-template-columns: 24px minmax(0, 1fr) auto auto;
+}
+.inspector-main[data-config-editor] .inspector-tree-label {
+    display: flex;
+    align-items: baseline;
+    gap: 0.32rem;
+    min-inline-size: 0;
+    white-space: normal;
+    line-height: 1.32;
+    padding-block: 0.2rem;
+}
+.inspector-main[data-config-editor] .inspector-tree-text { min-inline-size: 0; overflow-wrap: break-word; }
+.inspector-main[data-config-editor] .inspector-tree-row:not([aria-level="1"]) > .inspector-tree-line {
+    border-inline-start: 1px solid var(--editor-rule);
+}
+@container editor-tree (max-width: 27rem) {
+    .inspector-main[data-config-editor] [data-inspector-outline] { padding-inline: 0.5rem 0.35rem; }
+    .inspector-main[data-config-editor] .inspector-tree-line {
+        margin-inline-start: calc(min(var(--tree-level), 5) * 0.34rem);
+    }
+}
+.inspector-main[data-config-editor] .inspector-tree-line .inspector-context-trigger { grid-area: 1 / 4; }
+.inspector-main[data-config-editor] .inspector-tree-line .inspector-tree-add { grid-row: 1; }
+.inspector-main[data-config-editor] .inspector-tree-line .inspector-context-trigger:not(:focus-visible) {
+    opacity: 0.75;
+}
+.inspector-main[data-config-editor] .inspector-workspace[data-layout-maximized] {
+    grid-template-columns: minmax(0, 1fr);
+}
+.inspector-main[data-config-editor] .inspector-workspace[data-layout-maximized] :is(
+    [data-panel-name="structure"], [data-panel-name="properties"], .inspector-divider
+) { display: none; }
+.inspector-main[data-config-editor] .inspector-workspace[data-layout-maximized]:not([data-layout-unavailable])
+    [data-panel-name="layout"] { display: flex; }
+@media (max-width: 739px) {
+    .inspector-main[data-config-editor] [data-inspector-maximize] { display: none; }
+    .inspector-main[data-config-editor] .inspector-badge[data-display="editable"] {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
 }

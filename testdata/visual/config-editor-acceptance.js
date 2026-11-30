@@ -556,6 +556,7 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
     requireCheck(await page.getByRole('button', { name: 'Discard', exact: true }).isEnabled(), 'The staged clock was lost when changing configuration contexts.');
     await selectPage(news.number);
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
     requireCheck(changedFiles(baseline, await capture(config)).length === 0 && (await pairedState()).revision === state.revision,
         'Discard changed the isolated configuration.');
     report.pass();

@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
+	glanceDocs "github.com/samcro1967/glance/docs"
 	"gopkg.in/yaml.v3"
 )
 
@@ -19,9 +22,35 @@ type configInspectorProperty struct {
 }
 
 type configInspectorType struct {
-	Type       string                    `json:"type"`
-	Kind       string                    `json:"kind"`
-	Properties []configInspectorProperty `json:"properties"`
+	Type        string                    `json:"type"`
+	Kind        string                    `json:"kind"`
+	Description string                    `json:"description,omitempty"`
+	Properties  []configInspectorProperty `json:"properties"`
+}
+
+var inspectorDescriptionLink = regexp.MustCompile(`\[([^\]\n]+)\]\([^\n)]+\)`)
+
+func inspectorWidgetDescription(name string) string {
+	data, err := glanceDocs.Files.ReadFile("widgets/" + name + ".md")
+	if err != nil {
+		return ""
+	}
+	for paragraph := range strings.SplitSeq(string(data), "\n\n") {
+		paragraph = strings.TrimSpace(paragraph)
+		if paragraph == "" || strings.HasPrefix(paragraph, "# ") || strings.HasPrefix(paragraph, "[Widgets]") {
+			continue
+		}
+		if strings.HasPrefix(paragraph, "#") || strings.HasPrefix(paragraph, "```") || strings.HasPrefix(paragraph, "<") {
+			return ""
+		}
+		paragraph = inspectorDescriptionLink.ReplaceAllString(paragraph, "$1")
+		paragraph = strings.Join(strings.Fields(strings.ReplaceAll(paragraph, "`", "")), " ")
+		if text := []rune(paragraph); len(text) > 220 {
+			return strings.TrimSpace(string(text[:219])) + "…"
+		}
+		return paragraph
+	}
+	return ""
 }
 
 type configInspectorField struct {
@@ -55,7 +84,7 @@ var configInspectorSchema = sync.OnceValue(func() []configInspectorType {
 	scanner := configPropertyScanner{fields: make(map[reflect.Type]map[string]configPropertyField)}
 	schema := make([]configInspectorType, 0, len(widgetRegistry)+len(microWidgetRegistry))
 	appendType := func(name, kind string, widgetType reflect.Type) {
-		descriptor := configInspectorType{Type: name, Kind: kind}
+		descriptor := configInspectorType{Type: name, Kind: kind, Description: inspectorWidgetDescription(name)}
 		fields := scanner.structFields(widgetType.Elem())
 		for _, key := range slices.Sorted(maps.Keys(fields)) {
 			field := fields[key]

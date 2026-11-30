@@ -869,6 +869,11 @@ async function main() {
       setupPopovers(footer);
     });
     const releaseDateTrigger = page.locator("[data-frontend-release-date-fixture]");
+    await releaseDateTrigger.evaluate(element => {
+      element.scrollIntoView({ block: 'center', behavior: 'instant' });
+      // The real popover dismisses on scroll. Finish positioning before hover.
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     await releaseDateTrigger.hover();
     await popoverContainer.waitFor({ state: "visible" });
     if (await popoverContainer.locator(".popover-content").textContent() !== "Released January 1, 2026") {
@@ -2568,7 +2573,8 @@ async function main() {
     }
 
     await mobilePage.evaluate(() =>
-      window.scrollTo(0, document.documentElement.scrollHeight)
+      // This assertion measures final clearance, not scroll animation.
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
     );
 
     const mobileBottomGeometry = await mobilePage.evaluate(() => {

@@ -268,8 +268,7 @@ async function runBatch({ browser, directory, base, workspace, signIn, selectIte
                     }
                     assert.equal(await directItems.count(), before + 1, 'Activated tree did not contain the new entry');
                     const added = directItems.last();
-                    const label = await added.getAttribute('aria-label');
-                    assert.ok(label === row.Type || label?.endsWith(', ' + row.Type), 'Activated tree showed unexpected type ' + label);
+                    assert.equal(await added.getAttribute('data-widget-type'), row.Type, 'Activated tree showed an unexpected widget type');
                     await added.locator(':scope > .inspector-tree-line .inspector-tree-label').click();
                     const removeLabel = row.Profile ? 'Remove profiled widget' : 'Remove widget';
                     if (captureSettings) {

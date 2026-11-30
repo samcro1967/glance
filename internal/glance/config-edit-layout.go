@@ -11,31 +11,33 @@ import (
 )
 
 const (
-	configEditMaxImplicitPages = 256
-	configEditAddColumn        = "add-column"
-	configEditRemoveColumn     = "remove-column"
-	configEditColumnLeft       = "move-column-left"
-	configEditColumnRight      = "move-column-right"
-	configEditCreatePage       = "create-page"
-	configEditCopyPage         = "duplicate-page"
-	configEditRemovePage       = "remove-page"
-	configEditAttachPage       = "add-existing-page"
-	configEditDetachPage       = "remove-from-dashboard"
-	configEditDefinition       = "page-definition"
-	configEditDashboardScope   = "dashboard-layout"
-	configEditCreateDashboard  = "create-dashboard"
-	configEditRemoveDashboard  = "remove-dashboard"
-	configEditRenameDashboard  = "rename-dashboard"
-	configEditCopyDashboard    = "duplicate-dashboard"
-	configEditDashboardUp      = "move-dashboard-up"
-	configEditDashboardDown    = "move-dashboard-down"
-	configEditRenamePage       = "rename-page"
-	configEditChangePageRoute  = "change-page-route"
+	configEditMaxImplicitPages   = 256
+	configEditAddColumn          = "add-column"
+	configEditInsertColumnBefore = "insert-column-before"
+	configEditInsertColumnAfter  = "insert-column-after"
+	configEditRemoveColumn       = "remove-column"
+	configEditColumnLeft         = "move-column-left"
+	configEditColumnRight        = "move-column-right"
+	configEditCreatePage         = "create-page"
+	configEditCopyPage           = "duplicate-page"
+	configEditRemovePage         = "remove-page"
+	configEditAttachPage         = "add-existing-page"
+	configEditDetachPage         = "remove-from-dashboard"
+	configEditDefinition         = "page-definition"
+	configEditDashboardScope     = "dashboard-layout"
+	configEditCreateDashboard    = "create-dashboard"
+	configEditRemoveDashboard    = "remove-dashboard"
+	configEditRenameDashboard    = "rename-dashboard"
+	configEditCopyDashboard      = "duplicate-dashboard"
+	configEditDashboardUp        = "move-dashboard-up"
+	configEditDashboardDown      = "move-dashboard-down"
+	configEditRenamePage         = "rename-page"
+	configEditChangePageRoute    = "change-page-route"
 )
 
 func configEditLayoutAction(action string) bool {
 	switch action {
-	case configEditAddColumn, configEditRemoveColumn, configEditColumnLeft, configEditColumnRight,
+	case configEditAddColumn, configEditInsertColumnBefore, configEditInsertColumnAfter, configEditRemoveColumn, configEditColumnLeft, configEditColumnRight,
 		configEditCreatePage, configEditCopyPage, configEditRemovePage, configEditAttachPage, configEditDetachPage,
 		configEditCreateDashboard, configEditRemoveDashboard, configEditRenameDashboard, configEditCopyDashboard,
 		configEditDashboardUp, configEditDashboardDown, configEditRenamePage, configEditChangePageRoute:
@@ -67,7 +69,7 @@ func configEditLayoutText(value any) (string, bool) {
 
 func planConfigEditLayout(d *configEditDocument, c *config, tree *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
 	switch selector.structure {
-	case configEditAddColumn, configEditRemoveColumn, configEditColumnLeft, configEditColumnRight:
+	case configEditAddColumn, configEditInsertColumnBefore, configEditInsertColumnAfter, configEditRemoveColumn, configEditColumnLeft, configEditColumnRight:
 		return planConfigEditColumns(d, c, tree, selector, value)
 	case configEditAttachPage, configEditDetachPage:
 		return planConfigEditMembership(d, c, tree, selector.dashboard, selector.structure, selector.page, value)
@@ -430,18 +432,35 @@ func planConfigEditColumns(d *configEditDocument, c *config, tree *yaml.Node, se
 	bounds := func(node *yaml.Node) (configEditToken, bool) {
 		return d.blockMappingEntry(node, true, func(string) bool { return true })
 	}
-	if selector.structure == configEditAddColumn {
+	if configEditColumnInsertion(selector.structure) {
 		choices := configEditColumnChoices(p)
 		size, ok := value.(string)
 		if len(choices) == 0 || value != nil && (!ok || !slices.Contains(choices, size)) {
 			return configEditSequencePlan{}, errConfigEditOperations
 		}
-		last := len(raw.Content) - 1
-		anchor, ok := bounds(raw.Content[last])
-		if !ok || !sameInspectorYAMLNode(raw.Content[last], expanded.Content[last]) {
+		index := selector.column
+		if selector.structure == configEditAddColumn {
+			index = len(raw.Content) - 1
+		}
+		if index < 0 || index >= len(raw.Content) {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		anchor, ok := bounds(raw.Content[index])
+		if !ok || !sameInspectorYAMLNode(raw.Content[index], expanded.Content[index]) {
 			return configEditSequencePlan{}, errConfigEditSource
 		}
-		return d.appendLayoutMapping(raw.Content[last], anchor, expanded, []string{"size: " + size})
+		plan, err := d.appendLayoutMapping(raw.Content[index], anchor, expanded, []string{"size: " + size})
+		if err != nil {
+			return configEditSequencePlan{}, err
+		}
+		at := index + 1
+		if selector.structure == configEditInsertColumnBefore {
+			plan.token.start, plan.token.end = anchor.start, anchor.start
+			at = index
+		}
+		item := plan.items[len(plan.items)-1]
+		plan.items = slices.Insert(plan.items[:len(plan.items)-1], at, item)
+		return plan, nil
 	}
 	index := selector.column
 	if index < 0 || index >= len(raw.Content) || value != nil && value != true {
@@ -461,6 +480,10 @@ func planConfigEditColumns(d *configEditDocument, c *config, tree *yaml.Node, se
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
 	return d.editLayoutEntries(raw, expanded, index, neighbor, bounds)
+}
+
+func configEditColumnInsertion(action string) bool {
+	return action == configEditAddColumn || action == configEditInsertColumnBefore || action == configEditInsertColumnAfter
 }
 
 func (d *configEditDocument) editLayoutEntries(raw, expanded *yaml.Node, index, neighbor int,

@@ -275,6 +275,7 @@ async function writer(browser, directory, mobile) {
         await hide.setChecked(!await hide.isChecked());
         assert.match(await message.innerText(), /2 changes staged across 2 sources/);
         await discard.click();
+        await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
         assert.equal(await hide.isEnabled(), true);
         await openProperties(page, mobile);
         assert.equal(await center.isChecked(), initialCenter);
@@ -506,13 +507,20 @@ async function widgetTransferLifecycle(browser, directory) {
         const copy = clock.split('\n').filter(Boolean).map(line => '      ' + line + '\n').join('');
 
         await selectItem(page, 'Fixture clock, clock', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
-        await settings.getByRole('combobox', { name: 'Duplicate widget to', exact: true }).selectOption('Head widgets');
+        await settings.getByRole('button', { name: 'Duplicate widget to', exact: true }).click();
+        const copyPicker = page.getByRole('dialog', { name: 'Copy Fixture clock', exact: true });
+        await copyPicker.getByRole('button', { name: 'Head widgets', exact: true }).click();
+        await copyPicker.getByRole('button', { name: 'Stage copy', exact: true }).click();
         await applyTransfer();
         const copied = before.replace(pageEntry, pageEntry + '    head-widgets:\n' + copy);
         assert.equal(await fs.readFile(root, 'utf8'), copied);
 
         await selectCopy('Head widgets');
-        await settings.getByRole('combobox', { name: 'Move widget to', exact: true }).selectOption('Bottom widgets');
+        await settings.getByRole('button', { name: 'Move widget to', exact: true }).click();
+        const movePicker = page.getByRole('dialog', { name: 'Move Fixture clock', exact: true });
+        await movePicker.getByRole('searchbox', { name: 'Find a destination', exact: true }).fill('bottom');
+        await movePicker.getByRole('button', { name: 'Bottom widgets', exact: true }).click();
+        await movePicker.getByRole('button', { name: 'Stage move', exact: true }).click();
         await applyTransfer();
         const moved = before.replace(pageEntry, pageEntry + '    bottom-widgets:\n' + copy + '    head-widgets:\n      []\n');
         assert.equal(await fs.readFile(root, 'utf8'), moved);
@@ -607,6 +615,7 @@ async function microWidgetLifecycle(browser, directory) {
         const beforeDiscard = await fs.readFile(root, 'utf8');
         await chooseClock('Footer left', 'Discarded fixture clock');
         await page.getByRole('button', { name: 'Discard', exact: true }).tap();
+        await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
         const before = await fs.readFile(root, 'utf8');
         assert.equal(before, beforeDiscard);
         await selectEditorContext(page, configuration, { label: 'Default' });
@@ -682,6 +691,7 @@ async function configurationStructure(browser, directory) {
         await page.locator('[data-inspector-edit-status]').getByText(
             'Add widget staged. Apply or discard it to make other edits.').waitFor();
         await page.getByRole('button', { name: 'Discard', exact: true }).click();
+        await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
         assert.equal(await fs.readFile(root, 'utf8'), initial);
         await page.getByRole('region', { name: 'Links', exact: true }).getByRole('button', { name: 'Add link', exact: true }).click();
         const creation = page.getByRole('dialog', { name: 'Add link' });
@@ -709,10 +719,13 @@ async function configurationStructure(browser, directory) {
         await createNamed('page', 'Add page', 'Ops notes');
         await selectEditorContext(page, pages, { label: 'Editor fixture' });
         await selectItem(page, 'Fixture clock, clock', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
-        const transfer = layout.getByRole('combobox', { name: 'Duplicate widget to', exact: true });
-        const target = (await transfer.locator('option').allTextContents()).filter(label => /^Page \d+ \/ Head widgets$/.test(label));
+        await layout.getByRole('button', { name: 'Duplicate widget to', exact: true }).click();
+        const transfer = page.getByRole('dialog', { name: 'Copy Fixture clock', exact: true });
+        const target = await transfer.getByRole('button', { name: / \/ Head widgets$/ }).allTextContents();
         assert.equal(target.length, 1, 'Only the new page shares the source audience');
-        await transfer.selectOption(target[0]);
+        assert.equal(target[0], 'Ops notes / Head widgets');
+        await transfer.getByRole('button', { name: target[0], exact: true }).click();
+        await transfer.getByRole('button', { name: 'Stage copy', exact: true }).click();
         await apply();
         await selectEditorContext(page, pages, { label: 'Ops notes' });
         await selectItem(page, 'Fixture clock, clock', ['Ops notes', 'Head widgets']);
@@ -872,6 +885,7 @@ async function collectionWorkspace(browser, directory) {
             await url.press('Tab');
             await item.getByRole('button', { name: 'Use default for URL' }).waitFor();
             await page.getByRole('button', { name: 'Discard', exact: true }).click();
+            await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
             if (!mobile) {
                 await page.setViewportSize({ width: 1440, height: 650 });
                 const more = page.getByText(/^Show all settings \(/);
@@ -916,6 +930,7 @@ async function collectionWorkspace(browser, directory) {
                 await page.getByRole('button', { name: 'Back to configuration tree', exact: true }).click();
                 assert.equal(await page.getByRole('tree', { name: 'Configuration structure' }).isVisible(), true);
                 await page.getByRole('button', { name: 'Discard', exact: true }).click();
+                await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
             } else {
                 await apply();
                 await sameTab.waitFor();
@@ -1239,6 +1254,7 @@ async function providerProfileLifecycle(browser, directory) {
             ? [...new Set(JSON.parse(await fs.readFile(path.join(directory, 'provider-cases.json'), 'utf8'))
                 .filter(item => item.catalog === 'widget').map(item => item.profile))]
             : [];
+        await profile.waitFor();
         assert.deepEqual(await profile.locator('option').evaluateAll(options => options.slice(1).map(option => option.value)),
             ['fixture-file-note', 'fixture-presentation', 'fixture-presentation-extended', ...galleryProfiles].sort());
         await profile.selectOption('fixture-presentation');
@@ -1267,15 +1283,19 @@ async function providerProfileLifecycle(browser, directory) {
         await apply();
         assert.equal(await fs.readFile(source, 'utf8'), original);
         await selectItem(page, 'Fixture legacy orphan, extension', ['Second fixture', 'Column 1 · full']);
+        const removeOrphan = page.getByRole('button', { name: 'Remove profiled widget', exact: true });
+        // Wait for this snapshot's capabilities before checking that a replacement is absent.
+        await removeOrphan.waitFor();
         const replacement = page.getByRole('combobox', { name: 'Replace widget from provider profile', exact: true });
         const extensionProfiles = galleryProfiles.filter(name => name === 'fixture-widget-extension');
         if (extensionProfiles.length) {
+            await replacement.waitFor();
             assert.deepEqual(await replacement.locator('option').evaluateAll(options => options.slice(1).map(option => option.value)),
                 extensionProfiles);
         } else {
             assert.equal(await replacement.count(), 0);
         }
-        await page.getByRole('button', { name: 'Remove profiled widget', exact: true }).click();
+        await removeOrphan.click();
         await apply();
         assert.equal(await fs.readFile(source, 'utf8'), original.replace(
             /          - type: extension\n            title: Fixture legacy orphan\n            url: http:\/\/127\.0\.0\.1:18089\/visual-test-extension\n/, ''));
@@ -1651,7 +1671,7 @@ async function includeAndTemplateLifecycle(browser, directory) {
             await apply('Its file is kept');
             await selectItem(page, 'New include clock, clock', ['Second fixture', 'Column 1 · full']);
             await page.getByRole('button', { name: 'Remove widget', exact: true }).click();
-            await apply('Remove this item');
+            await apply('Remove this widget and any widgets it contains.');
             assert.equal(await fs.readFile(root, 'utf8'), inlineImage);
             assert.equal(await fs.readFile(widgetPath, 'utf8'), widgetFragment);
             if (!mobile) {
@@ -1839,7 +1859,7 @@ async function exploreEditorGallery(browser, directory, evidence) {
             }
             const rows = await tree.locator('[data-tree-key]').evaluateAll(nodes => nodes.map(node => ({
                 key: node.dataset.treeKey, label: node.getAttribute('aria-label'),
-                type: node.querySelector('.inspector-tree-type')?.textContent,
+                type: node.dataset.widgetType,
             })));
             if (global) {
                 const expected = ["Global theme", "Theme presets", "evening", "daylight", "Widget defaults",
@@ -2022,6 +2042,13 @@ async function responsiveWorkspace(browser, evidence) {
             await layout.waitFor();
             assert.equal(await layout.locator('[data-region="head"]').count(), 1);
             assert.equal(await layout.locator('[data-region="bottom"]').count(), 1);
+            const statusWidget = layout.locator('[data-region="head"] details[data-layout-group]').first();
+            const statusToggle = statusWidget.locator('summary').first();
+            await statusToggle.click();
+            const microWidget = statusWidget.locator('[data-composition="strip"] [data-layout-key]').first();
+            await microWidget.waitFor();
+            assert.ok((await microWidget.boundingBox()).width >= 24, 'Status-bar widget target is too narrow in ' + name);
+            await statusToggle.click();
             await layout.getByRole('button', { name: 'Project bookmarks, bookmarks', exact: true }).click();
             assert.equal(await selected.textContent(), 'Project bookmarks');
             if (width < 740) {
@@ -2045,6 +2072,7 @@ async function responsiveWorkspace(browser, evidence) {
             await page.keyboard.press('Escape');
             assert.ok(await reviewAction.evaluate(el => el === document.activeElement));
             await page.getByRole('button', { name: 'Discard', exact: true }).click();
+            await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
             await selectItem(page, 'Column 1 · full', ['Second fixture']);
             await settings.getByRole('button', { name: 'Add widget', exact: true }).click();
             const library = page.getByRole('dialog', { name: 'Widget library', exact: true });
@@ -2078,6 +2106,9 @@ async function main() {
         });
         if (process.argv.includes('--registry')) {
             return await require('./config-editor-registry.js').run({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview });
+        }
+        if (process.argv.includes('--ux')) {
+            return await require('./config-editor-ux.js').run({ browser, directory, base, workspace, signIn, selectItem, screenshot, submitReview });
         }
         if (process.argv.includes('--read-only')) {
             const context = await browser.newContext({ ignoreHTTPSErrors: true });

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, reviewScalar, settingsCollections, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
+import { collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, localIconPreview, reviewScalar, settingsCollections, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
+
+test('icon previews can use same-origin assets and Unicode without loading remote icons', () => {
+    const endpoint = '/dashboard/api/config-inspector/editor';
+    assert.deepEqual(localIconPreview('auto-invert /assets/clock.svg', endpoint), { src: '/dashboard/assets/clock.svg' });
+    assert.deepEqual(localIconPreview('twemoji:1f552', endpoint), { text: '🕒' });
+    for (const value of ['https://example.test/icon.svg', '//example.test/icon.svg', '/assets/../clock.svg',
+        '/assets/%2e%2e/clock.svg', 'si:google', 'twemoji:110000', 'twemoji:d800']) {
+        assert.equal(localIconPreview(value, endpoint), undefined);
+    }
+});
 
 test('review distinguishes a blank override from omitted, zero and disabled', () => {
     assert.equal(reviewScalar(''), 'Empty string');
@@ -81,6 +91,7 @@ function component(t, requests, contextScope) {
             tag, textContent: text, dataset: {}, children: [], setAttribute() {}, focus() {},
             get childElementCount() { return this.children.length; },
             append(...children) { this.children.push(...children); },
+            prepend(...children) { this.children.unshift(...children); },
             replaceChildren(...children) { this.children = children; },
             showModal() { this.open = true; },
             close() { this.open = false; },
@@ -408,9 +419,38 @@ test('only the matching revision enables controls and discard releases a multi-f
     assert.equal(find('refresh').disabled, true);
     assert.equal(find('apply').disabled, false);
     await find('discard').dispatch('click');
+    assert.equal(find('discard-dialog').open, true);
+    await find('discard-cancel').dispatch('click');
+    assert.equal(editor.blocksRefresh(), true);
+    await find('discard').dispatch('click');
+    await find('discard-confirm').dispatch('click');
     assert.equal(input('page.0', 'center-vertically').checked, false);
     assert.equal(input('page.0.1.1.2', 'hide-header').disabled, false);
     assert.equal(find('apply').disabled, true);
+});
+
+test('draft history restores whole pending states and never submits a change', async t => {
+    const { editor, find, input } = component(t, [() => capability()]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const center = input('page.0', 'center-vertically');
+    center.checked = true;
+    center.dispatch('change');
+    const clock = input('page.0.1.1.2', 'hide-header');
+    clock.checked = true;
+    clock.dispatch('change');
+    await find('undo').dispatch('click');
+    assert.equal(input('page.0', 'center-vertically').checked, true);
+    assert.equal(input('page.0.1.1.2', 'hide-header').checked, false);
+    await find('redo').dispatch('click');
+    assert.equal(input('page.0.1.1.2', 'hide-header').checked, true);
+    await find('undo').dispatch('click');
+    await find('undo').dispatch('click');
+    assert.equal(editor.blocksRefresh(), false);
+    assert.equal(find('redo').disabled, false);
+    const staged = input('page.0', 'center-vertically');
+    staged.checked = true;
+    staged.dispatch('change');
+    assert.equal(find('redo').disabled, true);
 });
 
 test('an expired session clears stale handles and discloses the discarded draft', async t => {

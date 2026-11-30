@@ -256,6 +256,7 @@ help:
 	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
 	@echo "  make config-editor-registry-check  Exercise the generated widget creation registry in Chromium"
 	@echo "  make config-editor-gallery    Capture and verify a deterministic editor review gallery"
+	@echo "  make config-editor-ux-check   Qualify nested layout, draft history and contextual editing"
 	@echo "  make config-editor-coverage   Generate the configuration editor property inventory as JSON"
 	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
 	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
@@ -418,6 +419,7 @@ lint:
 
 validate: check frontend-check visual-check vuln
 	@$(MAKE) --no-print-directory config-editor-check
+	@$(MAKE) --no-print-directory config-editor-ux-check
 
 validate-all: validate coverage frontend-coverage benchmark lighthouse performance-check
 
@@ -3133,6 +3135,10 @@ config-editor-registry-check:
 .PHONY: config-editor-gallery
 config-editor-gallery:
 	@bash testdata/visual/run.sh config-editor-gallery
+
+.PHONY: config-editor-ux-check
+config-editor-ux-check:
+	@bash testdata/visual/run.sh config-editor-ux
 
 config-editor-docker-check:
 	@bash testdata/visual/config-editor-docker.sh

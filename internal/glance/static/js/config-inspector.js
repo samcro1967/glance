@@ -31,6 +31,10 @@ const wideEditor = matchMedia('(min-width: 1100px)');
 const layoutSwitch = panelSwitch.querySelector('[data-panel-target="layout"]');
 const initialLocation = new URLSearchParams(location.search);
 let view, revision, selection, treeFocus, pageKey, layoutKey, lastCollectionKey;
+let layoutFocus;
+let layoutPanelBeforeMaximize;
+let layoutDraft, layoutDraftVisible = true;
+let layoutDraftChildren = new Map();
 let entries = new Map();
 let requestedFile;
 const openFiles = new Set();
@@ -39,6 +43,7 @@ let sourceUses = new Map();
 const expanded = new Set();
 const layoutExpanded = new Set();
 const layoutCards = new Map();
+let stagedKeys = new Set();
 let requestSequence = 0;
 const editor = createInspectorEditor({
     endpoint: root.dataset.configEditor,
@@ -49,6 +54,34 @@ const editor = createInspectorEditor({
         layoutKey = undefined;
         renderTree();
         renderSelection();
+    },
+    draftChanged: change => {
+        layoutDraft = change && { ...change, origin: entries.get(change.key) };
+        layoutDraftVisible = Boolean(change);
+        // Show the whole page while staging so movement and removal cannot hide a destination.
+        if (change) layoutFocus = undefined;
+        layoutKey = undefined;
+        ensureLayout(entries.get(selection));
+    },
+    selectionMembers: (key, count) => {
+        const entry = entries.get(key);
+        const siblings = entry?.parent?.children ?? [];
+        const index = siblings.indexOf(entry);
+        return index < 0 ? [] : siblings.slice(index, index + count).map(displayLabel);
+    },
+    markDraftChanges(keys) {
+        for (const key of new Set([...stagedKeys, ...keys])) {
+            const active = keys.has(key);
+            const row = outline.querySelector('[data-tree-key="' + key + '"]');
+            const card = layoutCards.get(key);
+            for (const item of [row, card]) {
+                if (!item) continue;
+                item.toggleAttribute('data-draft-change', active);
+                if (active) item.setAttribute('aria-description', 'A change is staged for this item.');
+                else item.removeAttribute('aria-description');
+            }
+        }
+        stagedKeys = keys;
     },
     reload: loadSnapshot,
     focusSelection: () => {
@@ -73,9 +106,21 @@ function selectPanel(panel) {
     if (editing && (panel === 'layout' || panel === 'structure')) workspace.dataset.navigator = panel;
     workspace.dataset.panel = panel;
     const current = editing && !narrow.matches ? workspace.dataset.navigator ?? 'structure' : panel;
-    for (const button of panelSwitch.children) button.setAttribute('aria-pressed', String(button.dataset.panelTarget === current));
+    for (const button of panelSwitch.querySelectorAll('[data-panel-target]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.panelTarget === current));
+    }
     ensureLayout(entries.get(selection));
     editor.update?.();
+}
+
+function maximizeLayout(active) {
+    const button = find('maximize');
+    if (active) layoutPanelBeforeMaximize = workspace.dataset.panel;
+    workspace.toggleAttribute('data-layout-maximized', active);
+    button.setAttribute('aria-pressed', String(active));
+    button.textContent = active ? 'Restore workspace' : 'Maximize layout';
+    syncSidePanes();
+    applyPreferredWidths();
 }
 
 function element(tag, text, className) {
@@ -124,6 +169,7 @@ function indexEntry(node, key, parent = null) {
 }
 
 function rebuildPage(keepSelection) {
+    layoutFocus = undefined;
     entries = new Map();
     const inGlobal = dashboard.value === globalChoice;
     const selectedPage = !inGlobal && page.value !== '' ? view.pages[Number(page.value)] : undefined;
@@ -214,12 +260,24 @@ function showDashboard(preferredPage, keepSelection) {
 
 function treeIcon(entry) {
     const { node, children } = entry;
+    if (editing && isColumn(node)) return '▥';
     if (node.kind === 'micro') return '·';
     if (node.type === 'group') return '▤';
     if (node.type === 'stack') return '▱';
     if (node.type === 'split-column') return '◫';
+    if (node.type === 'clock' || node.type === 'analog-clock') return '◷';
+    if (node.type === 'calendar' || node.type === 'calendar-legacy') return '▦';
+    if (node.type === 'bookmarks') return '▧';
+    if (node.type === 'search') return '⌕';
+    if (node.type === 'rss') return '◔';
     if (node.kind === 'widget') return children.length ? '▤' : '▫';
     return node.kind === 'page' ? '▣' : '◇';
+}
+
+function displayLabel(entry) {
+    if (!editing || entry.node.type !== 'group' || entry.node.label.toLowerCase() !== 'group') return entry.node.label;
+    const members = layoutChildren(entry).slice(0, 2).map(child => child.node.label);
+    return members.length ? 'Group · ' + members.join(', ') : 'Group';
 }
 
 let treeMatches;
@@ -230,10 +288,15 @@ function appendTreeBranch(container, entry, level) {
     const children = treeMatches ? entry.children.filter(child => treeMatches.has(child.key)) : entry.children;
     const row = element('div', undefined, 'inspector-tree-row');
     row.dataset.treeKey = entry.key;
+    if (entry.node.type) row.dataset.widgetType = entry.node.type;
     row.setAttribute('role', 'treeitem');
     row.setAttribute('aria-level', level);
-    row.setAttribute('aria-label', entry.node.label + (entry.node.type && entry.node.type !== entry.node.label ? ', ' + entry.node.type : ''));
+    row.setAttribute('aria-label', displayLabel(entry) + (entry.node.type && entry.node.type !== displayLabel(entry) ? ', ' + entry.node.type : ''));
     row.setAttribute('aria-selected', String(entry.key === selection));
+    if (stagedKeys.has(entry.key)) {
+        row.dataset.draftChange = '';
+        row.setAttribute('aria-description', 'A change is staged for this item.');
+    }
     row.tabIndex = entry.key === treeFocus ? 0 : -1;
     row.style.setProperty('--tree-level', level - 1);
     const open = treeMatches !== undefined || expanded.has(entry.key);
@@ -244,30 +307,30 @@ function appendTreeBranch(container, entry, level) {
     const icon = element('span', treeIcon(entry), 'inspector-icon');
     icon.setAttribute('aria-hidden', 'true');
     const line = element('div', undefined, 'inspector-tree-line');
-    line.append(toggle, icon, element('span', entry.node.label, 'inspector-tree-label'));
-    if (entry.node.type && entry.node.type !== entry.node.label) {
+    const label = element('span', undefined, 'inspector-tree-label');
+    label.title = displayLabel(entry);
+    if (editing) {
+        icon.classList.add('inspector-tree-symbol');
+        label.append(icon, element('span', displayLabel(entry), 'inspector-tree-text'));
+    } else label.textContent = displayLabel(entry);
+    line.append(toggle);
+    if (!editing) line.append(icon);
+    line.append(label);
+    if (!editing && entry.node.type && entry.node.type !== entry.node.label) {
         line.append(document.createTextNode(' '), element('small', entry.node.type, 'inspector-tree-type'));
     }
     if (editing) {
-        const add = editor.alternateFields(entry.key).filter(field =>
-            field.property === 'append-widget' || field.property.endsWith('.append-collection'));
-        const label = field => field.property === 'append-widget' ? actionLabel(field, entry)
-            : 'Add to ' + fieldLabel(field.property.slice(0, -'.append-collection'.length));
-        if (add.length === 1) {
-            const field = add[0];
-            const button = editor.control(entry.key, label(field), field.property, element, entry.node.label, true);
-            button.classList.add('inspector-tree-add');
-            line.append(button);
-        } else if (add.length > 1) {
-            const menu = element('details', undefined, 'inspector-tree-add inspector-management');
-            const summary = element('summary', '+');
-            summary.setAttribute('aria-label', 'Add to ' + entry.node.label);
-            const options = element('div', undefined, 'inspector-management-actions');
-            for (const field of add) {
-                options.append(editor.control(entry.key, label(field), field.property, element, entry.node.label));
+        const fields = editor.alternateFields(entry.key);
+        const append = fields.find(field => field.property === 'append-widget');
+        if (append) {
+            const button = editor.control(entry.key, actionLabel(append, entry), append.property, element, entry.node.label, true);
+            if (button) {
+                button.classList.add('inspector-tree-add');
+                line.append(button);
             }
-            menu.append(summary, options);
-            line.append(menu);
+        }
+        if (structuralItem(entry) || fields.some(field => field.property.endsWith('.append-collection'))) {
+            line.append(contextButton(entry));
         }
     }
     row.append(line);
@@ -395,6 +458,9 @@ function toggleTree(entry) {
 function selectEntry(key, origin) {
     if (!entries.has(key)) return;
     const entry = entries.get(key);
+    if (layoutFocus && key !== layoutFocus && !key.startsWith(layoutFocus + '.')) {
+        layoutFocus = undefined;
+    }
     selection = key;
     treeFocus = key;
     if (origin === 'layout') {
@@ -431,7 +497,7 @@ function revealInPane(pane, item) {
 treeSearch?.addEventListener('input', () => renderTree());
 
 outline.addEventListener('click', event => {
-    if (event.target.closest('.inspector-tree-add')) return;
+    if (event.target.closest('.inspector-tree-add, .inspector-context-trigger')) return;
     const row = event.target.closest('.inspector-tree-line')?.parentElement;
     if (!row) return;
     focusRow(row);
@@ -500,15 +566,22 @@ function fieldLabel(name) {
 }
 
 function renderProperties(entry) {
-    heading.textContent = entry?.node.label ?? 'Selection';
+    heading.textContent = entry ? displayLabel(entry) : 'Selection';
     properties.replaceChildren();
     if (editing) {
         const context = find('selection-context');
         const trail = [];
-        for (let parent = entry?.parent; parent; parent = parent.parent) trail.unshift(parent.node.label);
+        for (let parent = entry?.parent; parent; parent = parent.parent) {
+            const target = parent;
+            trail.unshift(navigationButton(parent.node.label, () => selectEntry(target.key, 'layout')));
+        }
         if (!trail.length && dashboard.value === globalChoice) trail.push('Global settings');
         if (entry?.node.type && entry.node.type !== entry.node.label) trail.push(fieldLabel(entry.node.type));
-        context.textContent = trail.join(' / ');
+        context.replaceChildren();
+        trail.forEach((item, index) => {
+            if (index) context.append(document.createTextNode(' / '));
+            context.append(item);
+        });
         context.hidden = !trail.length;
     }
     if (!entry) return;
@@ -838,14 +911,26 @@ function layoutButton(entry) {
     const button = element('button', undefined, 'inspector-card');
     button.type = 'button';
     button.dataset.layoutKey = key;
-    button.setAttribute('aria-label', node.label + (node.type && node.type !== node.label ? ', ' + node.type : ''));
+    if (editing) button.dataset.layoutKind = node.type ?? (isColumn(node) ? 'column' : node.kind);
+    button.setAttribute('aria-label', displayLabel(entry) + (node.type && node.type !== displayLabel(entry) ? ', ' + node.type : ''));
     button.setAttribute('aria-pressed', String(selection === key));
     const icon = element('span', treeIcon(entry), 'inspector-icon');
     icon.setAttribute('aria-hidden', 'true');
-    const label = element('span', node.label);
+    const label = element('span', undefined, 'inspector-card-name');
+    const width = editing && isColumn(node) ? /^(Column(?: \d+)?) · (\w+)$/.exec(node.label) : null;
+    label.append(element('span', width ? width[1] : displayLabel(entry), 'inspector-card-title'));
+    if (width) label.append(element('small', width[2]));
+    button.title = displayLabel(entry);
+    if (entry.draft) {
+        button.disabled = true;
+        button.dataset.draftWidget = '';
+    }
+    if (stagedKeys.has(key)) button.dataset.draftChange = '';
     button.append(icon, label);
-    if (node.type && node.type !== node.label) label.append(document.createTextNode(' '), element('small', node.type));
-    layoutCards.set(key, button);
+    if (node.type && node.type !== node.label && (!editing || !entry.children.length)) {
+        label.append(document.createTextNode(' '), element('small', node.type));
+    }
+    if (!entry.draft) layoutCards.set(key, button);
     return button;
 }
 
@@ -948,9 +1033,200 @@ function actionLabel(field, entry) {
     if (field.property === 'remove-page') return 'Delete page definition';
     if (field.property === 'add-existing-page') return 'Reference existing page';
     if (field.property === 'move-to-column') return 'Move widget to';
+    if (field.property === 'move-widgets-to') return 'Move consecutive widgets';
+    if (field.property === 'group-siblings') return 'Group consecutive widgets';
     if (field.property === 'duplicate-widget-to') return 'Duplicate widget to';
     if (field.property !== 'append-widget') return fieldLabel(field.property);
     return field.scope === 'footer' || entry.node.type === 'status-bar' ? 'Add micro-widget' : 'Add widget';
+}
+
+function structuralItem(entry) {
+    return ['widget', 'micro', 'page', 'region'].includes(entry.node.kind) || isColumn(entry.node);
+}
+
+function contextButton(entry) {
+    const actions = element('button', '⋯', 'inspector-context-trigger');
+    actions.type = 'button';
+    actions.title = 'Actions for ' + displayLabel(entry);
+    actions.setAttribute('aria-label', actions.title);
+    actions.setAttribute('aria-haspopup', 'dialog');
+    actions.addEventListener('click', () => openItemActions(entry));
+    return actions;
+}
+
+function openItemActions(entry) {
+    const dialog = find('item-actions');
+    const body = find('item-actions-body');
+    find('item-actions-title').textContent = displayLabel(entry);
+    const addCommand = (label, run) => {
+        const command = element('button', label);
+        command.type = 'button';
+        command.addEventListener('click', () => { dialog.close(); run(); });
+        body.append(command);
+    };
+    body.replaceChildren();
+    addCommand('Edit properties', () => {
+        if (workspace.hasAttribute('data-layout-maximized')) maximizeLayout(false);
+        if (wideEditor.matches && collapsedPanes.has('properties')) toggleSidePane('properties');
+        selectEntry(entry.key, 'layout');
+        if (narrow.matches) selectPanel('properties');
+        heading.focus();
+    });
+    if (entry.key.startsWith('page.') && (entry.children.length || isColumn(entry.node))) {
+        addCommand('Focus in layout', () => {
+            selectPanel('layout');
+            focusLayout(entry.key);
+        });
+    }
+    if (entry.parent?.children.some(sibling => sibling !== entry && expanded.has(sibling.key))) {
+        addCommand('Collapse sibling branches', () => {
+            for (const sibling of entry.parent.children) if (sibling !== entry) expanded.delete(sibling.key);
+            renderTree();
+        });
+    }
+    if (entry.node.kind === 'widget' && entry.children.length) {
+        addCommand(layoutExpanded.has(entry.key) ? 'Collapse members' : 'Expand members', () => {
+            if (layoutExpanded.has(entry.key)) {
+                layoutExpanded.delete(entry.key);
+                if (selection?.startsWith(entry.key + '.')) selection = treeFocus = entry.key;
+            } else layoutExpanded.add(entry.key);
+            layoutKey = undefined;
+            renderTree();
+            renderSelection();
+            layoutCards.get(entry.key)?.focus();
+        });
+    }
+    const groups = [[entry.key, editor.alternateFields(entry.key)]];
+    if (entry.node.kind === 'page') {
+        const key = 'dashboard.' + dashboard.value + '.' + entry.key;
+        groups.push([key, editor.alternateFields(key)]);
+    }
+    let verified = 0;
+    for (const [key, fields] of groups) {
+        for (const field of fields) {
+            const collection = field.property.endsWith('.append-collection');
+            if (!collection && !isStructuralField(field) && !(isColumn(entry.node) && field.property === 'size')) continue;
+            if ((!collection && field.property.includes('.')) || field.kind === 'template') continue;
+            const label = field.property === 'append-widget' && ['group', 'stack', 'split-column'].includes(entry.node.type)
+                ? 'Add member' : collection ? 'Add to ' + fieldLabel(field.property.slice(0, -'.append-collection'.length)) : actionLabel(field, entry);
+            const control = editor.control(key, label, field.property, element, entry.node.label);
+            if (!control) continue;
+            body.append(control);
+            verified++;
+        }
+    }
+    if (!verified || isColumn(entry.node) && !groups[0][1].some(field => field.property === 'remove-column')) {
+        body.append(element('p', isColumn(entry.node) && entry.children.length
+            ? 'Move the widgets out before removing this column.'
+            : 'Available actions depend on the source file, permissions and valid layout.', 'inspector-muted'));
+    }
+    dialog.showModal();
+    editor.update?.();
+}
+
+function layoutRow(entry) {
+    const card = layoutButton(entry);
+    if (!editing || layoutDraftVisible && layoutDraft || entry.draft) return card;
+    const row = element('div', undefined, 'inspector-layout-row');
+    row.append(card);
+    const append = editor.alternateFields(entry.key).find(field => field.property === 'append-widget');
+    if (append) {
+        const label = ['group', 'stack', 'split-column'].includes(entry.node.type) ? 'Add member' : actionLabel(append, entry);
+        const add = editor.control(entry.key, label, append.property, element, entry.node.label, true);
+        if (add) {
+            add.classList.add('inspector-layout-add-button');
+            row.append(add);
+        }
+    }
+    row.append(contextButton(entry));
+    return row;
+}
+
+function layoutChildren(entry) {
+    return layoutDraftChildren.get(entry.key) ?? entry.children;
+}
+
+function draftTargetKey(currentPage, option) {
+    let target = currentPage;
+    for (const part of option.split(' / ')) {
+        if (/^Page \d+$/.test(part)) {
+            const key = 'page.' + (Number(part.slice(5)) - 1);
+            target = entries.get(key);
+        } else if (/^Column \d+$/.test(part)) {
+            target = target?.children.filter(child => isColumn(child.node))[Number(part.slice(7)) - 1];
+        } else if (part === 'Head widgets' || part === 'Bottom widgets') {
+            target = target?.children.find(child => child.node.label === part);
+        } else {
+            const member = / (\d+)$/.exec(part);
+            target = member ? target?.children[Number(member[1]) - 1] : undefined;
+        }
+        if (!target) break;
+    }
+    return target;
+}
+
+function projectDraftLayout() {
+    layoutDraftChildren = new Map();
+    if (!layoutDraftVisible || !layoutDraft) return;
+    const { key, field, value, origin } = layoutDraft;
+    const action = field.property;
+    const source = entries.get(key);
+    const draftNode = (node, children = [], draftKey = key + '.draft') => ({
+        node,
+        children: children.map((child, index) => draftNode(child.node, child.children, draftKey + '.' + index)),
+        key: draftKey,
+        draft: true,
+    });
+    const change = (parent, alter) => {
+        if (!parent) return;
+        const children = layoutChildren(parent).slice();
+        alter(children);
+        layoutDraftChildren.set(parent.key, children);
+    };
+    if (['move-to-column', 'duplicate-widget-to', 'move-widgets-to'].includes(action)) {
+        const currentPage = entries.get(pageKey);
+        const [count, targetLabel] = action === 'move-widgets-to' ? value.split(' | ', 2) : [1, value];
+        const target = source || /^Page \d+ \/ /.test(targetLabel) ?
+            draftTargetKey(currentPage, targetLabel.replace(/ \/ Beginning$/, '')) : undefined;
+        const from = source ?? origin;
+        if (!from?.parent) return;
+        const offset = from.parent.children.indexOf(from);
+        const moved = from.parent.children.slice(offset, offset + Number(count));
+        if (source && action !== 'duplicate-widget-to') change(source.parent, children => children.splice(offset, moved.length));
+        if (target) change(target, children => children.splice(field.optionAtBeginning?.[value] ? 0 : children.length, 0,
+            ...moved.map((widget, index) => draftNode(widget.node, widget.children, key + '.draft.' + index))));
+        return;
+    }
+    if (!source) return;
+    if (action === 'append-widget' || action === 'add-widget-after') {
+        const creation = Array.isArray(value) && value[0] === 'new-include' ? value[2] : value;
+        const type = Array.isArray(creation) ? creation[0] : creation;
+        const added = draftNode({ label: fieldLabel(type), type, kind: 'widget' });
+        const parent = action === 'append-widget' ? source : source.parent;
+        change(parent, children => children.splice(action === 'append-widget' ? children.length : children.indexOf(source) + 1, 0, added));
+    } else if (action === 'add-column' || action.startsWith('insert-column-')) {
+        const added = draftNode({ label: 'Column · ' + value, kind: 'section' });
+        const parent = action === 'add-column' ? source : source.parent;
+        change(parent, children => {
+            const index = action === 'add-column' ? children.findLastIndex(item => isColumn(item.node)) + 1 :
+                children.indexOf(source) + Number(action === 'insert-column-after');
+            children.splice(index, 0, added);
+        });
+    } else if (source.parent) {
+        change(source.parent, children => {
+            const index = children.indexOf(source);
+            if (['remove-column', 'remove-widget'].includes(action)) children.splice(index, 1);
+            if (action === 'duplicate-widget') children.splice(index + 1, 0, draftNode(source.node, source.children));
+            if (action === 'ungroup') children.splice(index, 1, ...source.children);
+            if (action === 'group-siblings') {
+                const count = Number(value);
+                const members = children.slice(index, index + count);
+                children.splice(index, count, draftNode({ label: 'Group', type: 'group', kind: 'widget' }, members));
+            }
+            const offset = { 'move-up': -1, 'move-down': 1, 'move-column-left': -1, 'move-column-right': 1 }[action];
+            if (offset) [children[index], children[index + offset]] = [children[index + offset], children[index]];
+        });
+    }
 }
 
 function layoutWidgets(entriesToRender, parent, containingType) {
@@ -969,16 +1245,18 @@ function layoutWidgets(entriesToRender, parent, containingType) {
     }
     for (const entry of entriesToRender) {
         const block = element('div', undefined, 'inspector-card-block');
-        block.append(layoutButton(entry));
-        if (entry.children.length) {
+        block.append(layoutRow(entry));
+        const children = layoutChildren(entry);
+        if (children.length) {
             const details = element('details', undefined, 'inspector-container');
             details.dataset.layoutGroup = entry.key;
-            const label = entry.node.type === 'group' ? 'Group members' : 'Nested widgets';
-            details.append(element('summary', label + ' (' + entry.children.length + ')'));
+            if (editing) details.dataset.layoutKind = entry.node.type ?? entry.node.kind;
+            const label = {group: 'Group members', stack: 'Stack members', 'split-column': 'Split columns'}[entry.node.type] ?? 'Nested widgets';
+            details.append(element('summary', label + ' (' + children.length + ')'));
             // Build the nested composition only while it is expanded.
-            if (layoutExpanded.has(entry.key)) {
+            if (layoutExpanded.has(entry.key) || entry.draft || layoutDraftChildren.has(entry.key)) {
                 details.open = true;
-                details.append(layoutWidgets(entry.children, entry, entry.node.type));
+                details.append(layoutWidgets(children, entry, entry.node.type));
             }
             block.append(details);
         }
@@ -988,16 +1266,17 @@ function layoutWidgets(entriesToRender, parent, containingType) {
 }
 
 function isColumn(node) {
-    return node.kind === 'section' && /^Column \d+(?: · (?:small|medium|full))?$/.test(node.label);
+    return node.kind === 'section' && /^Column(?: \d+)?(?: · (?:small|medium|full))?$/.test(node.label);
 }
 
 function layoutRegion(entry) {
     const region = element('section', undefined, 'inspector-region');
-    if (isColumn(entry.node)) region.dataset.width = columnWidth(entry.node.label) ?? 'unknown';
+    if (isColumn(entry.node)) region.dataset.width = columnWidth(entry.node.label) ?? (entry.draft ? entry.node.label.split(' · ')[1] : 'unknown');
     else region.dataset.region = entry.node.label === 'Head widgets' ? 'head' : 'bottom';
-    region.append(layoutButton(entry));
+    region.append(layoutRow(entry));
     if (region.dataset.width === 'unknown') region.append(element('small', 'Column width unavailable', 'inspector-muted'));
-    if (entry.children.length) region.append(layoutWidgets(entry.children, entry));
+    const children = layoutChildren(entry);
+    if (children.length) region.append(layoutWidgets(children, entry));
     else region.append(element('small', 'Empty region', 'inspector-muted'));
     return region;
 }
@@ -1006,11 +1285,19 @@ function pageLayout() {
     const entry = entries.get(pageKey);
     if (!entry) return element('p', 'This dashboard has no pages.', 'inspector-muted');
     const body = element('div', undefined, 'inspector-page-map');
+    const focus = entries.get(layoutFocus);
+    if (focus && focus !== entry) {
+        body.dataset.columnFocus = '';
+        if (isColumn(focus.node)) body.append(layoutRegion(focus));
+        else body.append(layoutWidgets([focus], focus.parent));
+        return body;
+    }
     const columns = element('div', undefined, 'inspector-columns');
-    const head = entry.children.find(child => child.node.label === 'Head widgets');
-    const bottom = entry.children.find(child => child.node.label === 'Bottom widgets');
+    const children = layoutChildren(entry);
+    const head = children.find(child => child.node.label === 'Head widgets');
+    const bottom = children.find(child => child.node.label === 'Bottom widgets');
     if (head) body.append(layoutRegion(head));
-    for (const child of entry.children) {
+    for (const child of children) {
         if (isColumn(child.node)) columns.append(layoutRegion(child));
     }
     body.append(columns);
@@ -1267,8 +1554,15 @@ function ensureLayout(entry) {
     let globalRoot = globalEntry;
     while (globalRoot?.parent && (!editing || !globalRoot.node.scope?.startsWith('footer-'))) globalRoot = globalRoot.parent;
     const unavailable = editing && Boolean(globalRoot) && !globalRoot.node.scope?.startsWith('footer');
+    const availabilityChanged = unavailable !== workspace.hasAttribute('data-layout-unavailable');
     workspace.toggleAttribute('data-layout-unavailable', unavailable);
     layoutSwitch.hidden = unavailable;
+    if (editing) {
+        find('maximize').disabled = unavailable;
+        if (unavailable && workspace.hasAttribute('data-layout-maximized')) maximizeLayout(false);
+        syncSidePanes();
+        if (availabilityChanged) applyPreferredWidths();
+    }
     if (unavailable && workspace.dataset.navigator === 'layout') {
         workspace.dataset.navigator = 'structure';
         if (workspace.dataset.panel === 'layout') workspace.dataset.panel = 'structure';
@@ -1278,18 +1572,62 @@ function ensureLayout(entry) {
     layoutSwitch.textContent = referencePanelLabels.get(globalRoot?.node.kind) ?? 'Layout';
     if (unavailable || (editing ? !wideEditor.matches : narrow.matches) && workspace.dataset.panel !== 'layout' &&
         (!editing || narrow.matches || workspace.dataset.navigator !== 'layout')) return;
-    const key = globalRoot?.key ?? pageKey ?? 'empty';
+    const key = globalRoot?.key ?? (pageKey ?? 'empty') + ':' + (layoutFocus ?? '');
     if (layoutKey !== key) {
         layoutKey = key;
         layoutCards.clear();
-        layoutHeading.textContent = globalRoot ? globalRoot.node.label + (editing ? ' layout' : '') : 'Page layout';
+        projectDraftLayout();
+        layoutHeading.textContent = globalRoot ? globalRoot.node.label + (editing ? ' layout' : '') :
+            entries.get(layoutFocus)?.node.label ?? 'Page layout';
         layout.replaceChildren(globalRoot ? globalLayout(globalRoot) : pageLayout());
+        if (editing) {
+            const tools = find('layout-tools');
+            tools.replaceChildren();
+            const state = element('span', layoutDraftVisible && layoutDraft ? 'Draft preview · ' + layoutDraft.label +
+                (layoutDraftChildren.size ? '' : ' · No layout change shown here') :
+                'Accepted configuration', 'inspector-muted');
+            tools.append(state);
+            if (layoutDraft) {
+                tools.append(navigationButton(layoutDraftVisible ? 'Show accepted layout' : 'Preview draft', () => {
+                    layoutDraftVisible = !layoutDraftVisible;
+                    layoutKey = undefined;
+                    ensureLayout(entries.get(selection));
+                    editor.update?.();
+                    layoutHeading.focus();
+                }));
+            }
+            if (pageKey) {
+                const columns = entries.get(pageKey).children.filter(child => isColumn(child.node));
+                if (columns.length > 1 || layoutFocus) {
+                    const shortcuts = element('div', undefined, 'inspector-column-shortcuts');
+                    shortcuts.setAttribute('aria-label', 'Column view');
+                    shortcuts.setAttribute('role', 'group');
+                    const all = navigationButton('All columns', () => focusLayout());
+                    all.setAttribute('aria-pressed', String(!layoutFocus));
+                    shortcuts.append(all);
+                    for (const column of columns) {
+                        const title = column.node.label.split(' · ')[0];
+                        const command = navigationButton(title, () => focusLayout(column.key));
+                        command.setAttribute('aria-label', 'Focus ' + column.node.label);
+                        command.setAttribute('aria-pressed', String(layoutFocus === column.key));
+                        command.disabled = Boolean(layoutDraftVisible && layoutDraft);
+                        shortcuts.append(command);
+                    }
+                    tools.append(shortcuts);
+                }
+            }
+            const pageEntry = entries.get(pageKey);
+            const add = pageEntry && editor.control(pageKey, 'Add column', 'add-column', element, pageEntry.node.label);
+            if (add && !(layoutDraftVisible && layoutDraft)) tools.append(add);
+            tools.hidden = Boolean(globalRoot);
+        }
     }
     // When the tree selects a nested widget, open just its layout ancestors.
     const parents = [];
     for (let parent = entry?.parent; parent; parent = parent.parent) parents.unshift(parent);
     for (const parent of parents) {
-        const details = layoutCards.get(parent.key)?.nextElementSibling;
+        const card = layoutCards.get(parent.key);
+        const details = (editing ? card?.parentElement : card)?.nextElementSibling;
         if (details?.matches('details[data-layout-group]')) {
             details.open = true;
             populateContainer(details);
@@ -1299,17 +1637,41 @@ function ensureLayout(entry) {
     if (editing) revealInPane(layout, layoutCards.get(selection));
 }
 
+function focusLayout(key) {
+    if (layoutFocus === key) return;
+    layoutFocus = key;
+    ensureLayout(entries.get(selection));
+    const active = find('layout-tools').querySelector('.inspector-column-shortcuts [aria-pressed="true"]:not(:disabled)');
+    (active ?? layoutHeading).focus({ preventScroll: true });
+    layout.scrollTop = 0;
+}
+
 function updateCards() {
     for (const [key, card] of layoutCards) {
         card.setAttribute('aria-pressed', String(key === selection));
     }
+    if (!editing || layoutDraftVisible && layoutDraft) return;
+    const selected = layoutCards.get(selection)?.closest('.inspector-layout-row');
+    const previous = layout.querySelector('[data-layout-reorder]');
+    if (previous?.parentElement === selected) return;
+    previous?.remove();
+    const entry = entries.get(selection);
+    if (!selected || !entry) return;
+    const reorder = element('div', undefined, 'inspector-layout-reorder');
+    reorder.dataset.layoutReorder = '';
+    for (const field of editor.alternateFields(entry.key)) {
+        if (!['move-up', 'move-down', 'move-column-left', 'move-column-right'].includes(field.property)) continue;
+        const action = editor.control(entry.key, actionLabel(field, entry), field.property, element, entry.node.label, true);
+        if (action) reorder.append(action);
+    }
+    if (reorder.childElementCount) selected.append(reorder);
 }
 
 function populateContainer(details) {
     const entry = entries.get(details.dataset.layoutGroup);
     if (!entry || !details.open) return;
     layoutExpanded.add(entry.key);
-    if (details.childElementCount === 1) details.append(layoutWidgets(entry.children, entry, entry.node.type));
+    if (details.childElementCount === 1) details.append(layoutWidgets(layoutChildren(entry), entry, entry.node.type));
 }
 
 layout?.addEventListener('toggle', event => {
@@ -1319,7 +1681,7 @@ layout?.addEventListener('toggle', event => {
         populateContainer(details);
         updateCards();
         editor.update?.();
-    } else {
+    } else if (entries.has(details.dataset.layoutGroup)) {
         layoutExpanded.delete(details.dataset.layoutGroup);
         for (const card of details.querySelectorAll('[data-layout-key]')) layoutCards.delete(card.dataset.layoutKey);
         details.querySelector('.inspector-cards')?.remove();
@@ -1334,10 +1696,38 @@ layout?.addEventListener('click', event => {
 function renderSelection() {
     const entry = entries.get(selection);
     renderProperties(entry);
+    filterProperties();
     renderManagement();
     ensureLayout(entry);
     editor.update?.();
 }
+
+function filterProperties() {
+    if (!editing) return;
+    const query = find('property-search').value.trim().toLowerCase();
+    const rows = [...properties.querySelectorAll('.inspector-property')];
+    let matches = 0;
+    for (const row of rows) {
+        const match = !query || row.firstElementChild?.textContent.toLowerCase().includes(query);
+        row.hidden = !match;
+        if (match) matches++;
+    }
+    find('property-search-empty').hidden = !query || matches > 0;
+    for (const group of properties.querySelectorAll('.inspector-settings-group')) {
+        group.hidden = Boolean(query) && !group.querySelector('.inspector-property:not([hidden])');
+    }
+    for (const more of properties.querySelectorAll('.inspector-more-settings')) {
+        if (query && more.querySelector('.inspector-property:not([hidden])')) {
+            more.dataset.searchWasOpen ??= String(more.open);
+            more.open = true;
+        } else if (more.dataset.searchWasOpen !== undefined) {
+            more.open = more.dataset.searchWasOpen === 'true';
+            delete more.dataset.searchWasOpen;
+        }
+    }
+}
+
+find('property-search')?.addEventListener('input', filterProperties);
 
 properties.addEventListener('focusin', event => {
     lastCollectionKey = event.target.closest('[data-collection-key]')?.dataset.collectionKey;
@@ -1355,6 +1745,30 @@ panelSwitch.addEventListener('click', event => {
 });
 
 if (editing) {
+    const maximize = find('maximize');
+    maximize.addEventListener('click', () => {
+        const active = !workspace.hasAttribute('data-layout-maximized');
+        maximizeLayout(active);
+        selectPanel(active ? 'layout' : layoutPanelBeforeMaximize ?? 'structure');
+    });
+    for (const [name, modify] of [
+        ['expand-tree', () => { for (const entry of entries.values()) if (entry.children.length) expanded.add(entry.key); }],
+        ['collapse-tree', () => {
+            for (const entry of entries.values()) expanded.delete(entry.key);
+            if (pageKey && selection !== pageKey) selection = treeFocus = pageKey;
+            renderSelection();
+        }],
+        ['reveal-tree', () => {
+            treeSearch.value = '';
+            for (let parent = entries.get(selection)?.parent; parent; parent = parent.parent) expanded.add(parent.key);
+        }],
+    ]) {
+        find(name).addEventListener('click', () => {
+            modify();
+            renderTree();
+            revealInPane(outline, outline.querySelector('[aria-selected="true"] > .inspector-tree-line'));
+        });
+    }
     document.addEventListener('click', event => {
         for (const menu of root.querySelectorAll('.inspector-management[open]')) {
             if (!menu.contains(event.target)) menu.open = false;
@@ -1381,19 +1795,73 @@ if (editing) {
 const sizing = find('sizing');
 const dividers = [...workspace.querySelectorAll('[data-inspector-divider]')];
 const pane = name => workspace.querySelector('[data-panel-name="' + name + '"]');
+const sideButtons = [...root.querySelectorAll('[data-inspector-side]')];
+const paneLimits = { structure: [192, 440], properties: [250, 640] };
+const panePreference = 'glance.config-editor.panel-widths';
+const collapsedPanes = new Set();
+let preferredWidths = {};
+if (editing) {
+    try {
+        const prefs = JSON.parse(localStorage.getItem(panePreference));
+        for (const [key, [min, max]] of Object.entries(paneLimits)) {
+            if (Number.isSafeInteger(prefs?.[key])) preferredWidths[key] = Math.max(min, Math.min(max, prefs[key]));
+            if (Array.isArray(prefs?.collapsed) && prefs.collapsed.includes(key)) collapsedPanes.add(key);
+        }
+        if (Array.from(sizing.options).some(option => option.value === prefs?.sizing)) {
+            sizing.value = prefs.sizing;
+            workspace.dataset.sizing = prefs.sizing;
+        }
+    } catch {
+        // Storage can be disabled. The workspace still supports resizing.
+    }
+}
+
+function rememberPanePreferences() {
+    try {
+        localStorage.setItem(panePreference, JSON.stringify({ ...preferredWidths, sizing: sizing.value, collapsed: [...collapsedPanes] }));
+    } catch {
+        // This preference is optional.
+    }
+}
+
+function layoutHasSidePanes() {
+    return wideEditor.matches && !workspace.hasAttribute('data-layout-unavailable') &&
+        !workspace.hasAttribute('data-layout-maximized');
+}
+
+function syncSidePanes() {
+    const available = layoutHasSidePanes();
+    for (const button of sideButtons) {
+        const name = button.dataset.inspectorSide;
+        workspace.toggleAttribute('data-' + name + '-collapsed', collapsedPanes.has(name));
+        button.disabled = !available;
+        button.setAttribute('aria-pressed', String(!workspace.hasAttribute('data-layout-maximized') &&
+            (!available || !collapsedPanes.has(name))));
+    }
+}
+
+function toggleSidePane(name) {
+    if (collapsedPanes.has(name)) collapsedPanes.delete(name);
+    else collapsedPanes.add(name);
+    syncSidePanes();
+    applyPreferredWidths();
+    rememberPanePreferences();
+}
+
+for (const button of sideButtons) button.addEventListener('click', () => toggleSidePane(button.dataset.inspectorSide));
 
 function dividerBounds(divider) {
     const name = divider.dataset.inspectorDivider;
     const other = pane(name === 'structure' ? 'properties' : 'structure').offsetWidth;
     const gap = dividers.reduce((total, item) => total + item.offsetWidth, 0);
-    const min = name === 'structure' ? 210 : 360;
-    const limit = name === 'structure' ? 400 : 720;
-    return [min, Math.max(min, Math.min(limit, workspace.clientWidth - other - gap - 260))];
+    const [min, limit] = paneLimits[name];
+    return [min, Math.max(min, Math.min(limit, workspace.clientWidth - other - gap - 340))];
 }
 
 function syncDividerValues() {
-    if (!wideEditor.matches || workspace.hasAttribute('data-layout-unavailable')) return;
+    if (!layoutHasSidePanes()) return;
     for (const divider of dividers) {
+        if (collapsedPanes.has(divider.dataset.inspectorDivider)) continue;
         const [min, max] = dividerBounds(divider);
         divider.setAttribute('aria-valuemin', min);
         divider.setAttribute('aria-valuemax', max);
@@ -1401,9 +1869,15 @@ function syncDividerValues() {
     }
 }
 
-function setPaneWidth(divider, width) {
+function setPaneWidth(divider, width, remember = false) {
     const [min, max] = dividerBounds(divider);
-    workspace.style.setProperty('--editor-' + divider.dataset.inspectorDivider, Math.min(max, Math.max(min, width)) + 'px');
+    const value = Math.round(Math.min(max, Math.max(min, width)));
+    const name = divider.dataset.inspectorDivider;
+    workspace.style.setProperty('--editor-' + name, value + 'px');
+    if (remember) {
+        preferredWidths[name] = value;
+        rememberPanePreferences();
+    }
     syncDividerValues();
 }
 
@@ -1421,33 +1895,56 @@ for (const divider of dividers) {
     divider.addEventListener('pointermove', event => {
         if (drag) setPaneWidth(divider, drag.width + (event.clientX - drag.x) * direction);
     });
-    divider.addEventListener('lostpointercapture', () => { drag = undefined; });
+    divider.addEventListener('lostpointercapture', () => {
+        if (drag) setPaneWidth(divider, pane(name).offsetWidth, true);
+        drag = undefined;
+    });
     divider.addEventListener('keydown', event => {
         const width = pane(name).offsetWidth;
         const [min, max] = dividerBounds(divider);
         const offsets = { ArrowLeft: width - 16 * direction, ArrowRight: width + 16 * direction, Home: min, End: max };
         if (!Object.hasOwn(offsets, event.key)) return;
         event.preventDefault();
-        setPaneWidth(divider, offsets[event.key]);
+        setPaneWidth(divider, offsets[event.key], true);
     });
 }
 
-sizing?.addEventListener('change', event => {
+function applyPreferredWidths() {
     for (const { dataset } of dividers) workspace.style.removeProperty('--editor-' + dataset.inspectorDivider);
-    workspace.dataset.sizing = event.target.value;
+    if (!layoutHasSidePanes()) return;
+    for (const divider of dividers) {
+        const name = divider.dataset.inspectorDivider;
+        if (!collapsedPanes.has(name) && preferredWidths[name]) setPaneWidth(divider, preferredWidths[name]);
+    }
     syncDividerValues();
+}
+
+sizing?.addEventListener('change', event => {
+    workspace.dataset.sizing = event.target.value;
+    if (editing) {
+        preferredWidths = {};
+        applyPreferredWidths();
+        rememberPanePreferences();
+    }
 });
 if (editing) {
+    syncSidePanes();
     let previousWidth;
     new ResizeObserver(() => {
         if (workspace.clientWidth === previousWidth) return;
         previousWidth = workspace.clientWidth;
-        for (const { dataset } of dividers) workspace.style.removeProperty('--editor-' + dataset.inspectorDivider);
-        syncDividerValues();
+        applyPreferredWidths();
     }).observe(workspace);
 }
-narrow.addEventListener('change', () => selectPanel(workspace.dataset.panel));
-if (editing) wideEditor.addEventListener('change', () => selectPanel(workspace.dataset.panel));
+narrow.addEventListener('change', () => {
+    if (editing && narrow.matches && workspace.hasAttribute('data-layout-maximized')) maximizeLayout(false);
+    selectPanel(workspace.dataset.panel);
+});
+if (editing) wideEditor.addEventListener('change', () => {
+    syncSidePanes();
+    applyPreferredWidths();
+    selectPanel(workspace.dataset.panel);
+});
 function rememberPage() {
     const selectedDashboard = view.dashboards[Number(dashboard.value)];
     const selectedPage = page.value === '' ? undefined : view.pages[Number(page.value)];

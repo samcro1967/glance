@@ -1,0 +1,112 @@
+- name: Hearth review
+  head-widgets:
+    - type: clock
+      title: Hearth overview
+  columns:
+    - size: medium
+      widgets:
+        - type: group
+          title: Recipes and routines
+          widgets:
+            - type: group
+              title: Morning routine
+              widgets:
+                - type: group
+                  title: Daily reading and notes
+                  widgets:
+                    - type: clock
+                      title: A long family schedule title that should remain readable in a very narrow nested panel
+                      icon: twemoji:1f552
+                    - type: clock
+                      title: Morning clock
+                - type: stack
+                  title: Routine tools
+                  widgets:
+                    - type: clock
+                      title: Coffee timer
+                    - type: calendar
+            - type: clock
+              title: Weekly planning
+            - type: group
+              title: Meal planning and household notes
+              widgets:
+                - type: clock
+                  title: Weekly grocery planning and shared errands
+                - type: clock
+                  title: Dinner preparation and cleanup reminders
+                - type: group
+                  title: Family calendar and routines
+                  widgets:
+                    - type: calendar
+                    - type: clock
+                      title: Morning appointments
+                    - type: clock
+                      title: After-school activities and transport
+            - type: group
+              title: Evening reading and the week ahead
+              widgets:
+                - type: clock
+                  title: Weeknight reading
+                - type: clock
+                  title: Weekend reading and family activities
+                - type: stack
+                  title: Household scheduling tools
+                  widgets:
+                    - type: calendar
+                    - type: clock
+                      title: Tomorrow's reminders
+        - type: group
+          title: Outdoors, hobbies and family projects
+          widgets:
+            - type: clock
+              title: Backyard projects and equipment maintenance
+            - type: calendar
+            - type: group
+              title: Reference material and long-running projects
+              widgets:
+                - type: clock
+                  title: Research and reading list
+                - type: clock
+                  title: Home workshop planning
+                - type: clock
+                  title: Monthly reminder
+        - type: clock
+          title: Afternoon clock
+        - type: clock
+          title: Evening clock
+        - type: split-column
+          title: Side-by-side tools
+          max-columns: 2
+          widgets:
+            - type: clock
+              title: Local time
+            - type: calendar
+        $include: hearth-shared.yml
+    - size: medium
+      widgets:
+        - type: clock
+          title: Existing destination clock
+        - type: html
+          title: Operator template
+          source: |
+            <p>Synthetic template</p>
+        - type: custom-api
+          title: Operator provider
+          url: http://127.0.0.1:18089/custom-api-presentation
+          headers:
+            Authorization: synthetic-hearth-marker
+          template: Fixture
+        - type: group
+          title: Household links and quiet evening tools
+          widgets:
+            - type: clock
+              title: Evening activity planner
+            - type: calendar
+            - type: clock
+              title: Family quiet hours
+        $include: hearth-shared.yml
+    - size: medium
+      widgets: []
+  bottom-widgets:
+    - type: clock
+      title: End of day

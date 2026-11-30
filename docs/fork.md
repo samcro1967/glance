@@ -395,6 +395,17 @@ The ordinary fixture needs both variables to resolve its configuration. Tests
 use local fixture services and can tolerate unsuccessful live provider fetches.
 The editor gallery and registry use their own synthetic profile fixtures.
 
+`make config-editor-ux-check` exercises a synthetic Hearth-style page with
+three medium columns, uneven widget density, nested groups, stacks, a split
+column, and an empty column. It verifies the workspace in both themes at six
+viewport sizes, keyboard pane resizing, pane restoration, column focus,
+readable composition, contextual actions, draft undo and redo, grouping,
+ungrouping and atomic movement. Set
+`GLANCE_EDITOR_SCREENSHOTS` to capture its review images. The target also runs
+as part of `make validate`. The full editor gallery and registry remain
+available through `make config-editor-gallery` and
+`make config-editor-registry-check`.
+
 `make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, and Lighthouse analysis for deeper engineering analysis. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
 
 `make lighthouse` can also be run independently against the deterministic test instance. It reports Lighthouse category scores and accessibility findings for engineering visibility, uses the maintained Chrome/test-instance infrastructure, and cleans up its temporary report and test runtime when complete.
