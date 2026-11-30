@@ -1457,7 +1457,7 @@ func (a *application) router() http.Handler {
 	})
 
 	if a.Config.Server.AssetsPath != "" {
-		assetsFS := fileServerWithCache(http.Dir(a.Config.Server.AssetsPath), 2*time.Hour)
+		assetsFS := fileServerWithCache(configEditAssetDirectory(a.Config.Server.AssetsPath), 2*time.Hour)
 		mux.Handle("/assets/{path...}", http.StripPrefix("/assets/", assetsFS))
 	}
 

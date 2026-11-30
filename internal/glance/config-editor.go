@@ -5,12 +5,15 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+var errConfigEditConflict = errors.New("configuration source changed")
 
 const (
 	configEditorPath            = configInspectorPath + "/editor"
@@ -36,11 +39,27 @@ type configEditor struct {
 	holdObservation bool
 	persistedDigest string
 	published       func(*parsedYAMLConfig) bool
+	publishedSource *parsedYAMLConfig
 	availability    configEditorAvailability
 	contexts        map[[32]byte]*configEditorContext
 	resultsMu       sync.RWMutex
 	results         map[configEditorRequestKey]configEditorResult
 }
+
+type configEditorReloadGuard interface {
+	check(*config, *parsedYAMLConfig) error
+	current() bool
+	initialize(*application)
+	close()
+}
+
+type configWatchConsumption uint8
+
+const (
+	configWatchUnconsumed configWatchConsumption = iota
+	configWatchPublished
+	configWatchHeld
+)
 
 type configEditorRequestKey struct {
 	actor [32]byte
@@ -188,15 +207,20 @@ func (editor *configEditor) ready(active *application) bool {
 		state.Revision != "" && !state.Rejected && !state.Unavailable
 }
 
-func (editor *configEditor) observe(parsed *parsedYAMLConfig) bool {
+func (editor *configEditor) observe(parsed *parsedYAMLConfig) (configWatchConsumption, *parsedYAMLConfig) {
+	accepted := editor.publishedSource
+	editor.publishedSource = nil
 	if editor.published != nil {
 		verify := editor.published
 		editor.published = nil
 		if verify(parsed) {
-			return true
+			return configWatchPublished, accepted
 		}
 	}
-	return editor.holdObservation && (editor.persistedDigest == "" || editor.persistedDigest == configEditorSourceDigest(parsed))
+	if editor.holdObservation && (editor.persistedDigest == "" || editor.persistedDigest == configEditorSourceDigest(parsed)) {
+		return configWatchHeld, accepted
+	}
+	return configWatchUnconsumed, accepted
 }
 
 func configEditorSourceDigest(parsed *parsedYAMLConfig) string {

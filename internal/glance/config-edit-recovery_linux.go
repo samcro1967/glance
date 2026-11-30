@@ -22,9 +22,10 @@ const (
 )
 
 type configEditRecovery struct {
-	dir  *os.File
-	lock *os.File
-	id   configEditFileIdentity
+	dir     *os.File
+	lock    *os.File
+	id      configEditFileIdentity
+	witness *configEditWitness
 }
 
 type configEditJournalIdentity struct {
@@ -92,21 +93,8 @@ func openConfigEditRecovery(path string, forbidden ...string) (*configEditRecove
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range forbidden {
-		if name == "" {
-			continue
-		}
-		absolute, err := filepath.Abs(name)
-		if err != nil || configEditPathWithin(absolute, path) || configEditPathWithin(path, absolute) {
-			return nil, errConfigEditFilesystem
-		}
-		if resolved, err := filepath.EvalSymlinks(absolute); err == nil &&
-			(configEditPathWithin(resolved, path) || configEditPathWithin(path, resolved)) {
-			return nil, errConfigEditFilesystem
-		}
-		if other, err := os.Stat(absolute); err == nil && os.SameFile(info, other) {
-			return nil, errConfigEditFilesystem
-		}
+	if !configEditRecoveryOutside(path, forbidden...) {
+		return nil, errConfigEditFilesystem
 	}
 	fd, err := unix.Openat(int(dir.Fd()), configEditLock,
 		unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0o600)
@@ -128,6 +116,30 @@ func openConfigEditRecovery(path string, forbidden ...string) (*configEditRecove
 	}
 	valid = true
 	return recovery, nil
+}
+
+func configEditRecoveryOutside(path string, forbidden ...string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	for _, name := range forbidden {
+		if name == "" {
+			continue
+		}
+		absolute, err := filepath.Abs(name)
+		if err != nil || configEditPathWithin(absolute, path) || configEditPathWithin(path, absolute) {
+			return false
+		}
+		if resolved, err := filepath.EvalSymlinks(absolute); err == nil &&
+			(configEditPathWithin(resolved, path) || configEditPathWithin(path, resolved)) {
+			return false
+		}
+		if other, err := os.Stat(absolute); err == nil && os.SameFile(info, other) {
+			return false
+		}
+	}
+	return true
 }
 
 func configEditPrivateRecord(file *os.File) bool {
@@ -157,10 +169,14 @@ func (recovery *configEditRecovery) current() bool {
 	defer func() { _ = lock.Close() }()
 	first, firstErr := lock.Stat()
 	second, secondErr := recovery.lock.Stat()
-	return firstErr == nil && secondErr == nil && os.SameFile(first, second) && configEditPrivateRecord(lock)
+	return firstErr == nil && secondErr == nil && os.SameFile(first, second) && configEditPrivateRecord(lock) &&
+		(recovery.witness == nil || recovery.witness.live == nil || recovery.witness.matches())
 }
 
 func (recovery *configEditRecovery) close() {
+	if recovery.witness != nil {
+		_ = recovery.witness.dir.Close()
+	}
 	if recovery.lock != nil {
 		_ = recovery.lock.Close()
 	}
@@ -173,6 +189,9 @@ func (recovery *configEditRecovery) read(name string) (*configEditRecord, error)
 	if file == nil {
 		var info unix.Stat_t
 		if err := unix.Fstatat(dir, name, &info, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, unix.ENOENT) {
+			if name == configEditPending && !recovery.verifyWitness(nil) {
+				return nil, errConfigEditUncertain
+			}
 			return nil, nil
 		}
 		return nil, errConfigEditUncertain
@@ -189,7 +208,30 @@ func (recovery *configEditRecovery) read(name string) (*configEditRecord, error)
 	if err := json.Unmarshal(data, &record); err != nil || !record.valid() {
 		return nil, errConfigEditUncertain
 	}
+	if name == configEditPending && !recovery.verifyWitness(data) {
+		return nil, errConfigEditUncertain
+	}
 	return &record, nil
+}
+
+func (recovery *configEditRecovery) verifyWitness(journal []byte) bool {
+	witness := recovery.witness
+	if witness == nil {
+		return true
+	}
+	actual, err := witness.read()
+	if err != nil {
+		return false
+	}
+	if actual == nil {
+		return witness.live == nil // Includes journals written by older builds.
+	}
+	if journal == nil || !bytes.Equal(actual, witness.image(journal)) ||
+		witness.live != nil && !bytes.Equal(actual, witness.live) {
+		return false
+	}
+	witness.live = actual
+	return true
 }
 
 func (record *configEditRecord) valid() bool {
@@ -246,6 +288,9 @@ func (recovery *configEditRecovery) writePending(record *configEditRecord) error
 		recovery.dir.Sync() != nil {
 		return errConfigEditUncertain
 	}
+	if recovery.witness != nil {
+		return recovery.witness.begin(data)
+	}
 	return nil
 }
 
@@ -255,6 +300,11 @@ func (recovery *configEditRecovery) finish(record *configEditRecord, keep bool) 
 	}
 	current, err := recovery.read(configEditPending)
 	if err != nil || current == nil || !sameConfigEditRecord(current, record) {
+		return errConfigEditUncertain
+	}
+	// Both complete images and file metadata have already been verified by
+	// the caller. Clear and sync the witness while the journal still exists.
+	if recovery.witness != nil && recovery.witness.finish() != nil {
 		return errConfigEditUncertain
 	}
 	dir := int(recovery.dir.Fd())

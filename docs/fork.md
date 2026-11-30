@@ -388,6 +388,13 @@ The lower-level composite workflow targets remain available as recovery primitiv
 
 `make validate` is the authoritative comprehensive release-gate validation and extends `make check` with deterministic browser regression testing through `make frontend-check`, visual QA contract validation through `make visual-check`, and Go vulnerability analysis through `make vuln`. It then runs `make config-editor-check` using the same browser runner with the editor fixture. Serial execution keeps the runner’s test port and cleanup isolated. `make config-editor-docker-check` separately qualifies Docker bind mounts and Caddy for environments that provide them.
 
+For ordinary browser qualification without provider credentials, set
+`ATMOSPORE_API_KEY=visual-synthetic-placeholder` and
+`GITHUB_TOKEN=visual-synthetic-placeholder` in the test command environment.
+The ordinary fixture needs both variables to resolve its configuration. Tests
+use local fixture services and can tolerate unsuccessful live provider fetches.
+The editor gallery and registry use their own synthetic profile fixtures.
+
 `make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, and Lighthouse analysis for deeper engineering analysis. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
 
 `make lighthouse` can also be run independently against the deterministic test instance. It reports Lighthouse category scores and accessibility findings for engineering visibility, uses the maintained Chrome/test-instance infrastructure, and cleans up its temporary report and test runtime when complete.

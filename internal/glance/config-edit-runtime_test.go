@@ -173,8 +173,9 @@ func TestConfigFilesWatcherObservesAfterGenerationCoordinator(t *testing.T) {
 			generation.mu.Unlock()
 		}
 	}()
-	stop, err := watchConfigFiles(root, parsed, func(current *parsedYAMLConfig) {
+	stop, err := watchConfigFiles(root, parsed, func(current *parsedYAMLConfig) error {
 		received <- string(current.Contents)
+		return nil
 	}, func(err error) {
 		failures <- err
 	}, configWatchOptions{coordinate: func(observe func()) {
@@ -210,6 +211,40 @@ func TestConfigFilesWatcherObservesAfterGenerationCoordinator(t *testing.T) {
 		t.Fatal(err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("no observation after generation lock release")
+	}
+}
+
+func TestConfigFilesWatcherComparesWithLastPublishedEditorImage(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "glance.yml")
+	const original = "title: Before\n"
+	writeConfigTestFile(t, root, original)
+	initial, err := parseYAMLIncludesWithSources(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The editor published new bytes, then a cooperating writer restored
+	// the earlier bytes before the watcher processed either notification.
+	editor := &configEditor{
+		published:       func(*parsedYAMLConfig) bool { return false },
+		publishedSource: &parsedYAMLConfig{Contents: []byte("title: After\n")},
+	}
+	observed := make(chan bool, 2)
+	stop, err := watchConfigFiles(root, initial, func(parsed *parsedYAMLConfig) error {
+		observed <- parsed.inspectorSourceOnly
+		return nil
+	}, func(err error) { t.Error(err) }, configWatchOptions{inspect: func() bool { return true }, consume: editor.observe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop() })
+	writeConfigTestFile(t, root, original)
+	select {
+	case sourceOnly := <-observed:
+		if sourceOnly {
+			t.Fatal("watcher mistook a restored runtime configuration for a source-only change")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher did not reload the restored configuration")
 	}
 }
 

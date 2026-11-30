@@ -13,7 +13,6 @@ import (
 
 var (
 	errConfigEditFilesystem = errors.New("configuration filesystem is ineligible")
-	errConfigEditConflict   = errors.New("configuration source changed")
 	errConfigEditUncertain  = errors.New("configuration persistence could not be verified")
 )
 

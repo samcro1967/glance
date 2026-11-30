@@ -451,7 +451,7 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
         requireCheck(response.ok() && result.outcome === 'activated' && result.revision && result.revision !== current,
             'The mutation did not activate a new isolated revision.');
         await page.locator('[data-inspector-status]').filter({ hasText: 'Changes applied.' }).waitFor();
-        await page.locator('[data-inspector-mode][data-editor-scope]:not([data-editor-scope=""])').waitFor();
+        await page.locator('[data-inspector-mode][data-display="editable"][data-editor-scope]:not([data-editor-scope=""])').waitFor();
         // The browser must finish the post-activation capability refresh before
         // we navigate to a fresh workspace for the next source proof.
         await page.locator('[data-inspector-refresh]:enabled').waitFor();

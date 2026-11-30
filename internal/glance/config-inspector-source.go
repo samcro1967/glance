@@ -302,6 +302,7 @@ func (a *application) acceptInspectorSource(parsed *parsedYAMLConfig, previous *
 	if parsed.inspectorSourceOnly && previous != nil && parsed.inspector.failure.Code == "" && previous.digest == digest {
 		state := *previous
 		state.ObservedRevision, state.observedDigest, state.Rejected = state.Revision, digest, false
+		state.candidateRejected = false
 		a.publishInspectorState(state)
 		return
 	}

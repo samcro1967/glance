@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -1415,6 +1416,9 @@ func readConfigIncludes(mainFilePath string, includes map[string]struct{}, depth
 }
 
 func expandConfigIncludes(mainFilePath string, includes map[string]struct{}, depth int, inspection *configInspectorSources, parent, directiveLine int, read configIncludeReader) (*parsedYAMLConfig, error) {
+	if configEditInternalFile(mainFilePath) {
+		return nil, errors.New("configuration cannot include internal editor recovery state")
+	}
 	if depth > CONFIG_INCLUDE_RECURSION_DEPTH_LIMIT {
 		return nil, fmt.Errorf("recursion depth limit of %d reached", CONFIG_INCLUDE_RECURSION_DEPTH_LIMIT)
 	}
@@ -1544,7 +1548,8 @@ type configWatchOptions struct {
 	inspect     func() bool
 	coordinate  func(func())
 	watchStatus func(bool)
-	consume     func(*parsedYAMLConfig) bool
+	consume     func(*parsedYAMLConfig) (configWatchConsumption, *parsedYAMLConfig)
+	guard       func(func() error) error
 }
 
 func configFilesWatcherWithSources(
@@ -1558,13 +1563,16 @@ func configFilesWatcherWithSources(
 	if len(observe) != 0 {
 		options.inspect = observe[0]
 	}
-	return watchConfigFiles(mainFilePath, lastParsed, onChange, onErr, options)
+	return watchConfigFiles(mainFilePath, lastParsed, func(parsed *parsedYAMLConfig) error {
+		onChange(parsed)
+		return nil
+	}, onErr, options)
 }
 
 func watchConfigFiles(
 	mainFilePath string,
 	lastParsed *parsedYAMLConfig,
-	onChange func(newParsed *parsedYAMLConfig),
+	onChange func(newParsed *parsedYAMLConfig) error,
 	onErr func(error),
 	options configWatchOptions,
 ) (func() error, error) {
@@ -1577,7 +1585,6 @@ func watchConfigFiles(
 		return nil, fmt.Errorf("creating watcher: %w", err)
 	}
 
-	var targetsMu sync.RWMutex
 	var targets map[string]struct{}
 	setWatchStatus := func(healthy bool) {
 		if options.watchStatus != nil {
@@ -1601,9 +1608,7 @@ func watchConfigFiles(
 				}
 			}
 		}
-		targetsMu.Lock()
 		targets = registrations
-		targetsMu.Unlock()
 
 		registered := make(map[string]struct{})
 		for _, name := range watcher.WatchList() {
@@ -1632,20 +1637,9 @@ func watchConfigFiles(
 	setWatchStatus(updateWatches(lastParsed.Includes))
 
 	const debounceDuration = 500 * time.Millisecond
-	var debounceMu, callbackMu sync.Mutex
-	var debounceTimer *time.Timer
-	stopped := false
-
-	observe := func() {
-		callbackMu.Lock()
-		defer callbackMu.Unlock()
-		debounceMu.Lock()
-		stopping := stopped
-		debounceMu.Unlock()
-		if stopping {
-			return
-		}
-
+	const maxRetry = 4 * time.Second
+	stopRequested := make(chan struct{})
+	observe := func() error {
 		observed := make(map[string]struct{})
 		var current *parsedYAMLConfig
 		var err error
@@ -1661,51 +1655,84 @@ func watchConfigFiles(
 			updateWatches(observed)
 			setWatchStatus(false)
 			onErr(&configWatcherReloadError{cause: err})
-			return
+			return nil
 		}
 
 		setWatchStatus(updateWatches(current.Includes))
+		consumed := configWatchUnconsumed
+		if options.consume != nil {
+			var published *parsedYAMLConfig
+			consumed, published = options.consume(current)
+			if published != nil {
+				// An external writer may restore the old bytes before the
+				// watcher observes an Apply. Compare with the runtime image.
+				lastParsed = &parsedYAMLConfig{Contents: published.Contents, Includes: published.Includes}
+			}
+		}
+		if consumed == configWatchHeld {
+			return nil
+		}
 		sameContents := bytes.Equal(lastParsed.Contents, current.Contents)
 		if !sameContents && current.inspector != nil && current.inspector.failure.Code == "" {
 			sameContents = inspectorOnlyStandaloneCommentsChanged(lastParsed.Contents, current.Contents)
 		}
-		lastParsed = &parsedYAMLConfig{Contents: current.Contents, Includes: current.Includes}
-		if options.consume != nil && options.consume(current) {
-			return
-		}
-		if !sameContents || current.inspector != nil {
+		if consumed == configWatchUnconsumed && (!sameContents || current.inspector != nil) {
 			current.inspectorSourceOnly = sameContents
-			onChange(current)
+			if err := onChange(current); err != nil {
+				watched := maps.Clone(current.Includes)
+				maps.Copy(watched, lastParsed.Includes)
+				setWatchStatus(updateWatches(watched))
+				return err
+			}
 		}
+		lastParsed = &parsedYAMLConfig{Contents: current.Contents, Includes: current.Includes}
+		return nil
 	}
-	observeCoordinated := func() {
-		// Take the generation lock before reading the disk or taking a
-		// watcher lock. A queued event always sees the current filesystem.
+	observeCoordinated := func() (result error) {
+		// Lock ordering is generation coordinator, then filesystem lock(s).
+		// No filesystem lock is held while scheduling or waiting for a retry.
+		run := func() {
+			select {
+			case <-stopRequested:
+				return
+			default:
+			}
+			if options.guard != nil {
+				result = options.guard(observe)
+			} else {
+				result = observe()
+			}
+		}
 		if options.coordinate != nil {
-			options.coordinate(observe)
+			options.coordinate(run)
 		} else {
-			observe()
+			run()
 		}
-	}
-	debounce := func() {
-		debounceMu.Lock()
-		defer debounceMu.Unlock()
-		if stopped {
-			return
-		}
-		if debounceTimer == nil {
-			debounceTimer = time.AfterFunc(debounceDuration, observeCoordinated)
-		} else {
-			debounceTimer.Reset(debounceDuration)
-		}
+		return result
 	}
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer setWatchStatus(false)
+		timer := time.NewTimer(debounceDuration)
+		timer.Stop()
+		defer timer.Stop()
+		var ready <-chan time.Time
+		schedule := func(delay time.Duration) { timer.Reset(delay); ready = timer.C }
+		retry := debounceDuration
 		for {
 			select {
+			case <-stopRequested:
+				return
+			case <-ready:
+				ready = nil
+				if err := observeCoordinated(); errors.Is(err, errConfigEditConflict) {
+					schedule(retry)
+					retry = min(2*retry, maxRetry)
+				} else {
+					retry = debounceDuration
+				}
 			case event, ok := <-watcher.Events:
 				if !ok {
 					return
@@ -1713,38 +1740,38 @@ func watchConfigFiles(
 				if !event.Has(fsnotify.Write | fsnotify.Create | fsnotify.Rename | fsnotify.Remove) {
 					continue
 				}
-				targetsMu.RLock()
 				_, relevant := targets[event.Name]
-				targetsMu.RUnlock()
-				if relevant {
-					debounce()
+				if relevant && retry == debounceDuration {
+					schedule(debounceDuration)
 				}
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
 				}
-				onErr(fmt.Errorf("watcher error: %w", err))
-				setWatchStatus(false)
-				debounce()
+				// Linux can invalidate an inode watch before fsnotify handles
+				// the move notification. The parent directory still reports
+				// the replacement. Recheck registrations without marking a
+				// successful editor exchange unavailable in that window.
+				if !errors.Is(err, syscall.EINVAL) || !slices.Contains(watcher.WatchList(), filepath.Dir(mainFileAbsPath)) {
+					onErr(fmt.Errorf("watcher error: %w", err))
+					setWatchStatus(false)
+				}
+				if ready == nil {
+					schedule(debounceDuration)
+				}
 			}
 		}
 	}()
 
+	var stopOnce sync.Once
+	var stopErr error
 	return func() error {
-		debounceMu.Lock()
-		stopped = true
-		if debounceTimer != nil {
-			debounceTimer.Stop()
-		}
-		debounceMu.Unlock()
-		watcherErr := watcher.Close()
-		<-done
-
-		// Wait for an in-progress callback. A callback waiting for the
-		// generation lock will check stopped before touching the filesystem.
-		callbackMu.Lock()
-		callbackMu.Unlock() //nolint:staticcheck // SA2001: intentional synchronization barrier.
-		return watcherErr
+		stopOnce.Do(func() {
+			close(stopRequested)
+			stopErr = watcher.Close()
+			<-done
+		})
+		return stopErr
 	}, nil
 }
 

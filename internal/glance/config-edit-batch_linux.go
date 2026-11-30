@@ -96,7 +96,7 @@ func (candidate *configEditCandidate) batchSourcesCurrent(replaced map[string]co
 
 // A multi-file commit uses the same verified stage and rename primitive as a
 // single file. No rename is attempted until all replacement bytes and the
-// complete journal are durable. Once any file has changed, an interruption is
+// complete journal and its independent witness are durable. Once any file has changed, an interruption is
 // never reported as a clean conflict. Leave evidence for operator recovery.
 // The generation coordinator continues serving the last accepted runtime.
 func persistConfigEditBatch(recovery *configEditRecovery, id string, candidate *configEditCandidate, beforeRename ...func() error) (*configEditRecord, error) {

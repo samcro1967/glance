@@ -1,6 +1,7 @@
 package glance
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -254,16 +255,26 @@ func serveApp(configPath string) error {
 		reportExitError(exitChannel, nil)
 	}()
 
-	onChange := func(newParsed *parsedYAMLConfig) {
+	var reloadGuard configEditorReloadGuard // Used only inside the generation coordinator.
+	onChange := func(newParsed *parsedYAMLConfig) error {
 		active := generation.runtime.app
 		if newParsed.inspectorSourceOnly {
-			state := active.configInspector.Load()
-			if state == nil || !state.candidateRejected {
-				active.acceptInspectorSource(newParsed, state)
-			} else {
-				active.rejectInspectorSource(newParsed)
+			if !reloadGuard.current() {
+				return errConfigEditConflict
 			}
-			return
+			state := active.configInspector.Load()
+			// The watcher now compares equivalence to the accepted YAML,
+			// including after a rejection. For variable-driven sources,
+			// also verify the expanded image before clearing that rejection.
+			if state != nil && state.candidateRejected && bytes.Contains(newParsed.Contents, []byte("${")) {
+				_, verified, err := compileRuntimeConfig(configPath, newParsed)
+				if err != nil || verified.editSemanticDigest != active.Config.editSemanticDigest {
+					active.rejectInspectorSource(newParsed)
+					return errConfigEditValidation
+				}
+			}
+			active.acceptInspectorSource(newParsed, state)
+			return nil
 		}
 
 		configDiagnostics.recordReloadAttempt(time.Now())
@@ -278,14 +289,29 @@ func serveApp(configPath string) error {
 				"Configuration reload rejected; keeping existing application",
 				err,
 			)
-			return
+			return err
+		}
+		if err := reloadGuard.check(candidateConfig, newParsed); err != nil {
+			if !errors.Is(err, errConfigEditConflict) {
+				configDiagnostics.recordReloadRejected(err)
+				active.rejectInspectorSource(newParsed)
+				slog.Warn("Configuration reload could not verify the candidate recovery lock", "error", err)
+			}
+			return err
 		}
 		logRecoverableConfigErrors(candidateConfig.recoverableErrors)
 		logConfigPropertyDiagnostics(candidateConfig.propertyDiagnostics)
 
-		previousRuntime, err := generation.reload(server, candidateConfig, configDiagnostics, profilingDiagnostics, func(app *application) {
-			app.acceptInspectorSource(newParsed, active.configInspector.Load())
-		})
+		prepared, err := generation.prepare(candidateConfig, configDiagnostics, profilingDiagnostics, false)
+		var previousRuntime *applicationRuntime
+		if err == nil {
+			defer prepared.discard()
+			prepared.runtime.app.acceptInspectorSource(newParsed, active.configInspector.Load())
+			if !reloadGuard.current() {
+				return errConfigEditConflict
+			}
+			previousRuntime, err = generation.publish(server, prepared)
+		}
 		if err != nil {
 			configDiagnostics.recordReloadRejected(err)
 			active.rejectInspectorSource(newParsed)
@@ -293,13 +319,14 @@ func serveApp(configPath string) error {
 				"Application reload rejected; keeping existing application",
 				"error", err,
 			)
-			return
+			return err
 		}
 
 		configDiagnostics.recordReloadAccepted(time.Now())
 		slog.Info("Configuration reload accepted")
-		editor.initialize(generation.runtime.app)
+		reloadGuard.initialize(generation.runtime.app)
 		generation.completeReload(previousRuntime)
+		return nil
 	}
 
 	onErr := func(err error) {
@@ -333,6 +360,18 @@ func serveApp(configPath string) error {
 			coordinate:  generation.coordinate,
 			watchStatus: editor.watching.Store,
 			consume:     editor.observe,
+			guard: func(observe func() error) error {
+				guard, err := editor.guardReload(generation.runtime.app)
+				if err != nil {
+					if !errors.Is(err, errConfigEditConflict) {
+						onErr(&configWatcherReloadError{cause: err})
+					}
+					return err
+				}
+				defer guard.close()
+				reloadGuard = guard
+				return observe()
+			},
 		},
 	)
 	generation.coordinate(func() { editor.initialize(generation.runtime.app) })

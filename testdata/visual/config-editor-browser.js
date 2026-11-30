@@ -1527,7 +1527,7 @@ async function includeAndTemplateLifecycle(browser, directory) {
                 await dialog.getByRole('button', { name: 'Stage file change' }).click();
                 await dialog.waitFor({ state: 'hidden' });
             };
-            const apply = async (reviewText, capture, outcome = 'activated') => {
+            const apply = async (reviewText, capture, outcome = 'activated', delayCapabilities = false) => {
                 await review.click();
                 const dialog = page.getByRole('dialog', { name: 'Review changes' });
                 await dialog.getByText(reviewText, { exact: false }).waitFor();
@@ -1535,9 +1535,31 @@ async function includeAndTemplateLifecycle(browser, directory) {
                 const tick = dialog.getByRole('checkbox');
                 if (await tick.isVisible()) await tick.check();
                 const response = page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST');
-                await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
-                assert.equal((await (await response).json()).outcome, outcome);
-                if (outcome === 'activated') await page.getByText('Changes applied.', { exact: true }).waitFor();
+                const capabilityURL = url => url.pathname === '/api/config-inspector/editor';
+                let release, intercepted;
+                const resume = new Promise(resolve => { release = resolve; });
+                const held = new Promise(resolve => { intercepted = resolve; });
+                const delayRefresh = async route => {
+                    intercepted();
+                    await resume;
+                    await route.continue();
+                };
+                if (delayCapabilities) await page.route(capabilityURL, delayRefresh, { times: 1 });
+                try {
+                    await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
+                    assert.equal((await (await response).json()).outcome, outcome);
+                    if (outcome !== 'activated') return;
+                    if (delayCapabilities) {
+                        await Promise.race([held, delay(10000, undefined, { ref: false }).then(() => assert.fail('No capability refresh followed Apply.'))]);
+                    }
+                    await page.getByText('Changes applied.', { exact: true }).waitFor();
+                    if (delayCapabilities) {
+                        assert.equal(await page.locator('[data-inspector-mode]').textContent(), 'Loading');
+                        assert.equal(await page.getByText('Include options', { exact: true }).count(), 0);
+                    }
+                } finally {
+                    release();
+                }
             };
             await page.getByRole('heading', { name: 'Template content', exact: true }).waitFor();
             await page.getByRole('heading', { name: 'File location', exact: true }).waitFor();
@@ -1614,15 +1636,18 @@ async function includeAndTemplateLifecycle(browser, directory) {
             await includeInput.fill(widgetFile);
             assert.equal(await includeInput.evaluate(input => input.checkValidity()), true);
             await stageCreation.click();
-            await apply('Create ' + widgetFile);
+            await apply('Create ' + widgetFile, undefined, 'activated', mobile);
             const reference = '          $include: ' + widgetFile + '\n';
             assert.equal((await fs.readFile(root, 'utf8')).replace(reference, ''), inlineImage);
             const widgetFragment = '- type: clock\n  title: "New include clock"\n';
             assert.equal(await fs.readFile(widgetPath, 'utf8'), widgetFragment);
             await selectItem(page, 'New include clock, clock', ['Second fixture', 'Column 1 · full']);
+            await page.locator('[data-inspector-mode][data-display="editable"]').waitFor();
+            await page.locator('[data-inspector-refresh]:enabled').waitFor();
             const inlineWidget = page.getByRole('button', { name: 'Inline and keep include file', exact: true });
             if (!await inlineWidget.isVisible()) await page.getByText('Include options', { exact: true }).click();
             await inlineWidget.click();
+            if (mobile) console.log('Delayed post-Apply capabilities restored the mobile Include controls.');
             await apply('Its file is kept');
             await selectItem(page, 'New include clock, clock', ['Second fixture', 'Column 1 · full']);
             await page.getByRole('button', { name: 'Remove widget', exact: true }).click();

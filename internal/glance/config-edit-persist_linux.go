@@ -14,6 +14,9 @@ var errConfigEditPersistedInactive = errors.New("configuration was persisted but
 // successfully returned record stays pending until publication completes.
 // An uncertain result leaves the record available for recovery.
 func persistConfigEdit(recovery *configEditRecovery, transactionID string, candidate *configEditCandidate, beforeRename ...func() error) (*configEditRecord, error) {
+	if err := recovery.bindWitness(candidate.inputs.root.path); err != nil {
+		return nil, err
+	}
 	if len(candidate.changes) != 0 {
 		return persistConfigEditBatch(recovery, transactionID, candidate, beforeRename...)
 	}
@@ -34,6 +37,12 @@ func persistConfigEdit(recovery *configEditRecovery, transactionID string, candi
 		return nil, err
 	}
 	defer staged.close()
+	if err := staged.write(candidate.post); err != nil {
+		return nil, err
+	}
+	if file.parent.Sync() != nil {
+		return nil, errConfigEditFilesystem
+	}
 	record := staged.record(transactionID, candidate.post)
 	if err := recovery.writePending(record); err != nil {
 		return nil, err
@@ -46,13 +55,18 @@ func persistConfigEdit(recovery *configEditRecovery, transactionID string, candi
 		}
 		return nil, cause
 	}
-	if err := staged.write(candidate.post); err != nil {
-		return abort(err)
-	}
 	if !candidate.inputs.sourcesCurrent(configEditSource{}) || !recovery.current() {
 		return abort(errConfigEditConflict)
 	}
-	if err := staged.replace(beforeRename...); err != nil {
+	if err := staged.replace(func() error {
+		if !recovery.current() {
+			return errConfigEditUncertain
+		}
+		if len(beforeRename) != 0 {
+			return beforeRename[0]()
+		}
+		return nil
+	}); err != nil {
 		if errors.Is(err, errConfigEditUncertain) {
 			return record, err
 		}

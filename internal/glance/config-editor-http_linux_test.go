@@ -204,22 +204,22 @@ func TestConfigEditorHTTPPublishesOnceAndReplaysByOwner(t *testing.T) {
 	}
 	acknowledged := make(chan struct{}, 1)
 	watcherErrors := make(chan error, 8)
-	stop, err := watchConfigFiles(root, parsed, func(*parsedYAMLConfig) {}, func(err error) {
+	stop, err := watchConfigFiles(root, parsed, func(*parsedYAMLConfig) error { return nil }, func(err error) {
 		select {
 		case watcherErrors <- err:
 		default:
 		}
 	}, configWatchOptions{
 		inspect: func() bool { return true }, coordinate: editor.generation.coordinate, watchStatus: editor.watching.Store,
-		consume: func(observed *parsedYAMLConfig) bool {
-			consumed := editor.observe(observed)
-			if consumed {
+		consume: func(observed *parsedYAMLConfig) (configWatchConsumption, *parsedYAMLConfig) {
+			consumed, source := editor.observe(observed)
+			if consumed == configWatchPublished {
 				select {
 				case acknowledged <- struct{}{}:
 				default:
 				}
 			}
-			return consumed
+			return consumed, source
 		},
 	})
 	if err != nil {

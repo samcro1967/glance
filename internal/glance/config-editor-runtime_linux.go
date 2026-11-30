@@ -5,7 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -31,13 +33,24 @@ func openConfigEditorRecovery(path string, c *config) (*configEditRecovery, erro
 	}
 	dir := filepath.Dir(root)
 	protected := []string{dir, c.Server.AssetsPath, c.Server.PersonalState.Path}
-	return openConfigEditRecovery(c.Server.ConfigInspector.Editor.Recovery, protected...)
+	recovery, err := openConfigEditRecovery(c.Server.ConfigInspector.Editor.Recovery, protected...)
+	if err != nil {
+		return nil, err
+	}
+	if err := recovery.bindWitness(root); err != nil {
+		// Ordinary read-only/symlinked configuration may still start and
+		// reload. An observed witness, however, needs rooted verification.
+		if present, probeErr := configEditWitnessPresent(root); present || probeErr != nil {
+			recovery.close()
+			return nil, errConfigEditUncertain
+		}
+	}
+	return recovery, nil
 }
 
 func (editor *configEditor) initialize(active *application) {
 	editor.initialized = false
-	if editor.blocked || !active.Config.Server.ConfigInspector.Editor.Enabled ||
-		active.Config.Server.Proxied && len(active.trustedProxyPrefixes) == 0 {
+	if !editor.canInitialize(active) {
 		return
 	}
 	recovery, err := editor.openRecovery(active)
@@ -45,6 +58,19 @@ func (editor *configEditor) initialize(active *application) {
 		return
 	}
 	defer recovery.close()
+	editor.initializeFromRecovery(active, recovery)
+}
+
+func (editor *configEditor) canInitialize(active *application) bool {
+	return !editor.blocked && active.Config.Server.ConfigInspector.Editor.Enabled &&
+		(!active.Config.Server.Proxied || len(active.trustedProxyPrefixes) != 0)
+}
+
+func (editor *configEditor) initializeFromRecovery(active *application, recovery *configEditRecovery) {
+	editor.initialized = false
+	if recovery == nil || !editor.canInitialize(active) {
+		return
+	}
 	record, err := recovery.read(configEditPending)
 	if err != nil || recovery.checkShadow() != nil {
 		editor.blocked = true
@@ -56,6 +82,121 @@ func (editor *configEditor) initialize(active *application) {
 	}
 	_, err = recovery.read(configEditPrevious)
 	editor.initialized = err == nil
+}
+
+type linuxConfigEditorReloadGuard struct {
+	editor       *configEditor
+	active       *config
+	recovery     *configEditRecovery
+	nextRecovery *configEditRecovery
+}
+
+// The runtime generation coordinator is already held. Every filesystem lock
+// acquisition is nonblocking, including an operator change to the lock path.
+func (editor *configEditor) guardReload(active *application) (configEditorReloadGuard, error) {
+	guard := &linuxConfigEditorReloadGuard{editor: editor, active: &active.Config}
+	if !active.Config.Server.ConfigInspector.Editor.Enabled {
+		if !configEditStartupEvidence(editor.path, &active.Config) {
+			return guard, nil
+		}
+		return nil, errConfigEditStartupRecovery
+	}
+	var err error
+	guard.recovery, err = editor.openRecovery(active)
+	if err != nil {
+		return nil, err
+	}
+	if !configEditReloadEvidenceClean(guard.recovery) {
+		guard.close()
+		return nil, errConfigEditStartupRecovery
+	}
+	return guard, nil
+}
+
+func configEditReloadEvidenceClean(recovery *configEditRecovery) bool {
+	record, err := recovery.read(configEditPending)
+	return err == nil && record == nil && recovery.checkShadow() == nil && recovery.current()
+}
+
+func (guard *linuxConfigEditorReloadGuard) check(candidate *config, observed *parsedYAMLConfig) error {
+	settings := candidate.Server.ConfigInspector.Editor
+	if !settings.Enabled {
+		return nil
+	}
+	if guard.recovery != nil && settings.Recovery == guard.active.Server.ConfigInspector.Editor.Recovery {
+		// Re-check the protected path relationship for the next generation.
+		if !configEditorRecoveryOutside(guard.editor.path, candidate) {
+			return errConfigEditFilesystem
+		}
+		return nil
+	}
+	var err error
+	guard.nextRecovery, err = openConfigEditorRecovery(guard.editor.path, candidate)
+	if err != nil {
+		return err
+	}
+	if !configEditReloadEvidenceClean(guard.nextRecovery) {
+		return errConfigEditStartupRecovery
+	}
+	// Enabling editing or changing its lock path requires proving that the
+	// observed source is the same image after acquiring the new lock.
+	fresh, err := parseYAMLIncludesWithSources(guard.editor.path)
+	if err != nil || !bytes.Equal(observed.Contents, fresh.Contents) || !slices.Equal(observed.Sources, fresh.Sources) {
+		return errConfigEditConflict
+	}
+	_, verified, err := compileRuntimeConfig(guard.editor.path, fresh)
+	if err != nil || verified.editSemanticDigest != candidate.editSemanticDigest {
+		return errConfigEditConflict
+	}
+	return nil
+}
+
+func (guard *linuxConfigEditorReloadGuard) current() bool {
+	return (guard.recovery == nil || configEditReloadEvidenceClean(guard.recovery)) &&
+		(guard.nextRecovery == nil || configEditReloadEvidenceClean(guard.nextRecovery)) &&
+		!configEditStartupEvidence(guard.editor.path, nil)
+}
+
+func (guard *linuxConfigEditorReloadGuard) initialize(active *application) {
+	recovery := guard.recovery
+	if guard.nextRecovery != nil {
+		recovery = guard.nextRecovery
+	}
+	guard.editor.initializeFromRecovery(active, recovery)
+}
+
+func (guard *linuxConfigEditorReloadGuard) close() {
+	if guard.nextRecovery != nil {
+		guard.nextRecovery.close()
+	}
+	if guard.recovery != nil {
+		guard.recovery.close()
+	}
+}
+
+func configEditorRecoveryOutside(path string, c *config) bool {
+	root, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	return configEditRecoveryOutside(c.Server.ConfigInspector.Editor.Recovery,
+		filepath.Dir(root), c.Server.AssetsPath, c.Server.PersonalState.Path)
+}
+
+func configEditStartupEvidence(path string, configuration *config) bool {
+	present, err := configEditWitnessPresent(path)
+	if present || err != nil {
+		return true
+	}
+	if configuration != nil && filepath.IsAbs(configuration.Server.ConfigInspector.Editor.Recovery) {
+		for _, name := range []string{configEditPending, configEditShadow} {
+			_, err := os.Lstat(filepath.Join(configuration.Server.ConfigInspector.Editor.Recovery, name))
+			if !errors.Is(err, os.ErrNotExist) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (editor *configEditor) reconcile(active *application, recovery *configEditRecovery) bool {
@@ -107,6 +248,9 @@ func (editor *configEditor) commit(active *application, request *http.Request, c
 	defer recovery.close()
 	if request.Context().Err() != nil {
 		return http.StatusRequestTimeout, status
+	}
+	if !configEditReloadEvidenceClean(recovery) {
+		return http.StatusServiceUnavailable, status
 	}
 	if !candidate.hasChanges() {
 		if !candidate.inputs.sourcesCurrent(configEditSource{}) {
@@ -175,7 +319,14 @@ func (editor *configEditor) commit(active *application, request *http.Request, c
 		return http.StatusServiceUnavailable, status
 	}
 
-	previous, err := generation.publish(editor.server, prepared)
+	// No runtime is published after any loss or change of pending evidence.
+	var previous *applicationRuntime
+	pending, pendingErr := recovery.read(configEditPending)
+	if pendingErr != nil || pending == nil || !sameConfigEditRecord(pending, record) || !recovery.current() || !candidate.sourcesPersisted() {
+		err = errConfigEditUncertain
+	} else {
+		previous, err = generation.publish(editor.server, prepared)
+	}
 	if err != nil {
 		editor.blocked, editor.holdObservation, editor.persistedDigest = true, true, nextState.digest
 		if len(candidate.changes) != 0 {
@@ -187,6 +338,7 @@ func (editor *configEditor) commit(active *application, request *http.Request, c
 	editor.published = func(observed *parsedYAMLConfig) bool {
 		return nextState.digest == configEditorSourceDigest(observed) && candidate.sourcesPersisted()
 	}
+	editor.publishedSource = candidate.compiled.source
 	now := time.Now()
 	if next.configDiagnostics != nil {
 		next.configDiagnostics.recordReloadAttempt(now)
@@ -208,22 +360,32 @@ func (editor *configEditor) commit(active *application, request *http.Request, c
 // YAML. Nothing is written until BOTH complete images pass the existing
 // canonical compiler and all changed names/identities/bytes are verified.
 func recoverConfigEditStartup(path string, parsed *parsedYAMLConfig, configuration *config) (*parsedYAMLConfig, *config, error, bool) {
-	if configuration != nil && !configuration.Server.ConfigInspector.Editor.Enabled {
+	evidence := configEditStartupEvidence(path, configuration)
+	if configuration != nil && !configuration.Server.ConfigInspector.Editor.Enabled && !evidence {
+		return nil, nil, nil, false
+	}
+	fail := func() (*parsedYAMLConfig, *config, error, bool) {
+		return nil, nil, errConfigEditStartupRecovery, true
+	}
+	unprovenPolicy := func() (*parsedYAMLConfig, *config, error, bool) {
+		if evidence {
+			return fail()
+		}
 		return nil, nil, nil, false
 	}
 	if parsed == nil || configuration == nil && !bytes.Contains(parsed.Contents, []byte("config-inspector")) {
-		return nil, nil, nil, false
+		return unprovenPolicy()
 	}
 	// On invalid startup the editor policy still belongs to the operator's
 	// configuration, not to an HTTP request. Decode only the needed settings.
 	if configuration == nil {
 		document, err := readConfigEditDocument(path)
 		if err != nil {
-			return nil, nil, nil, false
+			return unprovenPolicy()
 		}
 		inputs, err := freezeConfigEditInputs(document)
 		if err != nil {
-			return nil, nil, nil, false
+			return unprovenPolicy()
 		}
 		expanded, err := expandConfigVariables(document.parsed, configVariableReads{
 			maxExpandedBytes: configInspectorMaxYAMLBytes,
@@ -237,7 +399,7 @@ func recoverConfigEditStartup(path string, parsed *parsedYAMLConfig, configurati
 			},
 		})
 		if err != nil {
-			return nil, nil, nil, false
+			return unprovenPolicy()
 		}
 		var policy struct {
 			Server struct {
@@ -251,17 +413,16 @@ func recoverConfigEditStartup(path string, parsed *parsedYAMLConfig, configurati
 				} `yaml:"personal-state"`
 			} `yaml:"server"`
 		}
-		if yaml.Unmarshal(expanded.Contents, &policy) != nil || !policy.Server.ConfigInspector.Enabled || !policy.Server.ConfigInspector.Editor.Enabled || policy.Server.ConfigInspector.Editor.Coordination != "cooperative" {
-			return nil, nil, nil, false
+		if yaml.Unmarshal(expanded.Contents, &policy) != nil ||
+			!evidence && (!policy.Server.ConfigInspector.Enabled || !policy.Server.ConfigInspector.Editor.Enabled) ||
+			policy.Server.ConfigInspector.Editor.Coordination != "cooperative" {
+			return unprovenPolicy()
 		}
 		configuration = &config{}
 		configuration.Server.ConfigInspector.Enabled = true
 		configuration.Server.ConfigInspector.Editor = policy.Server.ConfigInspector.Editor
 		configuration.Server.AssetsPath = policy.Server.AssetsPath
 		configuration.Server.PersonalState.Path = policy.Server.PersonalState.Path
-	}
-	fail := func() (*parsedYAMLConfig, *config, error, bool) {
-		return nil, nil, errConfigEditStartupRecovery, true
 	}
 	recovery, err := openConfigEditorRecovery(path, configuration)
 	if err != nil {
@@ -275,7 +436,7 @@ func recoverConfigEditStartup(path string, parsed *parsedYAMLConfig, configurati
 	if err != nil || recovery.checkShadow() != nil || !recovery.current() {
 		return fail()
 	}
-	if record == nil || !record.batch() {
+	if record == nil {
 		// The first startup read happened before acquiring the lock. A
 		// cooperating writer may have completed its batch in the meantime.
 		fresh, err := parseYAMLIncludesWithSources(path)
@@ -296,6 +457,16 @@ func recoverConfigEditStartup(path string, parsed *parsedYAMLConfig, configurati
 	inputs, err := freezeConfigEditInputs(document)
 	if err != nil {
 		return fail()
+	}
+	if !record.batch() {
+		compiled, err := inputs.compile("", nil)
+		if err != nil || compiled.config.Server.ConfigInspector.Editor.Recovery != configuration.Server.ConfigInspector.Editor.Recovery {
+			return fail()
+		}
+		if _, err := recovery.reconcile(inputs); err != nil {
+			return fail()
+		}
+		return compiled.source, compiled.config, nil, true
 	}
 	outcome, err := recovery.reconcileBatchImages(inputs, record, true)
 	if err != nil {

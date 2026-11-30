@@ -902,8 +902,8 @@ Open **Edit config** from a dashboard page. Use **Configuration** to select
 **Global** or a dashboard by name. Selecting a dashboard makes its **Page**
 picker available. The configuration tree contains the selected page and its
 widgets, including page-owned status bars, or the global configuration areas.
-On a narrow screen, selecting an item opens **Settings**. Use **Configuration
-tree** to return to the hierarchy.
+On a narrow screen, selecting an item opens **Settings**. Use **Structure**
+to return to the configuration tree.
 
 The settings form shows configured properties and contextual actions for the
 selected item. **Show all settings** reveals additional eligible defaults and
@@ -917,8 +917,8 @@ unavailable for an authorized writer. Controls follow the property type.
 staged changes and asks for confirmation when an operation removes an item or
 affects multiple dashboards. **Apply changes** submits the reviewed edits.
 You can stage up to 16 ordinary edits across at most eight verified source
-files in one Apply. Review lists the affected sources by their safe source
-numbers. Switching configuration areas keeps that draft available. Use **Discard** to clear it. After a conflict, review the refreshed
+files in one Apply. Review groups changes under verified relative filenames,
+with a generic source label when a filename cannot be shown. Switching configuration areas keeps that draft available. Use **Discard** to clear it. After a conflict, review the refreshed
 configuration before staging again. If the Apply response is interrupted,
 use **Check apply status** to retrieve its outcome.
 
@@ -1336,18 +1336,38 @@ assets. It must belong to the Glance process UID with mode `0700`. It holds a
 stable `transaction.lock`, at most one pending record, and one previously
 committed preimage. Recovery records have mode `0600` and can contain secrets.
 Keep the directory private. The browser API never serves recovery contents.
-Glance checks unresolved records against the current source at startup.
-Single-file version-1 records retain their existing evidence-only recovery.
+
+The editor also writes a small per-root transaction witness beside `glance.yml`
+on the configuration filesystem. Keep this directory writable by the Glance UID
+when using the editor, and persist it across container replacement. In Docker,
+use separate persistent configuration and private recovery mounts. Keep the
+configuration mount path and root filename stable while a transaction is pending.
+The witness is created only for a write. It has mode `0600` and records a scope
+identity and a fingerprint of the corresponding journal. It contains no YAML,
+credentials or private recovery paths. Names starting with `.glance-edit-witness-`
+are reserved and excluded from configuration includes and served assets. A clean
+installation needs no witness provisioning. Existing deployments without the
+editor retain ordinary startup when there is no unresolved evidence.
+
+Glance checks unresolved records against the current source at startup, even
+if editing has since been disabled. A witness without its corresponding journal
+prevents runtime activation. Single-file version-1 records are checked against
+the live source and its identity before activation.
 For multiple existing files, a version-2 record holds the complete bounded
 preimages, replacement digests and physical identities, and the before/after
 configuration digests. Glance stages and syncs every replacement before
-publishing the journal. A crash before journal publication cannot change live
-files, but may leave unreferenced stage names for operator cleanup. Each individual replacement exchanges two verified
+publishing and syncing the private journal. It then writes and syncs the witness
+and its directory before the first live rename or exchange. An interruption
+before that point cannot change live files, but can leave stages or incomplete
+evidence. Each individual batch replacement exchanges two verified
 names in the same directory and retains the original inode until the complete
-batch is durable. The generation coordinator prevents watcher activation of
-an intermediate configuration; only the fully persisted and verified candidate
-is published. This is not a filesystem-wide atomic rename: a noncooperating
-reader can observe a mixture of files.
+batch is durable. Once a complete image has been verified and synchronized,
+Glance removes the witness, syncs the configuration directory, then retires
+the journal and syncs the recovery directory. An interruption during this final
+cleanup can leave only the journal, which remains sufficient to verify the
+complete image. The in-process coordinator prevents the watcher from publishing
+an intermediate editor transaction. Other filesystem readers can still see
+intermediate names during a multi-file edit.
 
 A version-3 journal records the absent preimage of a new fragment. Glance
 installs the fragment with an atomic no-replace rename before changing its
@@ -1362,19 +1382,38 @@ application generation starts. A mixed
 image must reproduce both complete, canonically valid source graphs before
 rollback is allowed. A complete preimage or postimage can retire the pending
 record without rewriting YAML. If any live or retained image differs from the
-journal, recovery preserves the evidence instead of guessing. While running,
-an uncertain batch blocks editor writes and automatic configuration activation;
-restart recovery requires the original operator policy and accessible recovery
-directory. On Linux, an enabled editor requires usable recovery storage at
-startup. If Glance cannot open or verify it, startup serves the configuration
-recovery page until the storage can be verified. Restore the original recovery
-directory and its journal, including the configured mount and permissions.
-The browser never returns journal bytes.
+journal, recovery preserves the evidence. While running, unresolved recovery
+blocks editor writes and automatic activation. Restore the original recovery
+mount, journal, configuration mount and stage files, and keep the original
+settings long enough to resolve the transaction. On Linux, if storage or pending
+evidence cannot be verified, startup serves the configuration recovery page.
+Reconcile with the original journal or restore a separately verified complete
+configuration and its matching recovery state while Glance and writers are
+stopped. Do not delete the witness, pending record or stage files as a way to
+force startup. The browser never returns journal bytes.
+
+For an upgrade, verify that the previous deployment has no pending or uncertain
+transactions before replacing either mount. The first edit on the new version
+creates the witness. Keep both mounts in backups and take a quiescent snapshot
+with Glance and external writers stopped, or while the coordination lock is held
+and you have confirmed there is no pending transaction. Restore a consistent
+pair. A pending transaction relies on the exact verified files and metadata,
+including filesystem identities. A file copy that changes those identities
+can require operator reconciliation. Glance cannot detect a missing transaction
+when both independent evidence locations are lost, or when an older deployment
+lost a journal before witnesses were introduced. Keep verified configuration
+backups for those cases.
 
 Schedule manual changes outside browser Apply operations or have external
-tools take an exclusive advisory lock on the same `transaction.lock` for their
-update. Keep the lock file in place. A writer that ignores the lock can still
-change a pathname between its final check and rename.
+tools take an exclusive advisory `flock` on the same `transaction.lock` before
+editing any participating source. Keep the lock file in place and hold the lock
+until the complete update is ready. Glance leaves the last accepted generation
+active while the lock is held and retries with capped backoff. Releasing the lock
+is enough, even without another file event. The watcher reads, validates and
+publishes under the lock. A rejected final configuration keeps the previous
+accepted generation. This protects cooperating processes. Glance cannot infer
+the intended state of an external edit if the external writer exits after
+leaving a valid but incomplete update, or changes files without the lock.
 
 The JSON API lives under `/api/config-inspector/editor` and honors the configured
 base URL. A GET returns a short-lived edit revision, a CSRF token, and opaque
