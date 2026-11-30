@@ -142,7 +142,7 @@ func (a *application) acceptsConfigEditorRequest(r *http.Request, mutation bool)
 	}
 	if r.TLS == nil {
 		proto := r.Header.Values("X-Forwarded-Proto")
-		if len(a.trustedProxyPrefixes) == 0 || !a.requestIsFromTrustedProxy(r) ||
+		if !a.hasExplicitTrustedProxies() || !a.requestIsFromTrustedProxy(r) ||
 			len(proto) != 1 || proto[0] != "https" {
 			return false
 		}

@@ -2,6 +2,7 @@ package glance
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -101,8 +102,22 @@ func TestConfigEditorCooperativeRuntime(t *testing.T) {
 		t.Fatalf("runtime did not observe %q with rejected=%t:\n%s", label, rejected, data)
 		return configInspectorState{}
 	}
+	acquireRecovery := func() *configEditRecovery {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			recovery, err := openConfigEditRecovery(journal, dir)
+			if err == nil {
+				return recovery
+			}
+			if !errors.Is(err, errConfigEditConflict) || !time.Now().Before(deadline) {
+				t.Fatalf("acquiring cooperative recovery lock: %v", err)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
 	initial := waitFor("Original clock", false)
-	recovery := openTestConfigEditRecovery(t, journal, dir)
+	recovery := acquireRecovery()
 	defer recovery.close()
 	write(clock, strings.Replace(originalClock, "Original", "Intermediate", 1))
 	assertUnchanged := func() {
@@ -126,7 +141,7 @@ func TestConfigEditorCooperativeRuntime(t *testing.T) {
 	if final.RuntimeGeneration == initial.RuntimeGeneration || final.Revision == initial.Revision {
 		t.Fatal("the complete image did not activate in a new generation")
 	}
-	recovery = openTestConfigEditRecovery(t, journal, dir)
+	recovery = acquireRecovery()
 	defer recovery.close()
 	write(clock, "- invalid: [\n")
 	time.Sleep(850 * time.Millisecond)
@@ -139,7 +154,7 @@ func TestConfigEditorCooperativeRuntime(t *testing.T) {
 	if restored := waitFor("Final clock", false); restored.RuntimeGeneration != final.RuntimeGeneration {
 		t.Fatal("restoring the accepted bytes created a duplicate generation")
 	}
-	recovery = openTestConfigEditRecovery(t, journal, dir)
+	recovery = acquireRecovery()
 	defer recovery.close()
 	write(clock, strings.Replace(finalClock, "Final", "Shutdown", 1))
 	time.Sleep(850 * time.Millisecond)

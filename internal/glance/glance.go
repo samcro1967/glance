@@ -74,6 +74,7 @@ type application struct {
 	profilingDiagnostics       *profilingRuntimeDiagnostics
 	frontendDiagnostics        *frontendRuntimeDiagnostics
 	trustedProxyPrefixes       []netip.Prefix
+	trustedProxyDNS            *trustedProxyDNS
 	resourceProxy              *resourceProxy
 	preparedProxyRegistrations *preparedProxyRegistrations
 	widgetProviders            *widgetProviders
@@ -204,22 +205,8 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 		}
 	}
 
-	for _, trustedProxy := range config.Server.TrustedProxies {
-		trustedProxy = strings.TrimSpace(trustedProxy)
-
-		if prefix, err := netip.ParsePrefix(trustedProxy); err == nil {
-			app.trustedProxyPrefixes = append(app.trustedProxyPrefixes, prefix.Masked())
-			continue
-		}
-
-		addr, err := netip.ParseAddr(trustedProxy)
-		if err != nil {
-			return nil, fmt.Errorf("parsing trusted proxy %q: %w", trustedProxy, err)
-		}
-		app.trustedProxyPrefixes = append(
-			app.trustedProxyPrefixes,
-			netip.PrefixFrom(addr, addr.BitLen()),
-		)
+	if err := app.initializeTrustedProxies(config.Server.TrustedProxies); err != nil {
+		return nil, err
 	}
 
 	//
@@ -1090,7 +1077,7 @@ func (a *application) addressIsTrustedProxy(address netip.Addr) bool {
 			return true
 		}
 	}
-	return false
+	return a.trustedProxyDNS != nil && a.trustedProxyDNS.contains(address)
 }
 
 func (a *application) requestIsFromTrustedProxy(r *http.Request) bool {
@@ -1098,7 +1085,7 @@ func (a *application) requestIsFromTrustedProxy(r *http.Request) bool {
 		return false
 	}
 
-	if len(a.trustedProxyPrefixes) == 0 {
+	if !a.hasExplicitTrustedProxies() {
 		return true
 	}
 
@@ -1128,7 +1115,7 @@ func (a *application) addressOfRequest(r *http.Request) string {
 	}
 
 	forwarded := strings.Split(forwardedFor, ",")
-	if len(a.trustedProxyPrefixes) == 0 {
+	if !a.hasExplicitTrustedProxies() {
 		lastIP := strings.TrimSpace(forwarded[len(forwarded)-1])
 		if lastIP == "" {
 			return remoteAddr

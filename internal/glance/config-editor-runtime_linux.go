@@ -63,7 +63,7 @@ func (editor *configEditor) initialize(active *application) {
 
 func (editor *configEditor) canInitialize(active *application) bool {
 	return !editor.blocked && active.Config.Server.ConfigInspector.Editor.Enabled &&
-		(!active.Config.Server.Proxied || len(active.trustedProxyPrefixes) != 0)
+		(!active.Config.Server.Proxied || active.hasExplicitTrustedProxies())
 }
 
 func (editor *configEditor) initializeFromRecovery(active *application, recovery *configEditRecovery) {

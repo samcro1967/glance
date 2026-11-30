@@ -10,7 +10,6 @@ import (
 	"iter"
 	"log/slog"
 	"maps"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -2396,20 +2395,8 @@ func isConfigStateValidWithSources(
 		}
 
 		for _, trustedProxy := range config.Server.TrustedProxies {
-			trustedProxy = strings.TrimSpace(trustedProxy)
-			if trustedProxy == "" {
-				return diagnostic(rootLine, fmt.Errorf("server trusted-proxies contains an empty address"))
-			}
-
-			if strings.Contains(trustedProxy, "/") {
-				if _, err := netip.ParsePrefix(trustedProxy); err != nil {
-					return diagnostic(rootLine, fmt.Errorf("invalid trusted proxy %q: %w", trustedProxy, err))
-				}
-				continue
-			}
-
-			if _, err := netip.ParseAddr(trustedProxy); err != nil {
-				return diagnostic(rootLine, fmt.Errorf("invalid trusted proxy %q: %w", trustedProxy, err))
+			if _, _, err := parseTrustedProxy(trustedProxy); err != nil {
+				return diagnostic(rootLine, err)
 			}
 		}
 	}

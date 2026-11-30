@@ -637,7 +637,7 @@ server:
 
 When set to `true`, Glance can use `X-Forwarded-For` to determine the original client address. When `trusted-proxies` is configured, Glance walks the forwarded chain from the direct peer toward the client, skips only explicitly trusted proxy hops, and uses the first untrusted address. Legacy `proxied: true` configurations without `trusted-proxies` retain the historical rightmost-forwarded-address behavior, so the reverse proxy must continue to normalize the header safely.
 
-For additional protection against spoofed forwarding headers, configure `trusted-proxies` with the IP addresses or CIDR ranges of the reverse proxies that connect directly to Glance. When configured, forwarding headers from other peers are ignored.
+For additional protection against spoofed forwarding headers, configure `trusted-proxies` with the hostnames, IP addresses or CIDR ranges of the reverse proxies that connect directly to Glance. When configured, forwarding headers from other peers are ignored.
 
 ## Server
 Server configuration is done through a top level `server` property. Example:
@@ -695,9 +695,11 @@ Personal state is keyed by authenticated identity, widget type, and widget `id`;
 Set to `true` if you're using a reverse proxy in front of Glance. This will make Glance use the `X-Forwarded-*` headers to determine the original request details.
 
 #### `trusted-proxies`
-An optional list of IP addresses or CIDR ranges for reverse proxies that connect directly to Glance. When configured, Glance only trusts `X-Forwarded-*` headers when the direct peer matches one of these addresses or ranges. This prevents an untrusted client that can connect directly to Glance from spoofing forwarded request information.
+An optional list of hostnames, IP addresses or CIDR ranges for reverse proxies that connect directly to Glance. When configured, Glance only trusts `X-Forwarded-*` headers when the direct peer matches a configured address, range or resolved hostname. This prevents an untrusted client that can connect directly to Glance from spoofing forwarded request information.
 
-Individual IPv4 and IPv6 addresses and CIDR ranges are supported. This property requires `proxied` to be `true`. If omitted, `proxied: true` retains the existing behavior for backward compatibility.
+Individual IPv4 and IPv6 addresses, CIDR ranges, local hostnames, fully qualified domain names and Docker service names are supported. These may be mixed in the same list. This property requires `proxied` to be `true`. If omitted, `proxied: true` retains the existing behavior for backward compatibility.
+
+Hostnames use the system resolver, including Docker DNS. Results are cached for 15 seconds and refreshed on demand with a two-second resolution deadline. Address changes require no restart or reload. Expired answers are replaced, and failed or empty answers do not grant trust. Numeric addresses remain independent of DNS failures. Unresolved names never enable legacy unrestricted trust. Only configure names whose DNS resolution and ownership you trust. Cached addresses may remain trusted until expiration; hostname trust is not cryptographic authentication.
 
 #### `base-url`
 The base URL that Glance is hosted under. No need to specify this unless you're using a reverse proxy and are hosting Glance under a directory. If that's the case then you can set this value to `/glance` or whatever the directory is called. Note that the forward slash (`/`) in the beginning is required unless you specify the full domain and path.
@@ -890,13 +892,7 @@ Caddy or another TLS-terminating proxy, set `server.proxied`, explicitly list
 the proxy peer under `server.trusted-proxies`, and preserve the public Host and
 HTTPS scheme.
 
-On Docker, use a reserved Caddy address on a user-defined network and list
-that address in `server.trusted-proxies`. Caddy can continue to reach Glance
-by service name. Another option is a dedicated proxy-to-Glance network
-with a fixed CIDR, provided every member is trusted to assert forwarding
-headers. When Caddy reaches Glance over their Docker network, leave the
-backend port unpublished. Docker service names are for routing. Glance's proxy trust list
-accepts IP addresses and CIDRs.
+On Docker, configure the reverse proxy service name (for example, caddy) under server.trusted-proxies when Glance and the proxy share a network with trusted DNS resolution. A reserved proxy IP address or dedicated trusted network CIDR can also be used, provided every member is trusted to assert forwarding headers. Leave the backend port unpublished.
 
 Open **Edit config** from a dashboard page. Use **Configuration** to select
 **Global** or a dashboard by name. Selecting a dashboard makes its **Page**
