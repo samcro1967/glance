@@ -97,9 +97,13 @@ function gallery(output, revision) {
                     tag: el.localName, label: label(el),
                     width: Math.round(el.getBoundingClientRect().width), height: Math.round(el.getBoundingClientRect().height),
                 })),
+                clippedLabels: [...scope.querySelectorAll('button, summary, dt')].filter(el =>
+                    visible(el) && el.scrollWidth > el.clientWidth + 2 &&
+                    ['hidden', 'clip'].includes(getComputedStyle(el).overflowX))
+                    .map(el => ({ tag: el.localName, label: label(el) })),
                 unresolvedAriaReferences: [...scope.querySelectorAll('[aria-controls], [aria-labelledby], [aria-describedby]')]
                     .filter(visible).flatMap(el => ['aria-controls', 'aria-labelledby', 'aria-describedby']
-                        .flatMap(attr => (el.getAttribute(attr) || '').split(/\\s+/).filter(id => id && !document.getElementById(id))
+                        .flatMap(attr => (el.getAttribute(attr) || '').split(/\s+/).filter(id => id && !document.getElementById(id))
                             .map(id => ({ tag: el.localName, attribute: attr, id })))),
             };
         });

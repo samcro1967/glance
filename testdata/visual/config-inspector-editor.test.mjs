@@ -688,9 +688,87 @@ test('scope conflict clears the draft and refuses to use old handles', async t =
     scope = 'global'; await editor.navigate();
     assert.equal(editor.blocksRefresh(), false);
     assert.equal(find('apply').disabled, true);
-    assert.match(find('edit-status').textContent, /Staged changes were discarded/);
+    assert.match(find('edit-status').textContent, /draft could not be verified and was cleared/);
     assert.equal(input('page.0', 'center-vertically'), undefined);
 });
+
+test('transport failures pause cross-context editing and retain the draft until the server verifies it', async t => {
+    let scope = 'page:0:0';
+    const { editor, find, input, reloads } = component(t, [
+        () => scopedCapability('page:0:0', [rootField]),
+        () => { throw new TypeError('Network failure'); },
+        (url, request) => {
+            assert.match(url, /scope=page%3A0%3A0/);
+            assert.equal(request.headers['X-Glance-Config-Retain'], 'page-handle');
+            assert.equal(request.headers['X-Glance-Config-Base'], 'draft-revision');
+            return new Response('{}', { status: 503 });
+        },
+        (url, request) => {
+            assert.match(url, /scope=global/);
+            assert.equal(request.headers['X-Glance-Config-Retain'], 'page-handle');
+            assert.equal(request.headers['X-Glance-Config-Base'], 'draft-revision');
+            return scopedCapability('global', []);
+        },
+        (url, request) => {
+            assert.equal(url, '/editor/transactions');
+            assert.deepEqual(JSON.parse(request.body).operations, [{ handle: 'page-handle', value: true }]);
+            return new Response(JSON.stringify({ outcome: 'activated', revision: 'accepted' }));
+        },
+    ], () => scope);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const center = input('page.0', 'center-vertically');
+    center.checked = true;
+    center.dispatch('change');
+    scope = 'global';
+    await editor.navigate();
+    assert.equal(find('mode').textContent, 'Editing paused');
+    assert.equal(find('pending-count').textContent, '1 pending');
+    assert.equal(find('apply').hidden, true);
+    assert.equal(find('discard').hidden, false);
+    assert.equal(editor.blocksRefresh(), true);
+    assert.equal(input('page.0', 'center-vertically'), undefined);
+    find('apply').dispatch('click');
+    assert.ok(!find('review').open);
+    scope = 'page:0:0';
+    await editor.navigate();
+    await find('retry-controls').dispatch('click');
+    assert.equal(find('mode').textContent, 'Editing paused');
+    scope = 'global';
+    await editor.navigate();
+    await find('retry-controls').dispatch('click');
+    assert.match(find('edit-status').textContent, /Editing resumed/);
+    assert.equal(find('undo').disabled, true);
+    find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+    assert.equal(reloads[0].preserveRevision, 'accepted');
+    assert.equal(editor.blocksRefresh(), false);
+});
+
+for (const outcome of ['discard', 403, 409]) {
+    test('paused draft cannot Apply after ' + outcome, async t => {
+        let scope = 'page:0:0';
+        const { editor, find, input } = component(t, [
+            () => scopedCapability('page:0:0', [rootField]),
+            () => new Response('{}', { status: 503 }),
+            ...(typeof outcome === 'number' ? [() => new Response('{}', { status: outcome })] : []),
+        ], () => scope);
+        await editor.snapshot({ revision: 'snapshot', snapshot: view });
+        const center = input('page.0', 'center-vertically');
+        center.checked = true;
+        center.dispatch('change');
+        scope = 'global';
+        await editor.navigate();
+        if (outcome === 'discard') {
+            find('discard').dispatch('click');
+            find('discard-confirm').dispatch('click');
+        } else await find('retry-controls').dispatch('click');
+        assert.equal(find('pending-count').hidden, true);
+        assert.equal(find('apply').hidden, true);
+        assert.equal(editor.blocksRefresh(), false);
+        find('apply').dispatch('click');
+        assert.ok(!find('review').open);
+    });
+}
 
 test('global decoration collections and footer capacity retain distinct editor coordinates', () => {
     const snapshot = { ...view, global: [{ scope: 'decorations' }, { scope: 'footer-micro-widgets' }, { scope: 'footer-left' }] };

@@ -135,7 +135,9 @@ func (a *application) hasConfigWriterGrant(session authenticatedSession) bool {
 	return a.Config.Auth.ConfigInspectorWriters.matches(session)
 }
 
-func (a *application) acceptsConfigEditorRequest(r *http.Request, mutation bool) bool {
+// acceptsConfigEditorDestination verifies the HTTPS endpoint independently of
+// the fetch and origin checks that restrict access to editor APIs.
+func (a *application) acceptsConfigEditorDestination(r *http.Request) bool {
 	origin := a.Config.Server.ConfigInspector.Editor.Origin
 	if destination, ok := configEditorHTTPSOrigin("https://" + r.Host); !ok || destination != origin {
 		return false
@@ -153,6 +155,13 @@ func (a *application) acceptsConfigEditorRequest(r *http.Request, mutation bool)
 			}
 		}
 	}
+	return true
+}
+
+func (a *application) acceptsConfigEditorRequest(r *http.Request, mutation bool) bool {
+	if !a.acceptsConfigEditorDestination(r) {
+		return false
+	}
 	sites := r.Header.Values("Sec-Fetch-Site")
 	if len(sites) > 1 || len(sites) == 1 && sites[0] != "same-origin" && (mutation || sites[0] != "none") {
 		return false
@@ -165,5 +174,5 @@ func (a *application) acceptsConfigEditorRequest(r *http.Request, mutation bool)
 		return false
 	}
 	got, ok := configEditorHTTPSOrigin(origins[0])
-	return ok && got == origin
+	return ok && got == a.Config.Server.ConfigInspector.Editor.Origin
 }

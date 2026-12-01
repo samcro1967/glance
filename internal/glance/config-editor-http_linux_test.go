@@ -742,3 +742,138 @@ func TestConfigEditorReceiptCapacityAndReplay(t *testing.T) {
 		t.Fatal("expired receipts did not release capacity")
 	}
 }
+
+func TestConfigEditorOIDCCallbackDashboardEntry(t *testing.T) {
+	const nonce = "test-nonce"
+	const email = "writer@example.test"
+	login, provider, cleanup := newOIDCCallbackTestApplicationWithEmail(t, nonce, email)
+	defer cleanup()
+
+	editor, _, _ := configEditorHTTPFixture(t)
+	app := editor.generation.runtime.app
+	app.oidc = login.oidc
+	app.Config.Auth.OIDC = login.Config.Auth.OIDC
+	app.Config.Auth.ConfigInspector.OIDCUsers = []string{email}
+	app.Config.Auth.ConfigInspectorWriters.OIDCUsers = []string{email}
+	router := app.router()
+
+	const base = "https://editor.example"
+	callback := httptest.NewRequest(http.MethodGet, base+"/auth/oidc/callback?state=test-state&code=test-code", nil)
+	callback.Header.Set("Sec-Fetch-Site", "cross-site")
+	callback.AddCookie(oidcCallbackTestFlowCookie(t, app, "test-state", nonce))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, callback)
+	if response.Code != http.StatusSeeOther || provider.requests != 1 {
+		t.Fatalf("OIDC callback returned %d with %d token exchanges", response.Code, provider.requests)
+	}
+	var session *http.Cookie
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == AUTH_SESSION_COOKIE_NAME && cookie.Value != "" {
+			session = cookie
+		}
+	}
+	if session == nil {
+		t.Fatal("OIDC callback did not issue the authenticated session")
+	}
+
+	navigate := func(path, site string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, base+path, nil)
+		req.AddCookie(session)
+		req.Header.Set("Sec-Fetch-Site", site)
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		result := httptest.NewRecorder()
+		router.ServeHTTP(result, req)
+		return result
+	}
+
+	availability := configEditorTestRequest(router, http.MethodGet, configEditorPath+"/availability",
+		session.Value, "", "", "Sec-Fetch-Site", "same-origin")
+	var summary configEditorAvailability
+	if availability.Code != http.StatusOK || json.Unmarshal(availability.Body.Bytes(), &summary) != nil ||
+		summary.Writable == 0 || !summary.Expires.After(time.Now()) {
+		t.Fatalf("OIDC session did not get a writable availability summary: %d", availability.Code)
+	}
+	dashboard := navigate(response.Header().Get("Location"), "cross-site")
+	if dashboard.Code != http.StatusOK || strings.Count(dashboard.Body.String(), "data-check-config-editor") != 2 {
+		t.Errorf("cross-site OIDC dashboard returned %d with %d editor markers, want 200 with both menu markers",
+			dashboard.Code, strings.Count(dashboard.Body.String(), "data-check-config-editor"))
+	}
+	workspace := configInspectorPath + "/workspace?dashboard=0&page=0"
+	for _, site := range []string{"same-origin", "none"} {
+		rec := navigate(workspace, site)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "data-config-editor=") {
+			t.Errorf("%s workspace returned %d or omitted editor controls", site, rec.Code)
+		}
+	}
+	if rec := navigate(workspace, "cross-site"); rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site inspector workspace returned %d, want 403", rec.Code)
+	}
+	for _, endpoint := range []struct {
+		method, path string
+	}{
+		{http.MethodGet, configEditorPath + "/availability"},
+		{http.MethodGet, configEditorPath},
+		{http.MethodPost, configEditorPath + "/transactions"},
+		{http.MethodGet, configEditorPath + "/transactions/00000000-0000-4000-8000-000000000001"},
+	} {
+		rec := configEditorTestRequest(router, endpoint.method, endpoint.path, session.Value, "", "",
+			"Sec-Fetch-Site", "cross-site")
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("cross-site %s %s returned %d, want 403", endpoint.method, endpoint.path, rec.Code)
+		}
+	}
+}
+
+func TestConfigEditorDashboardEntryPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		name, user                   string
+		disabled, readOnlyFilesystem bool
+		inspector, editorProbe       bool
+		availability                 int
+	}{
+		{"writer", "writer", false, false, true, true, http.StatusOK},
+		{"reader", "reader", false, false, true, false, http.StatusForbidden},
+		{"authenticated without a grant", "second", false, false, false, false, http.StatusForbidden},
+		{"disabled editor", "writer", true, false, true, false, http.StatusNotFound},
+		{"read-only configuration", "writer", false, true, true, true, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			editor, root, _ := configEditorHTTPFixture(t)
+			app := editor.generation.runtime.app
+			app.Config.Auth.ConfigInspectorWriters.LocalUsers = []string{"writer"}
+			app.Config.Server.ConfigInspector.Editor.Enabled = !tc.disabled
+			if tc.readOnlyFilesystem {
+				if err := os.Chmod(root, 0444); err != nil {
+					t.Fatal(err)
+				}
+			}
+			handler := editor.server.handler
+			token := editorTestCookie(t, editor, tc.user, time.Now())
+			dashboard := configEditorTestRequest(handler, http.MethodGet, "/home", token, "", "",
+				"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document")
+			if dashboard.Code != http.StatusOK {
+				t.Fatalf("dashboard returned %d", dashboard.Code)
+			}
+			if got := strings.Contains(dashboard.Body.String(), ">Inspect config</a>"); got != tc.inspector {
+				t.Errorf("inspector visibility = %v, want %v", got, tc.inspector)
+			}
+			if got := strings.Contains(dashboard.Body.String(), "data-check-config-editor"); got != tc.editorProbe {
+				t.Errorf("editor probe visibility = %v, want %v", got, tc.editorProbe)
+			}
+			availability := configEditorTestRequest(handler, http.MethodGet, configEditorPath+"/availability", token, "", "",
+				"Sec-Fetch-Site", "same-origin")
+			if availability.Code != tc.availability {
+				t.Fatalf("availability returned %d, want %d", availability.Code, tc.availability)
+			}
+			if availability.Code == http.StatusOK {
+				var summary configEditorAvailability
+				if json.Unmarshal(availability.Body.Bytes(), &summary) != nil ||
+					(summary.Writable == 0) != tc.readOnlyFilesystem {
+					t.Errorf("availability returned %d writable fields", summary.Writable)
+				}
+			}
+		})
+	}
+}

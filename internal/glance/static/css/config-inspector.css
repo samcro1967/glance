@@ -1089,6 +1089,10 @@
     color: var(--editor-muted);
 }
 
+.inspector-main[data-config-editor] .inspector-card:is([aria-pressed="true"], :hover, :focus-visible) small {
+    color: var(--editor-ink);
+}
+
 .inspector-main[data-config-editor] .inspector-tree-search {
     padding: 0 var(--editor-pane-padding);
 }
@@ -1601,6 +1605,56 @@
     gap: 0.5rem;
 }
 .inspector-main[data-config-editor] .inspector-context-actions button { text-align: start; }
+.inspector-main[data-config-editor] .inspector-context-panel {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    inline-size: min(28rem, calc(100vw - 16px));
+    max-block-size: calc(100dvh - 16px);
+    padding: 0.9rem;
+    overflow: hidden;
+    border: 1px solid var(--editor-control-border);
+    border-radius: 0.65rem;
+    background: var(--editor-surface);
+    color: var(--editor-ink);
+    box-shadow: 0 0.6rem 1.8rem rgb(0 0 0 / 25%);
+}
+.inspector-context-panel:popover-open {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.inspector-context-panel .inspector-context-actions {
+    overflow: auto;
+    padding: 0.25rem;
+}
+.inspector-context-panel h2 {
+    margin-block-end: 0.45rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+.inspector-context-panel > button { margin-block-start: 0.6rem; justify-self: start; }
+.inspector-layout-disclosure {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+.inspector-main[data-config-editor] [data-column-focus] .inspector-layout-row,
+.inspector-main[data-config-editor] :is([data-layout-maximized], [data-column-focus]) .inspector-region[data-region] > .inspector-cards > .inspector-card-block > .inspector-layout-row {
+    inline-size: min(100%, 60rem);
+}
+.inspector-main[data-config-editor] [data-scalar-global] :is(.inspector-settings-group, .inspector-more-settings) {
+    max-inline-size: 78rem;
+}
+.inspector-main[data-config-editor] [data-layout-unavailable] #inspector-property-search {
+    max-inline-size: 42rem;
+}
+.inspector-main[data-config-editor] .inspector-collection-filter {
+    inline-size: min(100%, 36rem);
+    margin-block: 0.4rem;
+}
+.inspector-review-operations > li > button {
+    justify-self: start;
+}
 .inspector-main[data-config-editor] .inspector-destination-list {
     display: grid;
     gap: 0.9rem;

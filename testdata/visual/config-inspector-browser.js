@@ -265,6 +265,8 @@ async function measureScale(browser, viewport) {
         assert.deepEqual(requests.filter(request => !request.url.startsWith(base + '/') ||
             (['fetch', 'xhr', 'image'].includes(request.type) && request.url !== base + snapshot)), []);
         assert.deepEqual(errors, []);
+        const output = process.env.GLANCE_INSPECTOR_SCREENSHOTS;
+        if (output) await page.screenshot({ path: path.join(output, 'inspector-scale-' + viewport.width + '.png') });
         console.log(JSON.stringify({ viewport: viewport.width, ...initial, pageSwitchMs }));
     } finally {
         await context.close();

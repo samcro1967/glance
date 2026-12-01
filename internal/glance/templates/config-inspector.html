@@ -56,6 +56,8 @@
                     <h3 class="inspector-form-title" data-inspector-library-form-heading tabindex="-1" hidden></h3>
                     <label for="inspector-widget-search" data-inspector-library-search-label>Search widgets</label>
                     <input id="inspector-widget-search" type="search" autocomplete="off" data-inspector-library-search autofocus>
+                    <label for="inspector-widget-category" data-inspector-library-category-label hidden>Category</label>
+                    <select id="inspector-widget-category" data-inspector-library-category hidden></select>
                 </div>
                 <div class="inspector-library-list" data-inspector-library-list></div>
                 <div class="inspector-actions inspector-dialog-footer">
@@ -77,11 +79,12 @@
                     </div>
                 </form>
             </dialog>
-            <dialog class="inspector-dialog" aria-labelledby="inspector-item-actions-title" data-inspector-item-actions>
-                <header class="inspector-dialog-heading"><h2 id="inspector-item-actions-title" data-inspector-item-actions-title></h2></header>
-                <div class="inspector-dialog-body inspector-context-actions" data-inspector-item-actions-body></div>
-                <form method="dialog" class="inspector-actions inspector-dialog-footer"><button>Close</button></form>
-            </dialog>
+            <div id="inspector-item-actions" class="inspector-context-panel" popover="auto" role="group"
+                aria-labelledby="inspector-item-actions-title" data-inspector-item-actions>
+                <h2 id="inspector-item-actions-title" data-inspector-item-actions-title></h2>
+                <div class="inspector-context-actions" data-inspector-item-actions-body></div>
+                <button type="button" data-inspector-item-actions-close>Close</button>
+            </div>
             <dialog class="inspector-dialog" aria-labelledby="inspector-discard-title" data-inspector-discard-dialog>
                 <header class="inspector-dialog-heading"><h2 id="inspector-discard-title">Discard draft?</h2></header>
                 <p class="inspector-dialog-body">This clears the pending changes and draft history. The accepted configuration stays in place.</p>
@@ -131,15 +134,16 @@
                         <option value="balanced">Balanced</option>
                         <option value="structure">Wider structure</option>
                         <option value="layout">Wider layout</option>
-                        <option value="properties">Wider properties</option>
+                        <option value="properties">Wider {{ if .Editor }}settings{{ else }}properties{{ end }}</option>
                     </select>
                 </div>
                 {{ if .Editor }}
                 <div class="inspector-side-toggles" role="group" aria-label="Visible side panels">
                     <button type="button" data-inspector-side="structure" aria-label="Structure pane" aria-controls="inspector-structure-panel" aria-pressed="true">Structure</button>
-                    <button type="button" data-inspector-side="properties" aria-label="Properties pane" aria-controls="inspector-properties-panel" aria-pressed="true">Properties</button>
+                    <button type="button" data-inspector-side="properties" aria-label="Settings pane" aria-controls="inspector-properties-panel" aria-pressed="true">Settings</button>
                 </div>
-                <button class="inspector-maximize" type="button" data-inspector-maximize aria-controls="inspector-layout-panel" aria-pressed="false">Maximize layout</button>{{ end }}
+                <button class="inspector-maximize" type="button" data-inspector-maximize aria-controls="inspector-layout-panel" aria-pressed="false">Maximize layout</button>
+                <button type="button" data-inspector-show-settings aria-controls="inspector-properties-panel" hidden>Show settings</button>{{ end }}
             </nav>
             <div class="inspector-panel-switch" role="group" aria-label="Inspector panels">
                 <button type="button" aria-controls="inspector-structure-panel" aria-pressed="true" data-panel-target="structure">Structure</button>
@@ -187,6 +191,7 @@
                     <button type="button" data-inspector-redo>Redo</button>
                     <button type="button" data-inspector-discard>Discard</button>
                     <button type="button" data-inspector-apply>Review &amp; apply</button>
+                    <button type="button" data-inspector-retry-controls hidden>Retry editing</button>
                     <button type="button" data-inspector-check hidden>Check apply status</button>
                 </div>
             </div>

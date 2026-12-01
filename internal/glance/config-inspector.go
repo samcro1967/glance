@@ -220,7 +220,8 @@ func (a *application) configInspectorReturnURL(r *http.Request) string {
 }
 
 func (a *application) canOfferConfigEditor(r *http.Request, session authenticatedSession) bool {
-	return a.configEditor != nil && a.canWriteConfig(session) && a.acceptsConfigEditorRequest(r, false)
+	// The menu probe runs from the dashboard origin after navigation.
+	return a.configEditor != nil && a.canWriteConfig(session) && a.acceptsConfigEditorDestination(r)
 }
 
 func (a *application) handleConfigInspectorSnapshot(w http.ResponseWriter, r *http.Request) {

@@ -5,12 +5,13 @@ const includeFilename = /^[A-Za-z0-9][A-Za-z0-9_\-]{0,79}\.ya?ml$/;
 const recentWidgetPreference = 'glance.config-editor.recent-widget-types';
 
 const widgetCategories = [
-    ['Containers', /^(group|stack|split-column|status-bar)$/],
     ['Time and planning', /clock|calendar|ics-|timer|stopwatch|to-do|date|events/],
     ['Feeds and reading', /news|reddit|rss|lobsters|releases|videos|markdown|on-this-day|quote|wikipedia/],
     ['Tools and links', /search|bookmarks|link|calculator|converter|sudoku|minesweeper|trivia/],
     ['Monitoring and services', /monitor|api|docker|server|extension|stats|torrent|prometheus|traffic/],
+    ['Containers', /^(group|stack|split-column|status-bar)$/],
 ];
+const widgetCategory = value => widgetCategories.find(([, pattern]) => pattern.test(value))?.[0] ?? 'More widgets';
 
 function readRecentWidgets() {
     try {
@@ -215,7 +216,7 @@ function fieldKind(field) {
 }
 
 export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel, contextScope, describeSource, sharedDashboardLabels,
-    draftChanged, markDraftChanges, selectionMembers }) {
+    draftChanged, markDraftChanges, describeSelection, describeDestination }) {
     if (!endpoint) return {
         snapshot() {}, navigate() {}, reset() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
     };
@@ -226,6 +227,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     const pendingCount = find('pending-count');
     const apply = find('apply');
     const discard = find('discard');
+    const retryControls = find('retry-controls');
     const discardDialog = find('discard-dialog');
     const undo = find('undo');
     const redo = find('redo');
@@ -237,11 +239,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     const reviewConfirm = find('review-confirm');
     const library = find('library');
     const librarySearch = find('library-search');
+    const libraryCategory = find('library-category');
+    const libraryCategoryLabel = find('library-category-label');
     const libraryList = find('library-list');
     let capability, pending, blocked, busy, message, timer;
     let epoch = 0;
     let snapshotResult, loadedScope, desiredScope, scopeLoad;
     let loading = false;
+    let paused = false;
     let structuralChange;
     const fields = new Map();
     const fieldsByNode = new Map();
@@ -299,8 +304,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function update() {
-        const editable = capability && (fields.size || draft.size) && !blocked && !pending;
-        mode.textContent = loading ? 'Loading' : editable ? 'Editable' : 'Read only';
+        const editable = capability && (fields.size || draft.size) && !paused && !blocked && !pending;
+        mode.textContent = loading ? 'Loading' : paused ? 'Editing paused' : editable ? 'Editable' : 'Read only';
         mode.dataset.display = editable && !loading ? 'editable' : 'status';
         mode.dataset.editorScope = loading ? '' : loadedScope ?? '';
         pendingCount.hidden = !draft.size;
@@ -309,18 +314,22 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         limits.textContent = limits.hidden ? '' :
             'Editing options are incomplete because this configuration context reached an editor enumeration limit. Shown controls are available. Other controls may not have been checked.';
         bar.hidden = !loading && !draft.size && !future.length && !pending && !blocked && !message;
-        undo.disabled = !past.length || busy || loading || Boolean(blocked || pending);
-        redo.disabled = !future.length || busy || loading || Boolean(blocked || pending);
+        undo.disabled = !past.length || busy || loading || paused || Boolean(blocked || pending);
+        redo.disabled = !future.length || busy || loading || paused || Boolean(blocked || pending);
         if (draft.size) globalThis.addEventListener?.('beforeunload', protectDraft);
         else globalThis.removeEventListener?.('beforeunload', protectDraft);
-        apply.hidden = discard.hidden = !editable || !draft.size;
+        apply.hidden = !editable || !draft.size;
+        discard.hidden = !(editable || paused) || !draft.size;
+        retryControls.hidden = !paused;
+        retryControls.disabled = loading || busy;
         check.hidden = !pending || Boolean(blocked);
         apply.disabled = discard.disabled = loading || busy || !draft.size;
         check.disabled = Boolean(busy);
         refresh.disabled = loading || blocksRefresh();
         const stagedAction = isStructuralField(draft.values().next().value?.field);
         const files = draftFiles();
-        const controls = find('content').querySelectorAll('[data-editor-handle]');
+        const controls = [...find('content').querySelectorAll('[data-editor-handle]'),
+            ...find('item-actions').querySelectorAll('[data-editor-handle]')];
         for (const input of controls) {
             input.disabled = loading || busy || (files.size >= maxFiles && !files.has(input.dataset.editorFile)) ||
                 ((stagedAction || input.dataset.editorAction === 'true' || draft.size === maxOperations) &&
@@ -335,11 +344,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         }
         const staged = draft.values().next().value;
         const change = isStructuralField(staged?.field) ? staged : undefined;
-        if (change !== structuralChange) {
-            structuralChange = change;
-            draftChanged?.(change);
+        const visibleChange = paused ? undefined : change;
+        if (visibleChange !== structuralChange) {
+            structuralChange = visibleChange;
+            draftChanged?.(visibleChange);
         }
-        markDraftChanges?.(new Set([...draft.values()].map(item => item.key)));
+        markDraftChanges?.(new Set(paused ? [] : [...draft.values()].map(item => item.key)));
         const draftStatus = !staged ? (message ? '' : 'No staged changes.')
             : stagedAction ? staged.label + ' staged. Apply or discard it to make other edits.'
                 : draft.size === maxOperations ? draft.size + ' changes staged. Apply or discard to stage more.'
@@ -354,6 +364,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (includeDialog.open) includeDialog.close();
         if (destination.open) destination.close();
         libraryChoice = undefined;
+        paused = false;
         capability = loadedScope = undefined;
         fields.clear();
         fieldsByNode.clear();
@@ -378,13 +389,15 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     // Only the active context is displayed. Keep staged operations and their
     // exact opaque handles across navigation; serialize requests so an older
     // response cannot evict handles from a newer context on the server.
-    function navigate() {
+    function navigate(retry = false) {
         if (!contextScope || !snapshotResult || pending || blocked) return;
         desiredScope = contextScope();
         if (scopeLoad) return scopeLoad;
-        if (capability && loadedScope === desiredScope) return;
+        if (paused && !retry) return;
+        if (!paused && capability && loadedScope === desiredScope) return;
         // Only current draft handles are retained by the server during a scope
         // change. Do not restore history that could include evicted handles.
+        const historyUnavailable = Boolean(draft.size && (past.length || future.length));
         past.length = future.length = 0;
         const current = ++epoch;
         loading = true;
@@ -393,10 +406,15 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         render();
         update();
         scopeLoad = (async () => {
-            while (current === epoch && (!capability || loadedScope !== desiredScope)) {
+            while (current === epoch && (paused || !capability || loadedScope !== desiredScope)) {
                 const scope = desiredScope;
                 if (!await requestCapability(snapshotResult, current, scope) || current !== epoch) break;
                 loadedScope = scope;
+            }
+            if (current === epoch && !paused && draft.size && capability) {
+                const retained = retry ? 'Editing resumed. Review the retained draft before applying.' : historyUnavailable ?
+                    'Draft retained. Undo and Redo are scoped to this view. Remove individual changes in Review.' : '';
+                message = [retained, message].filter(Boolean).join(' ');
             }
         })().finally(() => {
             if (current !== epoch) return;
@@ -422,11 +440,16 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         }
     }
 
-    function capabilityFailure(text, scoped) {
+    function capabilityFailure(text, scoped, retryable = false) {
         if (scoped) {
             const staged = draft.size;
-            clearCapability();
-            if (staged) text += ' Staged changes were discarded; review and stage them again.';
+            if (retryable) {
+                paused = true;
+                if (staged) text += ' Your draft is retained. Retry editing or discard the draft.';
+            } else {
+                clearCapability();
+                if (staged) text += ' The draft could not be verified and was cleared. Review and stage the changes again.';
+            }
         }
         message = text;
         return false;
@@ -458,7 +481,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 case 422:
                     return capabilityFailure('Editing requires a configuration that passes strict validation.', scoped);
                 default:
-                    return capabilityFailure('Editing is unavailable. Check the deployment, recovery directory and latest configuration reload.', scoped);
+                    return capabilityFailure('Editing is unavailable. Retry editing or refresh the workspace.', scoped,
+                        response.status === 429 || response.status >= 500);
                 }
             }
             const data = await response.json();
@@ -471,6 +495,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 return capabilityFailure('Editing could not verify the current snapshot. Refresh the workspace.', scoped);
             }
             capability = data;
+            paused = false;
             fields.clear();
             fieldsByNode.clear();
             message = '';
@@ -505,18 +530,19 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             return true;
         } catch {
             if (current !== epoch) return false;
-            return capabilityFailure('Unable to load editing controls.', scoped);
+            return capabilityFailure('Unable to load editing controls.', scoped, true);
         }
     }
 
     function alternateFields(key) {
-        if (!capability || loading || blocked || pending) return [];
+        if (!capability || loading || paused || blocked || pending) return [];
         return fieldsByNode.get(key) ?? [];
     }
 
     function destinationBreadcrumb(option) {
         const range = /^(\d+) \| (.*)$/.exec(option);
-        const trail = (range?.[2] ?? option).replace(/^Page (\d+)(?= \/ )/, (placeholder, index) =>
+        const coordinate = range?.[2] ?? option;
+        const trail = coordinate.replace(/^Page (\d+)(?= \/ )/, (placeholder, index) =>
             snapshotResult?.snapshot?.pages[Number(index) - 1]?.label ?? placeholder);
         return range ? range[1] + ' widgets · ' + trail : trail;
     }
@@ -558,7 +584,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     function describeDestinationSelection(option) {
         const { field, key } = destinationChoice;
         const count = Number(/^(\d+) \| /.exec(option)?.[1]);
-        const members = count ? selectionMembers?.(key, count) ?? [] : [];
+        const info = describeSelection?.(key);
+        const members = count && info?.index >= 0 ? info.siblings.slice(info.index, info.index + count) : [];
         find('destination-selection').textContent = [
             members.join(', '), destinationBreadcrumb(option), field.optionAtBeginning?.[option] ? 'Beginning' : 'End',
         ].filter(Boolean).join(' · ');
@@ -566,7 +593,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
 
     function control(key, label, property, create, context, compact = false, dashboardLabel) {
         const field = fields.get(key + ':' + property);
-        if (!capability || loading || blocked || pending || !field) return undefined;
+        if (!capability || loading || paused || blocked || pending || !field) return undefined;
         const row = create(field.kind === 'template' ? 'div' : 'label', undefined, 'inspector-edit-field');
         const proposed = draft.get(field.handle);
         const value = proposed?.value ?? field.value;
@@ -578,7 +605,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const stage = change => {
             const sharedDashboards = field.optionSharedDashboards?.[change.value];
             const stagedField = sharedDashboards === undefined ? field : { ...field, sharedDashboards };
-            changeDraft(field.handle, { field: stagedField, key, label, context: context ?? selectionLabel?.(field), dashboardLabel, ...change });
+            const selection = isStructuralField(field) ? describeSelection?.(key, field) : undefined;
+            changeDraft(field.handle, { field: stagedField, key, label, context: context ?? selectionLabel?.(field), dashboardLabel, selection, ...change });
         };
         if (field.kind === 'move-column' && ['move-to-column', 'duplicate-widget-to', 'move-widgets-to'].includes(property)) {
             const copy = property === 'duplicate-widget-to';
@@ -657,6 +685,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     field.catalog === 'widget-defaults' ? label : field.catalog === 'micro' ? 'Micro-widget library' : 'Widget library';
                 searchLabel.textContent = field.catalog === 'widget-defaults' ? 'Find a widget type' : field.catalog === 'micro' ? 'Search micro-widgets' : 'Search widgets';
                 librarySearch.value = '';
+                configureCategories(field);
                 searchLabel.hidden = librarySearch.hidden = field.options.length === 1;
                 find('library-context').textContent = context ?? '';
                 find('library-context').hidden = !context;
@@ -718,8 +747,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 placeholder.value = '';
                 input.append(placeholder);
             }
+            const info = property === 'group-siblings' ? describeSelection?.(key) : undefined;
             for (const optionValue of field.options) {
-                const members = property === 'group-siblings' ? selectionMembers?.(key, Number(optionValue)) : undefined;
+                const members = info?.index >= 0 ? info.siblings.slice(info.index, info.index + Number(optionValue)) : undefined;
                 const caption = field.optionLabels?.[optionValue] ?? optionValue[0].toUpperCase() + optionValue.slice(1);
                 const option = create('option', members?.length ? caption + ' · ' + members.join(', ') : caption);
                 option.value = optionValue;
@@ -917,6 +947,20 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         find('library-form-heading').hidden = !active || Boolean(libraryChoice?.field.creationFields);
         find('library-back').hidden = !active || libraryChoice.field.options.length <= 1;
         find('library-submit').hidden = !active;
+        libraryCategory.hidden = libraryCategoryLabel.hidden = active || libraryCategory.childElementCount <= 1;
+    }
+
+    function configureCategories(field) {
+        const grouped = ['widget', 'micro'].includes(field.catalog);
+        const available = new Set(grouped ? field.options.map(widgetCategory) : []);
+        libraryCategory.replaceChildren(...['All categories', ...widgetCategories.map(([name]) => name), 'More widgets']
+            .filter(name => name === 'All categories' || available.has(name))
+            .map(name => {
+                const option = create('option', name);
+                option.value = name === 'All categories' ? '' : name;
+                return option;
+            }));
+        libraryCategory.value = '';
     }
 
     function populateLibrary() {
@@ -925,16 +969,22 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const filter = librarySearch.value.trim().toLowerCase();
         const { field } = libraryChoice;
         const grouped = field.catalog === 'widget' || field.catalog === 'micro';
-        const recent = grouped && !filter ? readRecentWidgets().filter(value => field.options.includes(value)) : [];
+        const category = libraryCategory.value;
+        const recent = grouped && !filter && !category ? readRecentWidgets().filter(value => field.options.includes(value)) : [];
         const categories = new Map();
-        const ordered = [...recent, ...field.options.filter(value => !recent.includes(value))];
+        const categoryOrder = widgetCategories.map(([name]) => name).concat('More widgets');
+        const available = field.options.filter(value => !recent.includes(value));
+        if (grouped) available.sort((left, right) => categoryOrder.indexOf(widgetCategory(left)) - categoryOrder.indexOf(widgetCategory(right)));
+        const ordered = [...recent, ...available];
+        const schema = new Map(snapshotResult?.snapshot?.schema?.filter(type => type.kind === field.catalog)
+            .map(type => [type.type, type.description]));
         for (const value of ordered) {
-            if (!value.replaceAll('-', ' ').includes(filter) && !value.includes(filter)) continue;
+            if (category && widgetCategory(value) !== category) continue;
+            const description = grouped && schema.get(value);
+            if (![value.replaceAll('-', ' '), value, description].some(text => text && text.toLowerCase().includes(filter))) continue;
             const title = value.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
             const item = create('button', title, 'inspector-library-item');
             item.type = 'button';
-            const description = grouped && snapshotResult?.snapshot?.schema?.find(type =>
-                type.kind === field.catalog && type.type === value)?.description;
             if (description) {
                 item.setAttribute('aria-label', title);
                 item.setAttribute('aria-description', description);
@@ -942,8 +992,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             }
             item.addEventListener('click', () => configureCreation(value));
             if (grouped) {
-                const title = recent.includes(value) ? 'Recently used' :
-                    widgetCategories.find(([, pattern]) => pattern.test(value))?.[0] ?? 'More widgets';
+                const title = recent.includes(value) ? 'Recently used' : widgetCategory(value);
                 if (!categories.has(title)) {
                     const section = create('section', undefined, 'inspector-library-category');
                     section.append(create('h3', title));
@@ -1275,24 +1324,86 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         return reviewScalar(value);
     }
 
+    function reviewStructure(field, value, selection) {
+        const action = field.property.split('.').at(-1);
+        const { trail = [], members = [], siblings = [], index = -1 } = selection ?? {};
+        const subject = trail.at(-1);
+        const location = trail.slice(0, -1).join(' / ');
+        const inLocation = location ? ' in ' + location : '';
+        if (['move-to-column', 'move-widgets-to', 'duplicate-widget-to'].includes(action)) {
+            const range = /^(\d+) \| (.*)$/.exec(value);
+            const count = range ? Number(range[1]) : 1;
+            const coordinate = (range?.[2] ?? value).replace(/ \/ Beginning$/, '');
+            const target = describeDestination?.(coordinate, field.page) ?? coordinate.replace(/^Page (\d+)(?= \/ )/, (placeholder, i) =>
+                snapshotResult?.snapshot?.pages[Number(i) - 1]?.label ?? placeholder);
+            const copied = action === 'duplicate-widget-to';
+            const selected = index < 0 ? [] : siblings.slice(index, index + count);
+            const remaining = siblings.filter((name, i) => copied || i < index || i >= index + count);
+            const subjectText = selected.length ? selected.join(', ') : count === 1 ? 'the selected widget' : count + ' consecutive widgets';
+            return [
+                (copied ? 'Copy ' : 'Move ') + subjectText + (location ? ' from ' + location : '') + ' to the ' +
+                    (field.optionAtBeginning?.[value] ? 'beginning' : 'end') + ' of ' + target + '.',
+                copied ? 'The original widgets stay in place.' : index >= 0 ?
+                    (remaining.length ? 'Remaining in the source, in order: ' + remaining.join(', ') + '.' : 'The source list will be empty.') : '',
+                /^Page \d+ \/ /.test(coordinate) ? 'The Layout preview shows one page at a time. Review both locations above.' : '',
+            ].filter(Boolean).join(' ');
+        }
+        if (action === 'group-siblings' && index >= 0) {
+            const count = Number(value);
+            const grouped = siblings.slice(index, index + count);
+            const remaining = siblings.filter((name, i) => i < index || i >= index + count);
+            return 'Create a group at ' + subject + '’s current position' + inLocation + '. Members, in order: ' + grouped.join(', ') + '.' +
+                (remaining.length ? ' Outside the group, in order: ' + remaining.join(', ') + '.' : '');
+        }
+        if (action === 'ungroup' && members.length) {
+            return 'Replace the group wrapper' + inLocation + ' with its members, in order: ' + members.join(', ') + '.';
+        }
+        if (['remove-widget', 'remove-item'].includes(action) && subject) {
+            const remaining = siblings.filter((name, i) => i !== index);
+            return 'Remove ' + subject + inLocation + '.' +
+                (members.length ? ' Its members are also removed: ' + members.join(', ') + '.' : '') +
+                (index >= 0 && remaining.length ? ' Remaining, in order: ' + remaining.join(', ') + '.' : '');
+        }
+        if (['duplicate-widget', 'duplicate-item'].includes(action) && subject) return 'Copy ' + subject + ' directly after the original' + inLocation + '.';
+        if (['move-up', 'move-down', 'move-column-left', 'move-column-right', 'move-page-up', 'move-page-down'].includes(action) && index >= 0) {
+            const earlier = action.endsWith('-up') || action.endsWith('-left');
+            const neighbor = siblings[index + (earlier ? -1 : 1)];
+            if (neighbor) return 'Place ' + subject + (earlier ? ' before ' : ' after ') + neighbor + inLocation + '.';
+        }
+        if (['append-widget', 'add-widget-after'].includes(action) && subject) {
+            return 'Add ' + reviewValue(value) + (action === 'add-widget-after' ?
+                ' directly after ' + subject + inLocation : ' at the end of ' + trail.join(' / ')) + '.';
+        }
+        if (['insert-column-before', 'insert-column-after', 'add-column'].includes(action) && subject) {
+            return 'Insert a ' + value + ' column ' + (action === 'add-column' ? 'after the existing columns on ' + subject :
+                (action === 'insert-column-before' ? 'before ' : 'after ') + subject + inLocation) + '.';
+        }
+        if (action === 'add-existing-page') {
+            const name = field.optionLabels?.[value];
+            if (name) return 'Reference ' + name + ' in this dashboard. The existing page definition is kept.';
+        }
+        if (field.kind === 'action') return trail.length ? 'Location · ' + trail.join(' / ') : '';
+        return reviewValue(value);
+    }
+
     function openReview() {
-        if (busy || loading || !capability || !draft.size || pending || review.open) return;
+        if (busy || loading || paused || !capability || Date.parse(capability.expires) <= Date.now() || !draft.size || pending || review.open) return;
         const list = find('review-list');
         list.replaceChildren();
         const impacts = [];
         const groups = new Map();
         const files = new Set();
-        for (const [handle, { field, label, context, dashboardLabel, value, reset }] of draft) {
+        for (const [handle, { field, label, context, dashboardLabel, selection, value, reset }] of draft) {
             const row = create('li');
-            row.append(create('strong', [context, label].filter(Boolean).join(' · ')));
+            const summaryLabel = field.property === 'duplicate-widget-to' ? 'Copy widget' : label;
+            row.append(create('strong', [context, summaryLabel].filter(Boolean).join(' · ')));
             const previous = field.state !== 'default' ? reviewValue(field.value)
                 : field.value == null || field.value === '' ? 'Not set' : 'Default (' + reviewValue(field.value) + ')';
             const description = reset ? (field.scope !== 'global' && field.property.startsWith('theme.') ? 'Use inherited value' : 'Use default')
-                : field.kind === 'action' ? 'Staged action'
                 : field.kind === 'template' ? 'Replace template content'
-                : isStructuralField(field) ? reviewValue(value)
+                : isStructuralField(field) ? reviewStructure(field, value, selection)
                 : previous + ' → ' + reviewValue(value);
-            row.append(create('span', description));
+            if (description) row.append(create('span', description));
             const remove = create('button', 'Remove from draft');
             remove.type = 'button';
             remove.setAttribute('aria-label', 'Remove ' + label + ' from draft');
@@ -1387,7 +1498,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     reviewSubmit.addEventListener('click', async () => {
-        if (busy || loading || !capability || !draft.size || pending || !review.open || (!reviewImpact.hidden && !reviewConfirm.checked)) return;
+        if (busy || loading || paused || !capability || Date.parse(capability.expires) <= Date.now() || !draft.size || pending || !review.open || (!reviewImpact.hidden && !reviewConfirm.checked)) return;
         const { revision, csrf } = capability;
         const changes = [...draft.values()];
         const shared = changes.some(({ field }) => field.sharedDashboards > 1 || field.affectedDashboards?.length || field.accessRuleMigration);
@@ -1415,9 +1526,11 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         }
     });
     apply.addEventListener('click', openReview);
+    retryControls.addEventListener('click', () => navigate(true));
     find('review-close').addEventListener('click', () => review.close());
     reviewConfirm.addEventListener('change', () => { reviewSubmit.disabled = !reviewConfirm.checked; });
     librarySearch.addEventListener('input', populateLibrary);
+    libraryCategory.addEventListener('change', populateLibrary);
     find('library-back').addEventListener('click', () => {
         showLibraryForm(false);
         find('library-search-label').hidden = librarySearch.hidden = false;
@@ -1461,5 +1574,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         update();
         focusSelection();
     });
-    return { snapshot, navigate, reset, control, alternateFields, blocksRefresh, enumerationIncomplete, update, isStaged: handle => draft.has(handle) };
+    return { snapshot, navigate, reset, control, alternateFields, blocksRefresh, enumerationIncomplete, update,
+        contextVerified: () => Boolean(capability && !loading && !paused && !blocked && !pending),
+        contextStatus: () => loading ? 'loading' : paused ? 'paused' : '',
+        isStaged: handle => draft.has(handle) };
 }

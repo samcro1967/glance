@@ -84,7 +84,7 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             await showLayout();
             if (!baseline) {
                 if (width < 1100) await pane('structure').click();
-                await page.getByRole('button', { name: 'Expand all', exact: true }).click();
+                await page.getByRole('group', { name: 'Tree controls' }).getByRole('button', { name: 'Expand all', exact: true }).click();
                 await showLayout();
                 // Open the busy column's other branches in YAML order, as in the operator recording.
                 for (const title of ['Meal planning and household notes', 'Family calendar and routines',
@@ -106,6 +106,26 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             if (!baseline) {
                 assert.equal(await longCard.locator('.inspector-card-title').evaluate(element =>
                     getComputedStyle(element).whiteSpace), previous ? 'nowrap' : 'normal');
+                if (!previous) {
+                    const contrast = await longCard.locator('small').evaluate(label => {
+                        const card = label.closest('button');
+                        const canvas = document.createElement('canvas').getContext('2d');
+                        const luminance = color => {
+                            canvas.clearRect(0, 0, 1, 1);
+                            canvas.fillStyle = color;
+                            canvas.fillRect(0, 0, 1, 1);
+                            const pixels = [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+                            return pixels.map(channel => channel / 255)
+                                .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+                                .reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
+                        };
+                        const text = luminance(getComputedStyle(label).color);
+                        const surface = luminance(getComputedStyle(card).backgroundColor);
+                        return (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05);
+                    });
+                    assert.ok(contrast >= 4.5, name + ' selected type contrast: ' + contrast);
+                    samples.selectedTypeContrast = Number(contrast.toFixed(2));
+                }
                 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
                 if (!previous && width >= 1100) {
                     const treeTitle = page.getByRole('treeitem', { name: longTitle + ', clock', exact: true }).locator('.inspector-tree-text');
@@ -158,7 +178,7 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             const settingsPanel = page.locator('#inspector-properties-panel');
             const visiblePanels = page.getByRole('group', { name: 'Visible side panels' });
             const structureToggle = visiblePanels.getByRole('button', { name: 'Structure pane', exact: true });
-            const propertiesToggle = visiblePanels.getByRole('button', { name: 'Properties pane', exact: true });
+            const propertiesToggle = visiblePanels.getByRole('button', { name: 'Settings pane', exact: true });
             const structureDivider = page.getByRole('separator', { name: 'Resize configuration tree' });
             const settingsDivider = page.getByRole('separator', { name: 'Resize settings' });
             await structureDivider.press('ArrowRight');
@@ -196,13 +216,13 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             assert.equal(await fs.readFile(fixture, 'utf8'), original);
             await propertiesToggle.click();
             await groupRow.getByRole('button', { name: 'Actions for Recipes and routines', exact: true }).click();
-            await page.getByRole('dialog', { name: 'Recipes and routines', exact: true }).getByRole('button', { name: 'Edit properties' }).click();
+            await page.getByRole('group', { name: 'Recipes and routines', exact: true }).getByRole('button', { name: 'Show settings' }).click();
             assert.equal(await settingsPanel.isVisible(), true);
             assert.equal(await page.locator('#inspector-selection').textContent(), 'Recipes and routines');
             assert.equal(await page.evaluate(() => document.activeElement.id), 'inspector-selection');
             for (const [label, id] of [['Recipes and routines', 'group-menu'], ['Column 1 · medium', 'column-menu']]) {
                 await layout.getByRole('button', { name: 'Actions for ' + label, exact: true }).click();
-                const menu = page.getByRole('dialog', { name: label, exact: true });
+                const menu = page.getByRole('group', { name: label, exact: true });
                 await capture(id);
                 await menu.getByRole('button', { name: 'Close', exact: true }).click();
             }
@@ -229,7 +249,7 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             await capture('split-members');
             await selectItem(page, 'Afternoon clock, clock', ['Hearth review', 'Column 1 · medium']);
             await layout.getByRole('button', { name: 'Actions for Afternoon clock', exact: true }).click();
-            const actionMenu = page.getByRole('dialog', { name: 'Afternoon clock', exact: true });
+            const actionMenu = page.getByRole('group', { name: 'Afternoon clock', exact: true });
             await actionMenu.getByRole('button', { name: 'Add to Timezones', exact: true }).waitFor();
             await capture('widget-menu');
             await actionMenu.getByRole('button', { name: 'Close', exact: true }).click();

@@ -3140,6 +3140,10 @@ config-editor-gallery:
 config-editor-ux-check:
 	@bash testdata/visual/run.sh config-editor-ux
 
+.PHONY: config-editor-refinement-check
+config-editor-refinement-check:
+	@bash testdata/visual/run.sh config-editor-refinement
+
 config-editor-docker-check:
 	@bash testdata/visual/config-editor-docker.sh
 

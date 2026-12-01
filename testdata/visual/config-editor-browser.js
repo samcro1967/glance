@@ -8,6 +8,7 @@ const https = require('node:https');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { stageNamedClock } = require('./config-editor-acceptance.js');
+const { recordWorkflow } = require('./config-editor-recording.js');
 
 const base = 'https://localhost:18443';
 const workspace = '/api/config-inspector/workspace';
@@ -52,6 +53,68 @@ async function signIn(context, username, origin = base, password = 'editor-fixtu
     });
     assert.equal(response.status(), 200);
     return response;
+}
+
+async function openDashboardFromAnotherSite(page) {
+    // Chromium assigns the fetch metadata from the initiating document.
+    const launcher = http.createServer((_, response) => {
+        response.writeHead(200, { 'Content-Type': 'text/html' });
+        response.end('<a href="' + base + '/">Open dashboard</a>');
+    });
+    await new Promise((resolve, reject) => {
+        launcher.once('error', reject);
+        launcher.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+        await page.goto('http://127.0.0.1:' + launcher.address().port);
+        const [navigation] = await Promise.all([
+            page.waitForResponse(response => response.url() === base + '/' && response.request().isNavigationRequest()),
+            page.getByRole('link', { name: 'Open dashboard' }).click(),
+        ]);
+        assert.equal(navigation.status(), 200);
+        const headers = await navigation.request().allHeaders();
+        assert.equal(headers['sec-fetch-site'], 'cross-site');
+        assert.equal(headers['sec-fetch-mode'], 'navigate');
+        assert.equal(headers['sec-fetch-dest'], 'document');
+    } finally {
+        launcher.closeAllConnections();
+        await new Promise(resolve => launcher.close(resolve));
+    }
+}
+
+function openDashboardMenu(page, mobile) {
+    return mobile
+        ? page.locator('.mobile-navigation label').filter({
+            has: page.locator('.mobile-navigation-page-links-input'),
+        }).tap()
+        : page.getByRole('button', { name: 'Switch dashboard', exact: true }).press('Enter');
+}
+
+async function dashboardEditorEntry(browser) {
+    for (const mobile of [false, true]) {
+        const context = await browser.newContext({
+            viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 },
+            hasTouch: mobile, ignoreHTTPSErrors: true,
+        });
+        try {
+            await signIn(context, 'fixture-writer');
+            const page = await context.newPage();
+            await openDashboardFromAnotherSite(page);
+            const editorLinks = page.locator('[data-check-config-editor]');
+            assert.equal(await editorLinks.count(), 2,
+                'Cross-site dashboard must offer the editor in both menus');
+            await editorLinks.filter({ hasText: /^Edit config$/ }).first().waitFor({ state: 'attached' });
+            await openDashboardMenu(page, mobile);
+            const menu = mobile ? page.locator('.mobile-navigation-actions')
+                : page.locator('.dashboard-switcher-menu').filter({ visible: true });
+            await menu.getByRole('link', { name: 'Edit config', exact: true }).click();
+            await page.waitForURL(url => url.origin === base && url.pathname === workspace);
+            await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
+            console.log('Cross-site dashboard opened the writable editor through the ' + (mobile ? 'mobile' : 'desktop') + ' menu.');
+        } finally {
+            await context.close();
+        }
+    }
 }
 
 async function selectItem(page, name, parents = []) {
@@ -132,17 +195,14 @@ async function writer(browser, directory, mobile) {
         }, { times: 1 });
         assert.equal((await page.goto(base)).status(), 200);
         const editorLinks = page.locator('[data-check-config-editor]');
+        assert.equal(await editorLinks.count(), 2);
         await editorLinks.filter({ hasText: /^Edit config$/ }).first().waitFor({ state: 'attached' });
         assert.ok((await editorLinks.allTextContents()).every(label => label === 'Edit config'));
         await page.clock.fastForward(6000);
         assert.ok((await editorLinks.allTextContents()).every(label => label === "Edit config"));
         const [refreshedCapability] = await Promise.all([
             page.waitForResponse(response => response.url() === availability),
-            mobile
-                ? page.locator(".mobile-navigation label").filter({
-                    has: page.locator(".mobile-navigation-page-links-input"),
-                }).tap()
-                : page.getByRole("button", { name: "Switch dashboard", exact: true }).press("Enter"),
+            openDashboardMenu(page, mobile),
         ]);
         assert.ok((await refreshedCapability.json()).writable > 0);
         if (mobile) {
@@ -155,7 +215,11 @@ async function writer(browser, directory, mobile) {
         }
         const menu = mobile ? page.locator('.mobile-navigation-actions')
             : page.locator('.dashboard-switcher-menu').filter({ visible: true });
-        assert.equal(await menu.getByRole('link', { name: 'Edit config', exact: true }).count(), 1);
+        const editConfig = menu.getByRole('link', { name: 'Edit config', exact: true });
+        assert.equal(await editConfig.count(), 1);
+        await editConfig.click();
+        await page.waitForURL(url => url.origin === base && url.pathname === workspace);
+        await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
         const returnPage = await context.newPage();
         try {
             assert.equal((await returnPage.goto(base + workspace + '?dashboard=1&page=1')).status(), 200);
@@ -164,7 +228,6 @@ async function writer(browser, directory, mobile) {
         } finally {
             await returnPage.close();
         }
-        assert.equal((await page.goto(base + workspace)).status(), 200);
         const center = page.getByRole('checkbox', { name: 'Center vertically', exact: true });
         const width = page.getByRole('combobox', { name: 'Width', exact: true });
         const hide = page.getByRole('checkbox', { name: 'Hide header', exact: true });
@@ -927,7 +990,7 @@ async function collectionWorkspace(browser, directory) {
                 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
                 const bounds = await review.boundingBox();
                 assert.ok(bounds?.y >= 0 && bounds.y + bounds.height <= 844);
-                await page.getByRole('button', { name: 'Back to configuration tree', exact: true }).click();
+                await page.getByRole('button', { name: 'Back to Structure', exact: true }).click();
                 assert.equal(await page.getByRole('tree', { name: 'Configuration structure' }).isVisible(), true);
                 await page.getByRole('button', { name: 'Discard', exact: true }).click();
                 await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
@@ -1840,10 +1903,18 @@ async function globalSettingsAndFiles(browser, directory) {
 
 async function exploreEditorGallery(browser, directory, evidence) {
     const creation = JSON.parse(await fs.readFile(path.join(directory, 'creation.json')));
+    const { editorFieldKey } = await import('../../internal/glance/static/js/config-inspector-editor.js');
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 980 } });
     try {
         await signIn(context, 'fixture-writer');
         const page = await context.newPage();
+        const responses = new Map();
+        page.on('response', response => {
+            if (isCapabilityResponse(response) && response.ok()) {
+                responses.set(new URL(response.url()).searchParams.get('scope'), response);
+            }
+        });
+        const projected = (await (await context.request.get(base + snapshot)).json()).snapshot;
         await page.goto(base + workspace + '?dashboard=global');
         const mode = page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ });
         await mode.waitFor();
@@ -1889,7 +1960,13 @@ async function exploreEditorGallery(browser, directory, evidence) {
                 await tree.locator('[data-tree-key="' + row.key + '"] > .inspector-tree-line .inspector-tree-label').click();
                 const more = settings.locator('.inspector-more-settings > summary').first();
                 if (await more.isVisible()) await more.click();
-                await evidence.capture(page, id, { walk: true, type, ...(registered ? { catalog } : {}) });
+                const scope = await mode.getAttribute('data-editor-scope');
+                const capability = await responses.get(scope)?.json();
+                const mounted = new Set(await page.locator('[data-editor-handle]').evaluateAll(controls =>
+                    controls.map(control => control.dataset.editorHandle)));
+                const controls = (capability?.fields ?? []).filter(field => editorFieldKey(field, projected)?.split(':')[0] === row.key)
+                    .map(({ property, kind, state, handle }) => ({ property, kind, state, mounted: mounted.has(handle) }));
+                await evidence.capture(page, id, { walk: true, type, ...(registered ? { catalog } : {}), controls });
             }
         };
         const capture = async (id, section, metadata) => {
@@ -2108,7 +2185,13 @@ async function main() {
             return await require('./config-editor-registry.js').run({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview });
         }
         if (process.argv.includes('--ux')) {
-            return await require('./config-editor-ux.js').run({ browser, directory, base, workspace, signIn, selectItem, screenshot, submitReview });
+            return await recordWorkflow(browser, 'workspace-and-keyboard', recorded =>
+                require('./config-editor-ux.js').run({ browser: recorded, directory, base, workspace, signIn, selectItem, screenshot, submitReview }));
+        }
+        if (process.argv.includes('--refinement')) {
+            return await recordWorkflow(browser, 'usability-and-draft-recovery', recorded =>
+                require('./config-editor-refinement.js').run({ browser: recorded, directory, base, workspace, signIn,
+                    selectItem, submitReview, isCapabilityResponse }));
         }
         if (process.argv.includes('--read-only')) {
             const context = await browser.newContext({ ignoreHTTPSErrors: true });
@@ -2116,12 +2199,12 @@ async function main() {
                 await signIn(context, 'fixture-writer');
                 const page = await context.newPage();
                 const dashboardCapability = page.waitForResponse(response => response.url() === base + '/api/config-inspector/editor/availability');
-                assert.equal((await page.goto(base)).status(), 200);
+                await openDashboardFromAnotherSite(page);
                 const dashboardReply = await dashboardCapability;
                 if (dashboardReply.ok()) assert.equal((await dashboardReply.json()).writable, 0);
                 else assert.equal(dashboardReply.status(), 503);
-                assert.ok((await page.locator('[data-check-config-editor]').allTextContents())
-                    .every(label => label === 'Inspect config'));
+                const editorLinks = await page.locator('[data-check-config-editor]').allTextContents();
+                assert.deepEqual(editorLinks, ['Inspect config', 'Inspect config']);
                 const capability = page.waitForResponse(response => isCapabilityResponse(response));
                 assert.equal((await page.goto(base + workspace)).status(), 200);
                 const reply = await capability;
@@ -2140,30 +2223,36 @@ async function main() {
             }
             return;
         }
+        await dashboardEditorEntry(browser);
+        if (process.argv.includes('--dashboard-entry')) return;
         const missingTypes = evidence ? await exploreEditorGallery(browser, directory, evidence) : undefined;
-        await responsiveWorkspace(browser, evidence);
-        await writer(browser, directory, false);
-        await writer(browser, directory, true);
-        await propertyLifecycle(browser, directory);
-        await pageOrder(browser, directory);
-        await microWidgetLifecycle(browser, directory);
-        await configurationStructure(browser, directory);
-        await collectionWorkspace(browser, directory);
-        await includeAndTemplateLifecycle(browser, directory);
-        await globalSettingsAndFiles(browser, directory);
-        await navigationAndContainerSettings(browser, directory);
-        await customAPISubrequestTimeout(browser, directory);
-        await mountpointDisplaySettings(browser, directory);
-        await sourceConditionedProperties(browser, directory);
-        await mountpointProfileSettings(browser, directory);
-        await widgetTransferLifecycle(browser, directory);
-        await providerProfileLifecycle(browser, directory);
-        await rootedFileProfileLifecycle(browser, directory);
+        await recordWorkflow(browser, 'responsive-navigation', recorded => responsiveWorkspace(recorded, evidence));
+        for (const [name, exercise, ...args] of [
+            ['draft-review-apply-desktop', writer, false],
+            ['draft-review-apply-phone', writer, true],
+            ['widget-creation-and-removal', propertyLifecycle],
+            ['dashboard-page-order', pageOrder],
+            ['footer-and-status-bar-phone', microWidgetLifecycle],
+            ['page-column-and-dashboard-management', configurationStructure],
+            ['bookmark-collection-settings', collectionWorkspace],
+            ['files-includes-and-templates', includeAndTemplateLifecycle],
+            ['global-theme-defaults-and-root-files', globalSettingsAndFiles],
+            ['shortcuts-and-nested-settings', navigationAndContainerSettings],
+            ['custom-api-subrequest-settings', customAPISubrequestTimeout],
+            ['mountpoint-display-settings', mountpointDisplaySettings],
+            ['monitor-and-extension-settings', sourceConditionedProperties],
+            ['mountpoint-profile-management', mountpointProfileSettings],
+            ['widget-move-and-copy', widgetTransferLifecycle],
+            ['approved-provider-profiles', providerProfileLifecycle],
+            ['rooted-file-profile', rootedFileProfileLifecycle],
+        ]) {
+            await recordWorkflow(browser, name, recorded => exercise(recorded, directory, ...args));
+        }
         const reader = await browser.newContext({ ignoreHTTPSErrors: true });
         try {
             await signIn(reader, 'fixture-reader');
             const page = await reader.newPage();
-            assert.equal((await page.goto(base)).status(), 200);
+            await openDashboardFromAnotherSite(page);
             assert.equal(await page.locator('[data-check-config-editor]').count(), 0);
             const readerLinks = await page.locator('a[href^="' + workspace + '?"]').allTextContents();
             assert.ok(readerLinks.length > 0 && readerLinks.every(label => label === 'Inspect config'));
@@ -2179,8 +2268,8 @@ async function main() {
             await reader.close();
         }
         console.log('Read-only inspector behavior passed.');
-        await stylesheetProfileLifecycle(browser, directory);
-        await accessRouteMigration(browser, directory);
+        await recordWorkflow(browser, 'approved-stylesheet-profile', recorded => stylesheetProfileLifecycle(recorded, directory));
+        await recordWorkflow(browser, 'page-route-with-access-migration', recorded => accessRouteMigration(recorded, directory));
         if (evidence) {
             await require('./config-editor-registry.js').captureProviderSettings(
                 { browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview }, missingTypes, evidence);

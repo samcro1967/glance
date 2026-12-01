@@ -406,6 +406,13 @@ as part of `make validate`. The full editor gallery and registry remain
 available through `make config-editor-gallery` and
 `make config-editor-registry-check`.
 
+Use `make config-editor-refinement-check` for draft recovery after interrupted
+capability requests, scoped Layout expansion, mobile Settings navigation and
+large Bookmark and Monitor collections. Set `GLANCE_EDITOR_MEASURE_ONLY=1`
+with that target to measure scoped transitions and disclosure on the synthetic
+800-clock fixture. Set `GLANCE_EDITOR_RECORDINGS` to an output directory to
+record the editor, Hearth or refinement browser checks with Playwright.
+
 `make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, and Lighthouse analysis for deeper engineering analysis. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
 
 `make lighthouse` can also be run independently against the deterministic test instance. It reports Lighthouse category scores and accessibility findings for engineering visibility, uses the maintained Chrome/test-instance infrastructure, and cleans up its temporary report and test runtime when complete.
