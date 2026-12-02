@@ -307,8 +307,11 @@ func TestConfigEditReordersCompleteNestedWidgetEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildConfigEditCandidate(document, []configEditOperation{{edit, true}}); !errors.Is(err, errConfigEditSource) {
-		t.Fatalf("cross-include entry reorder returned %v", err)
+	candidate, err = buildConfigEditCandidate(document, []configEditOperation{{edit, true}})
+	want := second + "- type: bookmarks\n  groups:\n    $include: groups.yml\n"
+	if err != nil || !candidate.graphEdit || len(candidate.changes) != 1 || string(candidate.changes[0].post) != want ||
+		!strings.HasSuffix(candidate.changes[0].source.path, "/widgets.yml") {
+		t.Fatalf("verified nested include reorder returned %v", err)
 	}
 }
 
@@ -460,7 +463,6 @@ func TestConfigEditDashboardManagementAndPageRename(t *testing.T) {
 		want   string
 	}{
 		{configEditRenameDashboard, []any{"item", "name", "Work"}, pages + defaultDashboard + "  \"Work\":\n    - home\n"},
-		{configEditCopyDashboard, "Work", source + "  \"Work\":\n    - home\n"},
 		{configEditDashboardUp, true, pages + "dashboards:\n" + operations + "  Default: [home] # keep\n"},
 		{configEditRenamePage, "Welcome",
 			strings.Replace(source, "name: Home # keep the name comment\n", "name: \"Welcome\" # keep the name comment\n    slug: \"home\"\n", 1)},
@@ -489,6 +491,9 @@ func TestConfigEditDashboardManagementAndPageRename(t *testing.T) {
 	document, err := readConfigEditDocument(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := buildConfigEditCandidate(document, []configEditOperation{{configEditSelector{scope: configEditDashboardScope, dashboard: "Operations", structure: "duplicate-dashboard"}, "Copy"}}); !errors.Is(err, errConfigEditOperations) {
+		t.Fatalf("retired dashboard duplication returned %v", err)
 	}
 	inputs, err := freezeConfigEditInputs(document)
 	if err != nil {

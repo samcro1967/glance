@@ -195,6 +195,11 @@ func (editor *configEditor) capability(active *application, actor, session [32]b
 	}
 	context.scope = scope
 	context.view.Scope = scope.name()
+	context.view.DashboardRemovalBlockedByAccess = false
+	if (scope.kind == "dashboard" || scope.kind == "page") && scope.dashboard >= 0 && scope.dashboard < len(active.dashboards) {
+		name := active.dashboards[scope.dashboard].Name
+		context.view.DashboardRemovalBlockedByAccess = name != "Default" && configEditDashboardAccessReferenced(&active.Config, name)
+	}
 	context.handles = handles
 	context.view.Fields = make([]configEditorField, 0, len(fields))
 	context.view.SourceProven = enumeration.sourceProven
@@ -365,6 +370,7 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 				}
 				token, field.Kind, field.Value = plan.token, "action", false
 				field.Sources = planSources(plan)
+				field.PreservesIncludes = plan.removesIncludes || slices.ContainsFunc(plan.extra, func(part configEditSequencePlan) bool { return part.removesIncludes })
 			} else if selector.structure == configEditProviderProfileAppend || selector.structure == configEditProviderProfileReplace {
 				field.OptionSources = make(map[string][]int)
 				for _, id := range selector.profileOptions {
@@ -520,6 +526,7 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 				}
 				token, field.Kind, field.Value = plan.token, "action", false
 				field.Sources = planSources(plan)
+				field.PreservesIncludes = plan.removesIncludes || slices.ContainsFunc(plan.extra, func(part configEditSequencePlan) bool { return part.removesIncludes })
 				field.CreateInclude = configEditCreationIncludeAction(selector.structure) && len(field.Sources) == 1
 				if len(field.Sources) == 0 {
 					continue
@@ -576,21 +583,12 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 					field.CreationFields = []configEditorCreationField{{Name: "slug", Kind: "page-route", Required: true}}
 					field.AccessRuleMigration = selector.privilege == configEditorAccessRoutePrivilege
 				case configEditCreatePage, configEditCopyPage, configEditCreateDashboard, configEditRenamePage,
-					configEditRenameDashboard, configEditCopyDashboard:
+					configEditRenameDashboard:
 					field.Kind, field.Value, field.Options = "add-widget", "", []string{"item"}
 					field.CreationFields = []configEditorCreationField{{Name: "name", Kind: "text", Required: true}}
 				case configEditAddColumn, configEditInsertColumnBefore, configEditInsertColumnAfter:
 					field.Kind, field.Value = "move-column", ""
 					field.Options = configEditColumnChoices(&baseline.config.Pages[selector.page])
-				case configEditGroupSiblings:
-					field.Kind, field.Value = "move-column", ""
-					for count := 2; count <= configEditGroupLimit; count++ {
-						size := strconv.Itoa(count)
-						if _, err := planConfigEditGrouping(document, baseline.config, tree, selector, size); err != nil {
-							break
-						}
-						field.Options = append(field.Options, size)
-					}
 				case configEditAttachPage:
 					field.Kind, field.Value = "move-column", ""
 					members, _ := baseline.config.Dashboards.Get(selector.dashboard)
@@ -673,7 +671,10 @@ func configEditorDashboardOrderSelectors(active *application, limit int, scope c
 			continue
 		}
 		for _, action := range []string{configEditAttachPage, configEditRemoveDashboard, configEditRenameDashboard,
-			configEditCopyDashboard, configEditDashboardUp, configEditDashboardDown} {
+			configEditDashboardUp, configEditDashboardDown} {
+			if dashboard.Name == "Default" && (action == configEditAttachPage || action == configEditRemoveDashboard) {
+				continue
+			}
 			result = append(result, configEditSelector{scope: configEditDashboardScope, dashboard: dashboard.Name, dashboardID: index,
 				property: action, structure: action})
 			if len(result) == limit {
@@ -682,11 +683,17 @@ func configEditorDashboardOrderSelectors(active *application, limit int, scope c
 		}
 		for _, page := range dashboard.Pages {
 			id, ok := pageIndex[page]
-			if !ok || !scope.includesPage(id) {
+			if !ok {
 				continue
 			}
-			for _, action := range []string{configEditPageUp, configEditPageDown, configEditDetachPage, configEditCreatePage,
-				configEditCopyPage, configEditCreateDashboard} {
+			// The dashboard's membership list is editable from its Settings.
+			// Include only these three structural selectors for other pages,
+			// not their properties, widgets or page-definition operations.
+			actions := []string{configEditPageUp, configEditPageDown, configEditDetachPage}
+			if scope.includesPage(id) {
+				actions = append(actions, configEditCreatePage, configEditCopyPage, configEditCreateDashboard)
+			}
+			for _, action := range actions {
 				result = append(result, configEditSelector{page: id, dashboard: dashboard.Name,
 					dashboardID: index, property: action, structure: action})
 				if len(result) == limit {
@@ -806,11 +813,8 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 			actions := []string{configEditMoveUp, configEditMoveDown, configEditDuplicate, configEditRemove, configEditAdd}
 			if scope.kind != "" {
 				actions = append(actions, configEditExtractInclude, configEditAttachInclude, configEditInlineInclude)
-				if child.scope == "" {
-					actions = append(actions, configEditGroupSiblings)
-					if widget.GetType() == "group" {
-						actions = append(actions, configEditUngroup)
-					}
+				if child.scope == "" && widget.GetType() == "group" {
+					actions = append(actions, configEditUngroup)
 				}
 			}
 			for _, action := range actions {

@@ -1,15 +1,46 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, localIconPreview, reviewScalar, settingsCollections, settingsGroups } from '../../internal/glance/static/js/config-inspector-editor.js';
+import { collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, localIconPreview, reviewScalar, settingsCollections, settingsGroups, stagedFormLabel, structuralPresentation } from '../../internal/glance/static/js/config-inspector-editor.js';
+
+test('structural titles share display metadata without modifying authoritative labels', () => {
+    const column = { kind: 'section', label: 'Column 3 · medium' };
+    assert.deepEqual(structuralPresentation(column), { title: 'Column 3', width: 'medium' });
+    assert.equal(column.label, 'Column 3 · medium');
+    const widget = (type, label = type) => ({ node: { kind: 'widget', type, label }, children: [] });
+    const children = [widget('monitor', 'Monitoring'), widget('bookmarks', 'Quick Links')];
+    assert.deepEqual(structuralPresentation(widget('group').node, children), {
+        title: 'Monitoring, Quick Links', count: 2, type: undefined,
+    });
+    assert.equal(structuralPresentation(widget('stack', 'Recipes').node, children).title, 'Recipes');
+    assert.equal(structuralPresentation(widget('group').node, [...children, widget('rss'), widget('clock')]).title, 'Monitoring, Quick Links +2');
+    const inherited = { ...widget('docker-containers').node, fields: [{ name: 'title', state: 'inherited', value: 'Television and movies' }] };
+    assert.equal(structuralPresentation(inherited).title, 'Television and movies');
+    assert.equal(structuralPresentation({ ...inherited, fields: [{ name: 'title', state: 'source ambiguous' }] }).title, 'Docker containers');
+    assert.equal(structuralPresentation(widget('docker-containers').node).title, 'Docker containers');
+    assert.equal(structuralPresentation(widget('rss').node).title, 'RSS');
+    assert.equal(structuralPresentation({ ...widget('rss').node, fields: [{ name: 'title', state: 'configured', value: 'rss' }] }).title, 'rss');
+    assert.equal(structuralPresentation(widget('custom-api', 'Custom Title').node).type, 'Custom API');
+    assert.equal(structuralPresentation({ kind: 'section', scope: 'page-theme', label: 'Page theme override' }).title, 'Page theme');
+});
 
 test('icon previews can use same-origin assets and Unicode without loading remote icons', () => {
     const endpoint = '/dashboard/api/config-inspector/editor';
     assert.deepEqual(localIconPreview('auto-invert /assets/clock.svg', endpoint), { src: '/dashboard/assets/clock.svg' });
+    assert.deepEqual(localIconPreview('/assets/clock.svg', '/dashboard/api/config-inspector/snapshot'), { src: '/dashboard/assets/clock.svg' });
     assert.deepEqual(localIconPreview('twemoji:1f552', endpoint), { text: '🕒' });
     for (const value of ['https://example.test/icon.svg', '//example.test/icon.svg', '/assets/../clock.svg',
         '/assets/%2e%2e/clock.svg', 'si:google', 'twemoji:110000', 'twemoji:d800']) {
         assert.equal(localIconPreview(value, endpoint), undefined);
     }
+});
+
+test('staged forms describe the requested operation without calling every change creation', () => {
+    for (const [property, label] of Object.entries({
+        'rename-page': 'Stage rename', 'rename-dashboard': 'Stage rename',
+        'change-page-route': 'Stage route change', 'add-page-include': 'Stage include',
+        'retarget-page-include': 'Stage target change', 'replace-provider-profile': 'Stage replacement',
+        'create-page-include': 'Stage creation', 'append-widget': 'Stage creation',
+    })) assert.equal(stagedFormLabel(property), label);
 });
 
 test('review distinguishes a blank override from omitted, zero and disabled', () => {
@@ -142,6 +173,21 @@ test('editor fields use stable page, region and nested widget coordinates', () =
     assert.equal(editorFieldKey({ ...nestedField, property: 'protected', kind: 'opaque' }, view), undefined);
 });
 
+test('retired grouping, dashboard duplication and forbidden Default actions never map to controls', () => {
+    const snapshot = { ...view, dashboards: [{ label: 'Default', pages: [0] }, { label: 'Office', pages: [0] }] };
+    const attach = { scope: 'dashboard-layout', dashboard: 0, property: 'add-existing-page', kind: 'move-column', value: '', options: ['0'] };
+    assert.equal(editorFieldKey(attach, snapshot), undefined);
+    assert.equal(editorFieldKey({ ...attach, dashboard: 1 }, snapshot), 'dashboard-tools.1:add-existing-page');
+    const remove = { ...attach, property: 'remove-dashboard', kind: 'action', value: false, options: undefined };
+    assert.equal(editorFieldKey(remove, snapshot), undefined);
+    for (const dashboard of [0, 1]) {
+        assert.equal(editorFieldKey({ ...attach, dashboard, property: 'duplicate-dashboard', kind: 'add-widget', options: ['item'] }, snapshot), undefined);
+    }
+    assert.equal(editorFieldKey({ ...remove, dashboard: 1 }, snapshot), 'dashboard-tools.1:remove-dashboard');
+    assert.equal(editorFieldKey({ ...nestedField, property: 'group-siblings', kind: 'move-column', value: '', options: ['2'] }, snapshot), undefined);
+    assert.equal(editorFieldKey({ ...nestedField, property: 'ungroup', kind: 'action', value: false }, snapshot), 'page.0.1.1.2:ungroup');
+});
+
 test('generic controls use capability kinds for configured and omitted values', async t => {
     const cases = [
         { property: 'toggle', kind: 'boolean', value: null, state: 'default', control: 'checkbox' },
@@ -175,6 +221,23 @@ test('generic controls use capability kinds for configured and omitted values', 
     assert.equal(input('page.0', 'link-url').value, 'https://example.org/guide');
     assert.equal(input('page.0', 'cache-cron').value, '@daily');
     assert.equal(input('page.0', 'background-image').value, '/assets/background.png');
+});
+
+test('one boolean control distinguishes omitted defaults from explicit on and off', async t => {
+    const fields = [
+        { property: 'default-off', value: false, state: 'default' },
+        { property: 'default-on', value: true, state: 'default' },
+        { property: 'explicit-off', value: false, state: 'configured' },
+        { property: 'explicit-on', value: true, state: 'configured' },
+    ].map(field => ({ ...rootField, ...field, handle: field.property }));
+    const { editor, input } = component(t, [() => capability('snapshot', fields)]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    for (const field of fields) {
+        const control = input('page.0', field.property);
+        assert.equal(control.type, 'checkbox');
+        assert.equal(control.checked, field.value);
+        assert.equal(control.indeterminate, field.state === 'default');
+    }
 });
 
 test('generated creation preserves explicit default values and omission', async t => {
@@ -611,6 +674,26 @@ function scopedCapability(scope, fields, enumeration = {}) {
     return new Response(JSON.stringify({ scope, revision: 'draft-revision', snapshotRevision: 'snapshot', csrf: 'csrf',
         expires: new Date(Date.now() + 60_000).toISOString(), fields, enumeration }));
 }
+
+test('dashboard removal explanations are bound to the loaded scope', async t => {
+    let scope = 'page:1:0';
+    const { editor } = component(t, [
+        async () => {
+            const data = await scopedCapability('page:1:0', [rootField]).json();
+            return new Response(JSON.stringify({ ...data, dashboardRemovalBlockedByAccess: true }));
+        },
+        () => scopedCapability('page:0:0', [rootField]),
+    ], () => scope);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    assert.equal(editor.dashboardRemovalBlockedByAccess(1), true);
+    assert.equal(editor.dashboardRemovalBlockedByAccess(0), false);
+    scope = 'page:0:0';
+    const loading = editor.navigate();
+    assert.equal(editor.dashboardRemovalBlockedByAccess(1), false);
+    await loading;
+    assert.equal(editor.dashboardRemovalBlockedByAccess(0), false);
+    assert.equal(editor.dashboardRemovalBlockedByAccess(1), false);
+});
 
 test('scoped navigation retains only staged handles and applies them from another context', async t => {
     let scope = 'page:0:0';

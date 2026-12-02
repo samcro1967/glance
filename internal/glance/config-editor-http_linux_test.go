@@ -195,6 +195,51 @@ func TestConfigEditorMenuAvailabilityAndWriterOnlyConfiguration(t *testing.T) {
 	}
 }
 
+// Sharing presentation must not give an inspector-only session access to
+// writable controls, capability handles, or the writer's valid transaction.
+func TestConfigEditorSharedWorkspacePermissions(t *testing.T) {
+	editor, root, original := configEditorHTTPFixture(t)
+	handler := editor.server.handler
+	now := time.Now()
+	writer := editorTestCookie(t, editor, "writer", now)
+	reader := editorTestCookie(t, editor, "reader", now)
+	workspace := configInspectorPath + "/workspace?dashboard=0&page=0"
+	for _, tc := range []struct {
+		token    string
+		writable bool
+	}{{writer, true}, {reader, false}} {
+		rec := configEditorTestRequest(handler, http.MethodGet, workspace, tc.token, "", "", "Sec-Fetch-Site", "same-origin")
+		html := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(html, "data-config-workspace") ||
+			!strings.Contains(html, "data-inspector-expand-tree") || !strings.Contains(html, "data-inspector-property-search") ||
+			!strings.Contains(html, "data-inspector-divider") || !strings.Contains(html, "data-inspector-side") {
+			t.Fatalf("shared workspace presentation unavailable: %d", rec.Code)
+		}
+		for _, marker := range []string{"data-config-editor=", "data-inspector-edit-bar", "data-inspector-review-submit", "data-inspector-dashboard-menu"} {
+			if strings.Contains(html, marker) != tc.writable {
+				t.Errorf("unexpected writable marker %s for writable=%v", marker, tc.writable)
+			}
+		}
+	}
+	if rec := configEditorTestRequest(handler, http.MethodGet, configInspectorPath+"/snapshot", reader, "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("read-only snapshot denied: %d", rec.Code)
+	}
+	for _, path := range []string{configEditorPath, configEditorPath + "/availability", configEditorPath + "/transactions/opaque-client-request-id"} {
+		if rec := configEditorTestRequest(handler, http.MethodGet, path, reader, "", ""); rec.Code != http.StatusForbidden {
+			t.Errorf("reader acquired editor data at %s: %d", path, rec.Code)
+		}
+	}
+	capability := requestTestEditorCapability(t, handler, writer)
+	field := requireTestEditorPageField(t, capability, 0, "center-vertically")
+	body := fmt.Sprintf(`{"requestId":"opaque-client-request-id","baseRevision":%q,"operations":[{"handle":%q,"value":true}]}`, capability.Revision, field.Handle)
+	if rec := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", reader, capability.CSRF, body); rec.Code != http.StatusForbidden {
+		t.Fatalf("read-only session submitted a valid writer transaction: %d", rec.Code)
+	}
+	if current, err := os.ReadFile(root); err != nil || string(current) != original {
+		t.Fatal("reader changed the configuration")
+	}
+}
+
 func TestConfigEditorHTTPPublishesOnceAndReplaysByOwner(t *testing.T) {
 	editor, root, source := configEditorHTTPFixture(t)
 	active := editor.generation.runtime.app
@@ -875,5 +920,225 @@ func TestConfigEditorDashboardEntryPermissions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestConfigEditorDashboardMembershipScope(t *testing.T) {
+	editor, root, source := configEditorHTTPFixtureWithContent(t, "pages:\n  - name: First\n    columns: [{size: full}]\n  - name: Second\n    columns: [{size: full}]\n  - name: Third\n    columns: [{size: full}]\ndashboards:\n  Default: [first, second]\n  Office: [third]\n")
+	writer := editorTestCookie(t, editor, "writer", time.Now())
+	capability := requestTestScopedCapability(t, editor.server.handler, writer, "page:0:0", "")
+	var move, detach, attach bool
+	var handle string
+	for _, field := range capability.Fields {
+		if field.Dashboard != nil && *field.Dashboard == 0 && field.Property == configEditAttachPage {
+			attach = true
+		}
+		if field.Page == 0 {
+			continue
+		}
+		if field.Page != 1 || field.Dashboard == nil || *field.Dashboard != 0 || !slices.Contains([]string{configEditPageUp, configEditPageDown, configEditDetachPage}, field.Property) {
+			t.Fatalf("unrelated page field in membership scope: %s", field.Property)
+		}
+		if field.Property == configEditPageUp {
+			move, handle = true, field.Handle
+		}
+		if field.Property == configEditDetachPage {
+			detach = true
+		}
+	}
+	if !move || !detach || attach {
+		t.Fatal("Default must retain membership ordering/removal, but not attachment")
+	}
+	body := fmt.Sprintf(`{"requestId":"membership-scope-reorder","baseRevision":%q,"operations":[{"handle":%q,"value":true}]}`, capability.Revision, handle)
+	response := configEditorTestRequest(editor.server.handler, http.MethodPost, configEditorPath+"/transactions", writer, capability.CSRF, body)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"outcome":"activated"`) {
+		t.Fatalf("membership reorder returned %d: %s", response.Code, response.Body.String())
+	}
+	contents, err := os.ReadFile(root)
+	if err != nil || string(contents) != strings.Replace(source, "[first, second]", "[second, first]", 1) {
+		t.Fatal("membership reorder changed unexpected bytes")
+	}
+}
+
+func TestConfigEditorStructuralMenuRestrictions(t *testing.T) {
+	const content = "pages:\n  - name: First\n    columns:\n      - size: full\n        widgets:\n          - type: clock\n          - type: clock\n          - type: group\n            widgets:\n              - type: clock\n              - type: clock\n  - name: Second\n    columns: [{size: full}]\n  - name: Third\n    columns: [{size: full}]\ndashboards:\n  Default: [first, second]\n  Office:\n    # keep membership note\n    - third\n  Protected: [second]\n"
+	editor, root, source := configEditorHTTPFixtureWithSourceTransform(t, content, false, func(source string) string {
+		return strings.Replace(source, "pages:\n", "  guest:\n    enabled: true\n    dashboards:\n      Protected: [second]\npages:\n", 1)
+	})
+	handler := editor.server.handler
+	writer := editorTestCookie(t, editor, "writer", time.Now())
+	first := requestTestScopedCapability(t, handler, writer, "page:0:0", "")
+	if first.DashboardRemovalBlockedByAccess {
+		t.Fatal("Default should not expose a named dashboard removal restriction")
+	}
+	var ungroup, create bool
+	for _, field := range first.Fields {
+		switch field.Property {
+		case configEditAttachPage, configEditRemoveDashboard, "group-siblings", "duplicate-dashboard":
+			t.Fatalf("unexpected Default or obsolete capability: %s", field.Property)
+		case configEditUngroup:
+			ungroup = true
+		case configEditCreatePage:
+			create = true
+		}
+	}
+	if !ungroup || !create {
+		t.Fatal("ordinary ungrouping and Default page creation must remain available")
+	}
+	protected := requestTestScopedCapability(t, handler, writer, "dashboard:2", first.Revision)
+	if !protected.DashboardRemovalBlockedByAccess {
+		t.Fatal("missing protected dashboard removal explanation")
+	}
+	for _, field := range protected.Fields {
+		if field.Property == configEditRemoveDashboard {
+			t.Fatal("guest-referenced dashboard received a removal handle")
+		}
+	}
+	office := requestTestScopedCapability(t, handler, writer, "page:1:2", first.Revision)
+	if office.DashboardRemovalBlockedByAccess {
+		t.Fatal("authorization explanation leaked into another scope")
+	}
+	var remove string
+	var attach bool
+	for _, field := range office.Fields {
+		if field.Property == "duplicate-dashboard" {
+			t.Fatal("named dashboard received a retired duplication handle")
+		}
+		if field.Property == configEditAttachPage {
+			attach = true
+		}
+		if field.Property == configEditRemoveDashboard {
+			remove = field.Handle
+		}
+	}
+	if !attach || remove == "" {
+		t.Fatalf("eligible named dashboard controls: attach=%t remove=%t", attach, remove != "")
+	}
+	// A hypothetical handle for the retired operation must never be accepted.
+	legacy := configEditSelector{region: "widgets", widgets: []int{0}, property: "group-siblings", structure: "group-siblings"}
+	fingerprint := editor.fingerprint("selector:"+first.Revision, fmt.Sprintf("%#v", legacy))
+	body := fmt.Sprintf(`{"requestId":"retired-grouping-request","baseRevision":%q,"operations":[{"handle":%q,"value":"2"}]}`, first.Revision, fmt.Sprintf("%x", fingerprint))
+	if response := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", writer, office.CSRF, body); response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("retired grouping request returned %d", response.Code)
+	}
+	legacy = configEditSelector{scope: configEditDashboardScope, dashboard: "Office", dashboardID: 1, property: "duplicate-dashboard", structure: "duplicate-dashboard"}
+	fingerprint = editor.fingerprint("selector:"+office.Revision, fmt.Sprintf("%#v", legacy))
+	body = fmt.Sprintf(`{"requestId":"retired-dashboard-copy","baseRevision":%q,"operations":[{"handle":%q,"value":"Copy"}]}`, office.Revision, fmt.Sprintf("%x", fingerprint))
+	if response := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", writer, office.CSRF, body); response.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("retired dashboard duplication request returned %d", response.Code)
+	}
+	body = fmt.Sprintf(`{"requestId":"safe-dashboard-removal","baseRevision":%q,"operations":[{"handle":%q,"value":true}]}`, office.Revision, remove)
+	response := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", writer, office.CSRF, body)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"outcome":"activated"`) {
+		t.Fatalf("dashboard removal returned %d: %s", response.Code, response.Body.String())
+	}
+	contents, err := os.ReadFile(root)
+	if err != nil || string(contents) != strings.Replace(source, "  Office:\n    # keep membership note\n    - third\n", "    # keep membership note\n", 1) {
+		t.Fatal("dashboard removal changed page definitions, guest rules or unrelated bytes")
+	}
+}
+
+func TestConfigEditorNamedDashboardRemovalRestriction(t *testing.T) {
+	const content = "pages:\n  - name: First\n    columns: [{size: full}]\n  - name: Second\n    columns: [{size: full}]\ndashboards:\n  Default: [first]\n  Office: [second]\n"
+	editor, _, _ := configEditorHTTPFixtureWithSourceTransform(t, content, false, func(source string) string {
+		return strings.Replace(source, "pages:\n", "  access:\n    dashboards:\n      Default: {users: [local:writer]}\n      Office: {users: [local:writer]}\npages:\n", 1)
+	})
+	handler := editor.server.handler
+	writer := editorTestCookie(t, editor, "writer", time.Now())
+	capability := requestTestScopedCapability(t, handler, writer, "page:1:1", "")
+	if !capability.DashboardRemovalBlockedByAccess {
+		t.Fatal("missing named access rule explanation")
+	}
+	for _, field := range capability.Fields {
+		if field.Property == configEditRemoveDashboard {
+			t.Fatal("named-access dashboard received a removal handle")
+		}
+	}
+}
+
+func TestConfigEditorIncludedSiblingReorderActivation(t *testing.T) {
+	const original = "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          $include: first.yml\n          $include: second.yml\n"
+	leaves := map[string]string{"first.yml": "- type: clock\n  title: First\n", "second.yml": "- type: clock\n  title: Second\n"}
+	editor, root, source := configEditorHTTPFixtureWithContent(t, original, leaves)
+	writer := editorTestCookie(t, editor, "writer", time.Now())
+	capability := requestTestScopedCapability(t, editor.server.handler, writer, "page:0:0", "")
+	var handle string
+	for _, field := range capability.Fields {
+		if field.Region == "widgets" && slices.Equal(field.Widgets, []int{0}) && field.Property == configEditMoveDown {
+			handle = field.Handle
+			break
+		}
+	}
+	if handle == "" {
+		t.Fatal("missing verified include move capability")
+	}
+	body := fmt.Sprintf(`{"requestId":"included-sibling-reorder","baseRevision":%q,"operations":[{"handle":%q,"value":true}]}`, capability.Revision, handle)
+	response := configEditorTestRequest(editor.server.handler, http.MethodPost, configEditorPath+"/transactions", writer, capability.CSRF, body)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"outcome":"activated"`) {
+		t.Fatalf("include reorder returned %d: %s", response.Code, response.Body.String())
+	}
+	contents, err := os.ReadFile(root)
+	if err != nil || string(contents) != strings.Replace(source, "$include: first.yml\n          $include: second.yml", "$include: second.yml\n          $include: first.yml", 1) {
+		t.Fatal("include reorder changed unexpected parent bytes")
+	}
+	for name, want := range leaves {
+		contents, err := os.ReadFile(filepath.Join(filepath.Dir(root), name))
+		if err != nil || string(contents) != want {
+			t.Fatal("include source changed")
+		}
+	}
+}
+
+func TestConfigEditorIncludeRemovalActivation(t *testing.T) {
+	const original = "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          $include: first.yml\n          $include: second.yml\n"
+	leaves := map[string]string{"first.yml": "- type: clock\n  title: First\n", "second.yml": "- type: clock\n  title: Second\n"}
+	editor, root, source := configEditorHTTPFixtureWithContent(t, original, leaves)
+	writer := editorTestCookie(t, editor, "writer", time.Now())
+	capability := requestTestScopedCapability(t, editor.server.handler, writer, "page:0:0", "")
+	var handle string
+	for _, field := range capability.Fields {
+		if field.Region == "widgets" && slices.Equal(field.Widgets, []int{0}) && field.Property == configEditRemove {
+			if !field.PreservesIncludes || !slices.Equal(field.Sources, []int{1}) {
+				t.Fatal("removal capability does not identify the parent-only edit")
+			}
+			handle = field.Handle
+			break
+		}
+	}
+	if handle == "" {
+		t.Fatal("missing verified include removal capability")
+	}
+	body := fmt.Sprintf(`{"requestId":"included-widget-removal","baseRevision":%q,"operations":[{"handle":%q,"value":true}]}`, capability.Revision, handle)
+	response := configEditorTestRequest(editor.server.handler, http.MethodPost, configEditorPath+"/transactions", writer, capability.CSRF, body)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"outcome":"activated"`) {
+		t.Fatalf("include removal returned %d: %s", response.Code, response.Body.String())
+	}
+	contents, err := os.ReadFile(root)
+	if err != nil || string(contents) != strings.Replace(source, "          $include: first.yml\n", "", 1) {
+		t.Fatal("unexpected parent bytes")
+	}
+	for name, want := range leaves {
+		contents, err := os.ReadFile(filepath.Join(filepath.Dir(root), name))
+		if err != nil || string(contents) != want {
+			t.Fatal("included source changed")
+		}
+	}
+}
+
+func TestConfigEditorCommentedDashboardMembershipCapabilities(t *testing.T) {
+	const content = "pages:\n  - name: First\n    columns: [{size: full}]\n  - name: Second\n    columns: [{size: full}]\n  - name: Third\n    columns: [{size: full}]\n  - name: Last\n    columns: [{size: full}]\ndashboards:\n  Default:\n    - first\n    # - disabled\n    - second # inline note\n    # keep this comment\n    - third\n    - last\n  Office: [first]\n"
+	editor, _, _ := configEditorHTTPFixtureWithContent(t, content)
+	writer := editorTestCookie(t, editor, "writer", time.Now())
+	capability := requestTestScopedCapability(t, editor.server.handler, writer, "page:0:0", "")
+	for page := range 4 {
+		for _, action := range []string{configEditPageUp, configEditPageDown, configEditDetachPage} {
+			want := !(page == 0 && action == configEditPageUp || page == 3 && action == configEditPageDown)
+			got := slices.ContainsFunc(capability.Fields, func(field configEditorField) bool {
+				return field.Page == page && field.Dashboard != nil && *field.Dashboard == 0 && field.Property == action
+			})
+			if got != want {
+				t.Errorf("page %d action %s available = %t, want %t", page, action, got, want)
+			}
+		}
 	}
 }

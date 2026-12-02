@@ -44,6 +44,8 @@ type configEditSequencePlan struct {
 	insertKeyIndex        int
 	insertedNode          *yaml.Node
 	changedLines          bool
+	reordersIncludes      bool
+	removesIncludes       bool
 	extra                 []configEditSequencePlan
 	scalar                string
 	listIndex             int
@@ -58,12 +60,25 @@ func configEditWidgetSequence(tree *yaml.Node, path []configEditStep) *yaml.Node
 }
 
 func (d *configEditDocument) widgetEntry(node *yaml.Node, reorder, remove bool) (configEditToken, bool) {
-	if !directConfigEditorMapping(node) || node.Style != 0 || node.HeadComment != "" || node.FootComment != "" {
+	if node == nil || node.Style != 0 || node.HeadComment != "" || node.FootComment != "" {
 		return configEditToken{}, false
+	}
+	keys, ok := configEditWidgetEntryKeys(node, reorder, remove)
+	if !ok {
+		return configEditToken{}, false
+	}
+	return d.blockMappingEntry(node, reorder, keys)
+}
+
+// Keep the existing field policy independent of the physical span proof.
+// Detaching an include must not grant access to otherwise protected widgets.
+func configEditWidgetEntryKeys(node *yaml.Node, reorder, remove bool) (func(string) bool, bool) {
+	if !directConfigEditorMapping(node) {
+		return nil, false
 	}
 	_, kind := configEditMappingValue(node, "type")
 	if !inspectorScalarCandidate(kind) {
-		return configEditToken{}, false
+		return nil, false
 	}
 	var ordinary, micro map[string]configPropertyField
 	if known, ok := widgetRegistry[kind.Value]; ok {
@@ -73,9 +88,9 @@ func (d *configEditDocument) widgetEntry(node *yaml.Node, reorder, remove bool) 
 		micro = configEditorFields()(reflect.TypeOf(known.constructor()))
 	}
 	if ordinary == nil && micro == nil {
-		return configEditToken{}, false
+		return nil, false
 	}
-	return d.blockMappingEntry(node, reorder, func(key string) bool {
+	return func(key string) bool {
 		if reorder || !ordinary[key].protected && !micro[key].protected && (key == "type" || !configEditorProtectedKey(key)) {
 			return true
 		}
@@ -99,7 +114,7 @@ func (d *configEditDocument) widgetEntry(node *yaml.Node, reorder, remove bool) 
 			return known && configEditorLiteralNavigationField(key, field, target)
 		}
 		return allowed(ordinary) && allowed(micro)
-	})
+	}, true
 }
 
 func (d *configEditDocument) blockMappingEntry(node *yaml.Node, allowNested bool, allowKey func(string) bool) (configEditToken, bool) {
@@ -122,6 +137,12 @@ func (d *configEditDocument) collectionEntry(node *yaml.Node, item reflect.Type,
 			return reorder || known && !field.protected && !configEditorProtectedKey(key)
 		})
 	}
+	return d.scalarCollectionEntry(node, item)
+}
+
+// Bound only the scalar's physical line. Callers that move or remove entries
+// must reject ambiguous attached comments before using this helper.
+func (d *configEditDocument) scalarCollectionEntry(node *yaml.Node, item reflect.Type) (configEditToken, bool) {
 	if !configEditLiteralScalarItem(node, item) {
 		return configEditToken{}, false
 	}
@@ -172,8 +193,8 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 	if configEditLayoutAction(selector.structure) || selector.scope == configEditDefinition {
 		return planConfigEditLayout(document, config, before, selector, value)
 	}
-	if selector.structure == configEditGroupSiblings || selector.structure == configEditUngroup {
-		return planConfigEditGrouping(document, config, before, selector, value)
+	if selector.structure == configEditUngroup {
+		return planConfigEditUngroup(document, config, before, selector, value)
 	}
 	if selector.structure == configEditResetCollection {
 		return planConfigEditScalarListReset(document, config, before, selector, value)
@@ -202,9 +223,16 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 		}
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
-	if selector.scope == configEditorFooterScope && !selector.collection &&
-		(selector.structure == configEditMoveUp || selector.structure == configEditMoveDown) {
-		return planConfigEditFooterOrder(document, config, before, selector, value)
+	if !selector.collection && (selector.structure == configEditMoveUp || selector.structure == configEditMoveDown) {
+		if selector.scope == configEditorFooterScope {
+			return planConfigEditFooterOrder(document, config, before, selector, value)
+		}
+		if len(selector.widgets) > 1 {
+			_, item, _ := selector.widgetLocation(config)
+			if _, micro := item.(microWidget); micro {
+				return planConfigEditNestedMicroOrder(document, config, before, selector, value)
+			}
+		}
 	}
 	var path []configEditStep
 	var tail int
@@ -214,6 +242,7 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 		return document.widgetEntry(node, retainEntry, selector.structure == configEditRemove)
 	}
 	var collection reflect.Value
+	var removalAllowed func(*yaml.Node) bool
 	if selector.dashboard != "" {
 		// A dashboard orders page references independently of the page definitions.
 		// Resolve the accepted slug here and require a unique literal list entry.
@@ -229,7 +258,16 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 		expectedLength = len(pages)
 		path = []configEditStep{{key: "dashboards"}, {key: selector.dashboard}}
 		entryFor = func(node *yaml.Node) (configEditToken, bool) {
-			return document.collectionEntry(node, reflect.TypeFor[string](), true)
+			// A complete included membership can move by its parent reference,
+			// even if the included file has comments or is shared. Otherwise
+			// prove the literal scalar's physical line without moving comments
+			// attached by the YAML parser to neighboring entries.
+			if configEditLiteralScalarItem(node, reflect.TypeFor[string]()) {
+				if token, ok := document.removalReference(node, yaml.SequenceNode, []*yaml.Node{node}); ok {
+					return token, true
+				}
+			}
+			return document.scalarCollectionEntry(node, reflect.TypeFor[string]())
 		}
 	} else if selector.collection {
 		if len(selector.parts) < 2 || selector.parts[len(selector.parts)-1].key != "" {
@@ -248,27 +286,38 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 				if configEditCreationLiteral(node, configEditCreationFields(reflect.New(itemType)), 0, false) {
 					return document.blockMappingEntry(node, true, func(string) bool { return true })
 				}
-				fields := configEditorFields()(itemType)
-				return document.blockMappingEntry(node, false, func(key string) bool {
-					field, known := fields[key]
-					if !known || field.protected || field.replacement != "" {
-						return false
-					}
-					if !configEditorProtectedKey(key) {
-						return true
-					}
-					_, target := configEditMappingValue(node, key)
-					return configEditorLiteralNavigationField(key, field, target)
-				})
+				return document.blockMappingEntry(node, false, configEditCollectionRemovalKeys(node, itemType))
 			}
 			return document.collectionEntry(node, itemType, selector.structure == configEditMoveUp || selector.structure == configEditMoveDown)
 		}
 		expectedLength = collection.Len()
+		if selector.structure == configEditRemoveItem {
+			itemType := configEditorValueType(collection.Type().Elem())
+			removalAllowed = func(node *yaml.Node) bool {
+				if itemType.Kind() != reflect.Struct {
+					return configEditRemovalScalarItem(node, itemType)
+				}
+				if configEditCreationLiteral(node, configEditCreationFields(reflect.New(itemType)), 0, false) {
+					return document.removalLiteral(node, true, configEditAllRemovalKeys, false, 0)
+				}
+				return document.removalLiteral(node, false, configEditCollectionRemovalKeys(node, itemType), false, 0)
+			}
+		}
 	} else {
 		location, item, _ := selector.widgetLocation(config)
 		location = configEditWidgetSourcePath(item, before, location)
 		if item == nil || len(location) == 0 {
 			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		if selector.structure == configEditRemove {
+			removalAllowed = func(node *yaml.Node) bool {
+				if keys, ok := configEditWidgetEntryKeys(node, false, true); ok && document.removalLiteral(node, false, keys, false, 0) {
+					return true
+				}
+				return configEditCreationLiteralWidget(node, item.GetType(), configEditMicroDestination(config, selector), 0,
+					selector.scope == configEditorFooterScope, config.Server.ConfigInspector.Editor.RestrictedTemplates) &&
+					document.removalLiteral(node, true, configEditAllRemovalKeys, false, 0)
+			}
 		}
 		if (selector.structure == configEditRemove || selector.structure == configEditDuplicate) && !selector.collection {
 			original := entryFor
@@ -296,10 +345,43 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 			}
 		}
 	}
+	reorder := selector.structure == configEditMoveUp || selector.structure == configEditMoveDown ||
+		selector.structure == configEditPageUp || selector.structure == configEditPageDown
+	neighbor := tail + 1
+	if selector.structure == configEditMoveUp || selector.structure == configEditPageUp {
+		neighbor = tail - 1
+	}
+	if reorder && (selector.dashboard != "" || selector.collection) {
+		if raw := configEditOwner(document.root, path); raw != nil && raw.Style == yaml.FlowStyle {
+			item := reflect.TypeFor[string]()
+			if selector.collection {
+				item = collection.Type().Elem()
+			}
+			return document.planConfigEditScalarFlowReorder(before, path, item, expectedLength, tail, neighbor)
+		}
+	}
 	raw, expanded := configEditWidgetSequence(document.root, path), configEditWidgetSequence(before, path)
 	if raw == nil || expanded == nil || len(raw.Content) != len(expanded.Content) || tail < 0 || tail >= len(raw.Content) ||
 		expectedLength >= 0 && len(raw.Content) != expectedLength {
 		return configEditSequencePlan{}, errConfigEditSource
+	}
+	if reorder {
+		if neighbor < 0 || neighbor >= len(raw.Content) || value != nil && value != true {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		if selector.dashboard != "" {
+			return document.swapLayoutEntriesWithCommentGaps(raw, expanded, tail, neighbor, entryFor, true)
+		}
+		return document.swapLayoutEntries(raw, expanded, tail, neighbor, entryFor)
+	}
+	if selector.structure == configEditRemove || selector.structure == configEditRemoveItem {
+		footerItem := selector.structure == configEditRemove && selector.scope == configEditorFooterScope && len(selector.widgets) == 1
+		pageRegion := selector.structure == configEditRemove && selector.scope == "" && len(selector.widgets) == 1
+		if value != nil && value != true {
+			return configEditSequencePlan{}, errConfigEditOperations
+		}
+		return document.planSequenceRemoval(path, raw, expanded, tail, entryFor, removalAllowed,
+			footerItem || pageRegion || selector.structure == configEditRemoveItem, false)
 	}
 	entry, ok := entryFor(raw.Content[tail])
 	if !ok || !sameInspectorYAMLNode(raw.Content[tail], expanded.Content[tail]) {
@@ -361,29 +443,6 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 			}
 			plan.items = slices.Insert(plan.items, tail+1, node.Content[0])
 		}
-	case configEditRemove, configEditRemoveItem:
-		if len(raw.Content) == 1 {
-			footerItem := selector.structure == configEditRemove && selector.scope == configEditorFooterScope && len(selector.widgets) == 1
-			pageRegion := selector.structure == configEditRemove && selector.scope == "" && len(selector.widgets) == 1
-			if !footerItem && !pageRegion && selector.structure != configEditRemoveItem {
-				return configEditSequencePlan{}, errConfigEditOperations
-			}
-			firstNode := raw.Content[tail]
-			if firstNode.Kind == yaml.MappingNode {
-				firstNode = firstNode.Content[0]
-			}
-			first, _ := document.token(firstNode)
-			prefix := source[entry.start:first.start]
-			ending := "\n"
-			if source[entry.end-2] == '\r' {
-				ending = "\r\n"
-			}
-			plan.emptyCollection = true
-			plan.post = append(bytes.Clone(prefix[:bytes.IndexByte(prefix, '-')]), "[]"+ending...)
-		}
-		if value != nil {
-			plan.items = append(plan.items[:tail], plan.items[tail+1:]...)
-		}
 	case configEditDuplicate, configEditDuplicateItem:
 		if selector.structure == configEditDuplicate && selector.scope == configEditorFooterScope {
 			_, items := selector.widgetRegion(config)
@@ -413,43 +472,7 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 			plan.items = append(plan.items, nil)
 			copy(plan.items[tail+1:], plan.items[tail:])
 		}
-	case configEditMoveUp, configEditMoveDown, configEditPageUp, configEditPageDown:
-		neighbor := tail + 1
-		if selector.structure == configEditMoveUp || selector.structure == configEditPageUp {
-			neighbor = tail - 1
-		}
-		if neighbor < 0 || neighbor >= len(raw.Content) {
-			return configEditSequencePlan{}, errConfigEditOperations
-		}
-		if !selector.collection && len(selector.widgets) > 1 {
-			left, right := selector, selector
-			right.widgets = slices.Clone(selector.widgets)
-			right.widgets[len(right.widgets)-1] = neighbor
-			_, a, _ := left.widgetLocation(config)
-			_, b, _ := right.widgetLocation(config)
-			if micro, ok := a.(microWidget); ok {
-				other, ok := b.(microWidget)
-				if !ok || micro.GetPosition() != other.GetPosition() ||
-					!configEditWidgetSourceMatches(other, expanded.Content[neighbor]) {
-					return configEditSequencePlan{}, errConfigEditOperations
-				}
-			}
-		}
-		other, ok := entryFor(raw.Content[neighbor])
-		if !ok || entry.occurrence != other.occurrence || !sameInspectorYAMLNode(raw.Content[neighbor], expanded.Content[neighbor]) {
-			return configEditSequencePlan{}, errConfigEditSource
-		}
-		if other.start < entry.start {
-			entry, other = other, entry
-		}
-		if entry.end != other.start {
-			return configEditSequencePlan{}, errConfigEditSource
-		}
-		plan.token.start, plan.token.end = entry.start, other.end
-		if value != nil {
-			plan.post = append(bytes.Clone(source[other.start:other.end]), source[entry.start:entry.end]...)
-			plan.items[tail], plan.items[neighbor] = plan.items[neighbor], plan.items[tail]
-		}
+
 	default:
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
@@ -703,7 +726,6 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 	operation.value = value
 	if operation.value == nil || !configEditLayoutAction(selector.structure) && selector.structure != configEditAdd && selector.structure != configEditAppendWidget &&
 		selector.structure != configEditAddItem && selector.structure != configEditAppendCollection && selector.structure != configEditAddNamedEntry &&
-		selector.structure != configEditGroupSiblings &&
 		!configEditProviderProfileAction(selector.structure) && !configEditWidgetTransferAction(selector.structure) &&
 		!configEditMountpointAction(selector.structure) && operation.value != true {
 		return nil, errConfigEditOperations
@@ -736,10 +758,12 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 		return a.token.start - b.token.start
 	})
 	splices := make([]configEditSplice, 0, len(parts))
-	changedLines := false
+	changedLines, reorderedIncludes, removedIncludes := false, false, false
 	for _, part := range parts {
 		splices = append(splices, configEditSplice{part.token, string(part.post), true})
 		changedLines = changedLines || part.changedLines || len(part.items) != len(part.sequence.Content)
+		reorderedIncludes = reorderedIncludes || part.reordersIncludes
+		removedIncludes = removedIncludes || part.removesIncludes
 	}
 	changes, err := document.spliceChanges(splices)
 	if err != nil {
@@ -754,9 +778,13 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 		}
 		changes = append([]configEditChange{*creation}, changes...)
 	}
-	compiled, err := inputs.compileSourceGraph(changes, changedLines, creation != nil)
+	compiled, err := inputs.compileSourceGraph(changes, changedLines, creation != nil || reorderedIncludes || removedIncludes)
 	if err != nil {
 		return nil, err
+	}
+	if reorderedIncludes && !configEditSameIncludeEdges(inputs.original, compiled.source) ||
+		removedIncludes && !document.verifyRemovedIncludeEdges(compiled.source, parts) {
+		return nil, errConfigEditSource
 	}
 	after, err := configEditSyntaxTree(compiled.expanded.Contents)
 	digest := configEditSemanticDigest(before)
@@ -765,6 +793,11 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 	}
 	if err != nil || !sameInspectorYAMLNode(before, after) {
 		return nil, errConfigEditValidation
+	}
+	if reorderedIncludes || removedIncludes {
+		// An include graph change uses the existing journaled graph transaction,
+		// even when its only write is the common include parent.
+		return &configEditCandidate{inputs: inputs, compiled: compiled, changes: changes, baseline: digest, graphEdit: true}, nil
 	}
 	candidate := newConfigEditCandidate(inputs, compiled, changes, digest)
 	candidate.graphEdit = creation != nil

@@ -140,7 +140,10 @@ async function treeAdd(page, row, button) {
     const treeTab = page.getByRole('button', { name: 'Structure', exact: true });
     if (await treeTab.isVisible()) await treeTab.click();
     const item = page.getByRole('treeitem', { name: row, exact: true });
-    return item.locator(':scope > .inspector-tree-line').getByRole('button', { name: button, exact: true });
+    const trigger = item.locator(':scope > .inspector-tree-line > .inspector-context-trigger');
+    if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click();
+    const name = button === 'Add widget' && /, (group|stack|split-column)$/.test(row) ? 'Add member' : button;
+    return page.locator('[data-inspector-item-actions]:popover-open').getByRole('button', { name, exact: true });
 }
 
 async function openProperties(page, mobile, clock = false) {
@@ -263,7 +266,11 @@ async function writer(browser, directory, mobile) {
         await more.click();
         assert.equal(await name.isVisible(), false);
         assert.equal(await page.getByText('Advanced source information', { exact: true }).count(), 0);
-        assert.equal(await settings.getByRole('button', { name: 'glance.yml', exact: true }).count(), 1);
+        const source = settings.locator('.inspector-source-block');
+        assert.equal(await source.getByRole('heading', { name: 'Source', exact: true }).count(), 1);
+        assert.match(await source.locator('.inspector-source-label').first().textContent(), /^glance\.yml · Line [1-9][0-9]*/);
+        assert.equal(await source.locator(':scope > button, :scope > a').count(), 0);
+        assert.equal(await settings.getByText('Include actions require a verified literal block', { exact: false }).count(), 0);
         const configuration = page.getByRole('combobox', { name: 'Configuration', exact: true });
         const pagePicker = page.getByRole('combobox', { name: 'Page', exact: true });
         const navigation = page.getByRole('navigation', { name: 'Configuration navigation' });
@@ -504,12 +511,13 @@ async function propertyLifecycle(browser, directory) {
         await screenshot(page, 'widget-library-narrow.png');
         await cancel.click();
         await library.waitFor({ state: 'hidden' });
-        const trigger = await treeAdd(page, 'Daily clocks, stack', 'Add widget');
-        await trigger.click();
+        await (await treeAdd(page, 'Daily clocks, stack', 'Add widget')).click();
+        const trigger = page.getByRole('treeitem', { name: 'Daily clocks, stack', exact: true })
+            .locator(':scope > .inspector-tree-line > .inspector-context-trigger');
         await page.keyboard.press('Escape');
         await library.waitFor({ state: 'hidden' });
         assert.equal(await trigger.evaluate(button => document.activeElement === button), true);
-        await trigger.click();
+        await (await treeAdd(page, 'Daily clocks, stack', 'Add widget')).click();
         await page.setViewportSize({ width: 1366, height: 900 });
         await search.fill('no such widget');
         await library.getByText('No matching widgets.').waitFor();
@@ -522,7 +530,7 @@ async function propertyLifecycle(browser, directory) {
         await submitReview(page, apply, 'review-staged-change.png');
         await applied.waitFor();
         assert.equal(await fs.readFile(leaf, 'utf8'), original + '- type: clock\n');
-        await selectItem(page, 'clock', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
+        await selectItem(page, 'Clock, clock', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
         await layout.getByRole('button', { name: 'Remove widget', exact: true }).click();
         const [removed] = await Promise.all([
             page.waitForResponse(response => response.url() === base + transactions && response.request().method() === 'POST'),
@@ -670,7 +678,7 @@ async function microWidgetLifecycle(browser, directory) {
         const footer = original.replace('left: [] # keep the region comment',
             'left:  # keep the region comment\n    - type: clock\n      position: 1');
         assert.equal(await fs.readFile(root, 'utf8'), footer);
-        await selectItem(page, 'clock', ['Footer left']);
+        await selectItem(page, 'Clock, clock', ['Footer left']);
         await layout.getByRole('button', { name: 'Remove widget', exact: true }).tap();
         await apply();
         assert.equal(await fs.readFile(root, 'utf8'), footer.replace('    - type: clock\n      position: 1\n', '    []\n'));
@@ -683,12 +691,12 @@ async function microWidgetLifecycle(browser, directory) {
         assert.equal(before, beforeDiscard);
         await selectEditorContext(page, configuration, { label: 'Default' });
         await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
-        await selectItem(page, 'status-bar', ['Second fixture', 'Head widgets']);
+        await selectItem(page, 'Status bar, status-bar', ['Second fixture', 'Head widgets']);
         if (process.env.GLANCE_EDITOR_SCREENSHOTS) {
-            await (await treeAdd(page, 'status-bar', 'Add micro-widget')).waitFor();
+            await (await treeAdd(page, 'Status bar, status-bar', 'Add micro-widget')).waitFor();
             await screenshot(page, 'mobile-status-bar.png');
         }
-        await (await treeAdd(page, 'status-bar', 'Add micro-widget')).tap();
+        await (await treeAdd(page, 'Status bar, status-bar', 'Add micro-widget')).tap();
         await library.getByRole('button', { name: 'Link', exact: true }).tap();
         await library.getByLabel('title (required)', { exact: true }).fill('Fixture link');
         await library.getByLabel('url (required)', { exact: true }).fill('https://example.org/guide');
@@ -779,7 +787,13 @@ async function configurationStructure(browser, directory) {
         await selectItem(page, 'Second fixture');
         await openManagement(page, 'page');
         await screenshot(page, 'page-management.png');
-        await createNamed('page', 'Add page', 'Ops notes');
+        await page.keyboard.press('Escape');
+        await selectItem(page, 'Default');
+        await page.getByRole('region', { name: 'Pages in this dashboard' }).getByRole('button', { name: 'Add page', exact: true }).click();
+        const addPage = page.getByRole('dialog', { name: 'Add page' });
+        await addPage.getByLabel('name (required)', { exact: true }).fill('Ops notes');
+        await addPage.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await apply();
         await selectEditorContext(page, pages, { label: 'Editor fixture' });
         await selectItem(page, 'Fixture clock, clock', ['Editor fixture', 'Column 1 · full', 'Daily clocks, stack']);
         await layout.getByRole('button', { name: 'Duplicate widget to', exact: true }).click();
@@ -804,7 +818,7 @@ async function configurationStructure(browser, directory) {
         await routeInput.fill('invalid/route');
         assert.equal(await routeInput.evaluate(input => input.validity.patternMismatch), true);
         await routeInput.fill('operations-notes');
-        await routeForm.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await routeForm.getByRole('button', { name: 'Stage route change', exact: true }).click();
         await apply();
         const migrated = await fs.readFile(root, 'utf8');
         assert.match(migrated, /slug: "operations-notes"/);
@@ -819,6 +833,10 @@ async function configurationStructure(browser, directory) {
         const widths = await columns.evaluateAll(items => items.map(item => item.getBoundingClientRect().width));
         assert.ok(widths[0] > widths[1] && widths[1] > 0);
         assert.ok(await columns.last().getByText('Empty region', { exact: true }).isVisible());
+        const emptyAdd = columns.last().getByRole('button', { name: 'Add widget', exact: true });
+        await emptyAdd.click();
+        const emptyLibrary = page.getByRole('dialog', { name: 'Widget library', exact: true });
+        await emptyLibrary.getByRole('button', { name: 'Cancel', exact: true }).click();
         await selectItem(page, 'Column 2 · small', ['Operations notes']);
         await layout.getByRole('button', { name: 'Move column left', exact: true }).click();
         await apply();
@@ -841,7 +859,8 @@ async function configurationStructure(browser, directory) {
         await selectEditorContext(page, dashboards, { label: 'Operations' });
         await openManagement(page, 'dashboard');
         await screenshot(page, 'dashboard-management.png');
-        await createNamed('dashboard', 'Duplicate dashboard', 'Temporary copy');
+        assert.equal(await (await openManagement(page, 'dashboard')).getByRole('button', { name: 'Duplicate dashboard', exact: true }).count(), 0);
+        await createNamed('dashboard', 'Add dashboard', 'Temporary copy');
         await selectEditorContext(page, dashboards, { label: 'Temporary copy' });
         await createNamed('dashboard', 'Rename dashboard', 'Operations copy');
         assert.equal(await dashboards.locator('option:checked').textContent(), 'Operations copy');
@@ -1075,7 +1094,8 @@ async function navigationAndContainerSettings(browser, directory) {
         await url.press('Tab');
         await apply();
         assert.match(await fs.readFile(root, 'utf8'), /url: "https:\/\/example\.org\/guide"/);
-        await shortcut.getByRole('button', { name: /Remove item/ }).click();
+        await shortcut.getByRole('button', { name: 'Actions for Operations guide', exact: true }).click();
+        await page.locator('[data-inspector-item-actions]:popover-open').getByRole('button', { name: /Remove item/ }).click();
         await apply();
         const afterShortcut = await fs.readFile(root, 'utf8');
         assert.equal(afterShortcut.replace(/            shortcuts:\n +\[\]\n/, ''), original);
@@ -1425,7 +1445,7 @@ async function stylesheetProfileLifecycle(browser, directory) {
         const page = await context.newPage();
         await page.goto(base + workspace);
         await selectEditorContext(page, page.getByRole('combobox', { name: 'Page', exact: true }), { label: 'Second fixture' });
-        await selectItem(page, 'Page theme override', ['Second fixture']);
+        await selectItem(page, 'Page theme', ['Second fixture']);
         return page;
     };
     const stylesheet = page => page.getByRole('combobox', { name: label, exact: true });
@@ -1503,7 +1523,7 @@ async function accessRouteMigration(browser, directory) {
         await routeButton(menu).click();
         const routeForm = page.getByRole('dialog', { name: 'Change page route', exact: true });
         await routeForm.getByLabel('slug (required)', { exact: true }).fill(newSlug);
-        await routeForm.getByRole('button', { name: 'Stage creation', exact: true }).click();
+        await routeForm.getByRole('button', { name: 'Stage route change', exact: true }).click();
         await page.getByRole('button', { name: 'Review & apply', exact: true }).click();
         const review = page.getByRole('dialog', { name: 'Review changes' });
         await review.getByText(/Update existing access and guest rules/).waitFor();
@@ -1645,7 +1665,7 @@ async function includeAndTemplateLifecycle(browser, directory) {
                 }
             };
             await page.getByRole('heading', { name: 'Template content', exact: true }).waitFor();
-            await page.getByRole('heading', { name: 'File location', exact: true }).waitFor();
+            await page.getByRole('heading', { name: 'Source', exact: true }).waitFor();
             if (mobile) {
                 await stageFile('Source · Extract to new include', filename);
             } else {
@@ -1816,7 +1836,7 @@ async function globalSettingsAndFiles(browser, directory) {
 
         const configuration = page.getByRole('combobox', { name: 'Configuration', exact: true });
         await selectEditorContext(page, configuration, { label: 'Default' });
-        await selectItem(page, 'Page theme override', ['Editor fixture']);
+        await selectItem(page, 'Page theme', ['Editor fixture']);
         await page.getByText('Additional theme settings', { exact: true }).click();
         await page.getByRole('combobox', { name: 'Density', exact: true }).selectOption('compact');
         await apply();
@@ -1845,27 +1865,25 @@ async function globalSettingsAndFiles(browser, directory) {
 
         await selectItem(page, 'Files & includes');
         const files = page.locator('.inspector-file-browser');
-        const summary = files.getByText('pages/shared.yml · 23 references', { exact: true });
-        await summary.click();
-        assert.equal(await summary.locator('..').getByRole('button', { name: 'pages/news.yml', exact: true }).count(), 23);
-        assert.equal(await summary.locator('..').getByRole('button', { name: /Included news.*Monitor / }).count(), 23);
-        await screenshot(page, "shared-template-references.png");
         const rootSection = files.locator('section.inspector-file-section');
-        const newsRow = rootSection.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'pages/news.yml', exact: true }) });
+        const newsRow = rootSection.getByRole('listitem').filter({ hasText: 'pages/news.yml' });
+        assert.equal(await files.getByText('Files in the accepted configuration', { exact: true }).count(), 0);
+        assert.equal(await page.locator('[data-inspector-property-search]').isVisible(), false);
+        assert.equal(await newsRow.getByRole('button', { name: 'pages/news.yml', exact: true }).count(), 0);
         if (evidence) {
-            for (const [trigger, heading, file] of [
-                [rootSection, "Add existing page file", "root-include-attach.png"],
-                [newsRow, "Change target", "root-include-replace.png"],
-            ]) {
-                await trigger.getByRole("button", { name: heading, exact: true }).click();
-                const form = page.getByRole("dialog", { name: heading, exact: true });
-                await form.getByLabel("filename (required)", { exact: true }).waitFor();
-                await screenshot(page, file);
-                await page.keyboard.press("Escape");
-                await form.waitFor({ state: "hidden" });
-            }
+            await screenshot(page, "root-include-list.png");
+            await rootSection.getByRole('button', { name: 'Add existing page file', exact: true }).click();
+            const form = page.getByRole('dialog', { name: 'Add existing page file', exact: true });
+            await form.getByLabel('filename (required)', { exact: true }).waitFor();
+            await screenshot(page, "root-include-attach.png");
+            await page.keyboard.press('Escape');
+            await form.waitFor({ state: 'hidden' });
         }
-        await newsRow.getByRole('button', { name: 'Move down', exact: true }).click();
+        await newsRow.getByRole('button', { name: 'Actions for pages/news.yml', exact: true }).click();
+        const fileActions = page.locator('#inspector-item-actions');
+        assert.equal(await fileActions.getByRole('button', { name: 'Change target', exact: true }).count(), 0);
+        assert.equal(await fileActions.getByRole('button', { name: 'Move up', exact: true }).count(), 0);
+        await fileActions.getByRole('button', { name: 'Move down', exact: true }).click();
         await apply();
         const movedOrder = order.replace('news.yml', 'SWAP').replace('status.yml', 'news.yml').replace('SWAP', 'status.yml');
         const moved = withIncludes.replace('limit: 10', 'limit: 11').replace(order, movedOrder);
@@ -1883,8 +1901,9 @@ async function globalSettingsAndFiles(browser, directory) {
         const body = await fs.readFile(path.join(config, created), 'utf8');
         assert.match(body, /^- name: "Files acceptance"/);
         assert.match(await fs.readFile(root, 'utf8'), /\$include: pages\/files-acceptance\.yml/);
-        const createdRow = rootSection.getByRole('listitem').filter({ has: page.getByRole('button', { name: created, exact: true }) });
-        await createdRow.getByRole('button', { name: 'Remove reference', exact: true }).click();
+        const createdRow = rootSection.getByRole('listitem').filter({ hasText: created });
+        await createdRow.getByRole('button', { name: 'Actions for ' + created, exact: true }).click();
+        await fileActions.getByRole('button', { name: 'Remove from configuration', exact: true }).click();
         await apply('root-include-detach-review.png');
         assert.equal(await fs.readFile(root, 'utf8'), moved);
         assert.equal(await fs.readFile(path.join(config, created), 'utf8'), body);
@@ -2022,10 +2041,10 @@ async function exploreEditorGallery(browser, directory, evidence) {
         await selectEditorContext(page, tabs, { label: 'Second fixture' });
         const catalogs = [
             ['widget', 'Head widgets', 'Add widget', 'Widget library'],
-            ['status-bar', 'status-bar', 'Add micro-widget', 'Micro-widget library'],
+            ['status-bar', 'Status bar, status-bar', 'Add micro-widget', 'Micro-widget library'],
         ];
         for (const [catalog, row, add, dialogName] of catalogs) {
-            if (catalog === 'status-bar') await selectItem(page, 'status-bar', ['Second fixture', 'Head widgets']);
+            if (catalog === 'status-bar') await selectItem(page, 'Status bar, status-bar', ['Second fixture', 'Head widgets']);
             const trigger = await treeAdd(page, row, add);
             await trigger.click();
             const library = page.getByRole('dialog', { name: dialogName });
@@ -2121,7 +2140,14 @@ async function responsiveWorkspace(browser, evidence) {
             assert.equal(await layout.locator('[data-region="bottom"]').count(), 1);
             const statusWidget = layout.locator('[data-region="head"] details[data-layout-group]').first();
             const statusToggle = statusWidget.locator('summary').first();
-            await statusToggle.click();
+            const statusHeader = statusWidget.locator('..').locator(':scope > .inspector-layout-row > .inspector-card');
+            assert.ok(await statusHeader.locator('.inspector-member-count').isVisible());
+            const toggleBounds = await statusToggle.boundingBox();
+            const cardBounds = await statusHeader.boundingBox();
+            assert.ok(toggleBounds.x + toggleBounds.width <= cardBounds.x + 1, 'Disclosure overlaps selection in ' + name);
+            assert.ok(Math.abs(toggleBounds.y - cardBounds.y) <= 4, 'Disclosure is not aligned with the header in ' + name);
+            await statusToggle.focus();
+            await statusToggle.press('Enter');
             const microWidget = statusWidget.locator('[data-composition="strip"] [data-layout-key]').first();
             await microWidget.waitFor();
             assert.ok((await microWidget.boundingBox()).width >= 24, 'Status-bar widget target is too narrow in ' + name);

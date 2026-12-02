@@ -33,11 +33,13 @@ type configEditToken struct {
 // Source capture is opt-in. Ordinary loading and inspector projection do not
 // allocate this map or retain physical configuration bytes.
 type configEditDocument struct {
-	parsed  *parsedYAMLConfig
-	root    *yaml.Node
-	spans   map[*yaml.Node]yaml.ScalarSpan
-	lines   [][]byte
-	entries map[*yaml.Node]configEditToken
+	parsed          *parsedYAMLConfig
+	root            *yaml.Node
+	spans           map[*yaml.Node]yaml.ScalarSpan
+	lines           [][]byte
+	entries         map[*yaml.Node]configEditToken
+	reorderEntries  map[*yaml.Node]configEditToken
+	removalIncludes map[int]*yaml.Node
 }
 
 func readConfigEditDocument(path string) (*configEditDocument, error) {

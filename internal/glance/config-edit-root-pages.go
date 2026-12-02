@@ -172,6 +172,7 @@ func configEditDescribeRootPage(d *configEditDocument, c *config, tree *yaml.Nod
 			return configEditToken{}, err
 		}
 		field.AffectedDashboards = affected
+		field.PreservesIncludes = true
 		field.Sources = []int{ref.token.occurrence}
 		for _, plan := range plans {
 			if !slices.Contains(field.Sources, plan.token.occurrence) {
@@ -334,6 +335,10 @@ func buildConfigEditRootPageCandidate(d *configEditDocument, inputs *frozenConfi
 	compiled, err := inputs.compileSourceGraph(changes, true, true)
 	if err != nil {
 		return nil, err
+	}
+	if selector.structure == configEditRootFileRemove && !d.verifyRemovedIncludeEdges(compiled.source,
+		append([]configEditSequencePlan{{token: ref.token, removesIncludes: true}}, plans...)) {
+		return nil, errConfigEditSource
 	}
 	after, err := configEditSyntaxTree(compiled.expanded.Contents)
 	if err != nil || !sameInspectorYAMLNode(before, after) ||

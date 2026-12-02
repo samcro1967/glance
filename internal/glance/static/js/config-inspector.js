@@ -1,4 +1,4 @@
-import { collectionItemName, createInspectorEditor, globalSettingSection, isStructuralField, settingsCollections, settingsGroups } from './config-inspector-editor.js';
+import { collectionItemName, createInspectorEditor, globalSettingSection, isStructuralField, settingsCollections, settingsGroups, structuralPresentation, localIconPreview } from './config-inspector-editor.js';
 
 const root = document.querySelector('[data-config-inspector]');
 const find = name => root.querySelector('[data-inspector-' + name + ']');
@@ -18,23 +18,17 @@ const collectionFilters = new Map();
 const outline = find('outline');
 const layout = find('layout');
 const layoutHeading = document.getElementById('inspector-layout-title');
-const referencePanelLabels = new Map([
-    ['sources', 'Includes'],
-    ['diagnostics', 'Diagnostics'],
-    ['schema', 'Widget reference'],
-]);
 const properties = find('properties');
 const workspace = find('workspace');
 const panelSwitch = workspace.parentElement.querySelector('.inspector-panel-switch');
 const heading = document.getElementById('inspector-selection');
-const narrow = matchMedia(editing ? '(max-width: 739px)' : '(max-width: 900px)');
+const narrow = matchMedia('(max-width: 739px)');
 const wideEditor = matchMedia('(min-width: 1100px)');
 const layoutSwitch = panelSwitch.querySelector('[data-panel-target="layout"]');
 const initialLocation = new URLSearchParams(location.search);
 let view, revision, selection, treeFocus, pageKey, layoutKey, lastCollectionKey;
 let layoutFocus;
 let layoutRevealSelection;
-let layoutPanelBeforeMaximize;
 let settingsReturn;
 let settingsFilterKey;
 let layoutExpansionRun = 0;
@@ -42,8 +36,6 @@ let contextTrigger;
 let layoutDraft, layoutDraftVisible = true;
 let layoutDraftChildren = new Map();
 let entries = new Map();
-let requestedFile;
-const openFiles = new Set();
 let sources = new Map();
 let sourceUses = new Map();
 const expanded = new Set();
@@ -129,30 +121,22 @@ const editor = createInspectorEditor({
     },
     sharedDashboardLabels: field => field.scope ? [] :
         view.dashboards.filter(item => item.pages.includes(field.page)).map(item => item.label),
-    selectionLabel: field => field.dashboard === undefined ? heading.textContent :
-        view.dashboards[field.dashboard].label + ' · ' + heading.textContent,
+    selectionLabel: field => field.dashboard === undefined ? selectionDescription() :
+        view.dashboards[field.dashboard].label + ' · ' + selectionDescription(),
 });
 
 function selectPanel(panel) {
     if (panel === 'layout' && layoutSwitch.hidden) panel = 'structure';
-    if (editing && (panel === 'layout' || panel === 'structure')) workspace.dataset.navigator = panel;
+    if (panel === 'layout' || panel === 'structure') workspace.dataset.navigator = panel;
     workspace.dataset.panel = panel;
-    const current = editing && !narrow.matches ? workspace.dataset.navigator ?? 'structure' : panel;
+    const current = !narrow.matches ? workspace.dataset.navigator ?? 'structure' : panel;
     for (const button of panelSwitch.querySelectorAll('[data-panel-target]')) {
         button.setAttribute('aria-pressed', String(button.dataset.panelTarget === current));
     }
     ensureLayout(entries.get(selection));
+    if (panel === 'structure') revealStructureSelection();
+    if (panel === 'layout') revealInPane(layout, layoutCards.get(selection));
     editor.update?.();
-}
-
-function maximizeLayout(active) {
-    const button = find('maximize');
-    if (active) layoutPanelBeforeMaximize = workspace.dataset.panel;
-    workspace.toggleAttribute('data-layout-maximized', active);
-    button.setAttribute('aria-pressed', String(active));
-    button.textContent = active ? 'Restore workspace' : 'Maximize layout';
-    syncSidePanes();
-    applyPreferredWidths();
 }
 
 function element(tag, text, className) {
@@ -173,12 +157,6 @@ const globalTools = [
     { label: 'Configuration diagnostics', kind: 'diagnostics' },
     { label: 'Widget types and properties', kind: 'schema' },
 ];
-const kindLabels = {
-    dashboard: 'Dashboard', page: 'Page', column: 'Column', widget: 'Widget', micro: 'Micro-widget',
-    region: 'Widget region', section: 'Configuration section', sources: 'Sources',
-    diagnostics: 'Diagnostics', schema: 'Schema reference',
-};
-
 function columnWidth(label) {
     return /^Column \d+ · (small|medium|full)$/.exec(label)?.[1];
 }
@@ -223,14 +201,14 @@ function rebuildPage(keepSelection) {
         }
     }
     page.closest('[data-inspector-page-control]').hidden = inGlobal;
-    if (!editing || inGlobal) {
+    if (inGlobal) {
         const globals = [...view.global, ...globalTools];
         globals.forEach((node, index) => {
             if (!editing || node.kind !== 'diagnostics' && node.kind !== 'schema') {
-                indexEntry(editing && node.kind === 'sources' ? { ...node, label: 'Files & includes' } : node, 'global.' + index);
+                indexEntry(node.kind === 'sources' ? { ...node, label: 'Files & includes' } : node, 'global.' + index);
             }
         });
-        if (editing) {
+        {
             const footer = indexEntry({ label: 'Footer', kind: 'section', scope: 'footer' }, 'global.footer');
             for (const child of entries.values()) {
                 if (child.node.scope === 'footer-micro-widgets') {
@@ -244,7 +222,7 @@ function rebuildPage(keepSelection) {
             expanded.add(footer.key);
         }
     }
-    if (editing) syncGlobalSections();
+    syncGlobalSections();
     if (keepSelection) selection = recoverSelection(keepSelection);
     if (!entries.has(selection)) selection = inGlobal ? entries.keys().next().value : pageKey ?? 'dashboard';
     for (let ancestor = entries.get(selection)?.parent; ancestor; ancestor = ancestor.parent) expanded.add(ancestor.key);
@@ -265,6 +243,12 @@ function entryIdentity(entry) {
 }
 
 function describeReviewSelection(key, field) {
+    if (field?.dashboard !== undefined && ['move-page-up', 'move-page-down', 'remove-from-dashboard'].includes(field.property)) {
+        const owner = view.dashboards[field.dashboard];
+        const index = owner?.pages.indexOf(field.page) ?? -1;
+        if (index >= 0) return { trail: [owner.label, view.pages[field.page].label],
+            siblings: owner.pages.map(id => view.pages[id].label), index };
+    }
     const entry = entries.get(key) ?? entries.get(key.replace(/^dashboard\.\d+\./, ''));
     if (!entry) return;
     const trail = entryIdentity(entry).map(displayLabel);
@@ -334,7 +318,7 @@ function showDashboard(preferredPage, keepSelection) {
 
 function treeIcon(entry) {
     const { node, children } = entry;
-    if (editing && isColumn(node)) return '▥';
+    if (isColumn(node)) return '▥';
     if (node.kind === 'micro') return '·';
     if (node.type === 'group') return '▤';
     if (node.type === 'stack') return '▱';
@@ -348,10 +332,60 @@ function treeIcon(entry) {
     return node.kind === 'page' ? '▣' : '◇';
 }
 
+// Only reuse icons already disclosed by a verified editor capability or the
+// read-only snapshot. The preview helper rejects remote and unsupported icons.
+function structuralIcon(entry) {
+    const fallback = element('span', treeIcon(entry), 'inspector-icon');
+    fallback.setAttribute('aria-hidden', 'true');
+    if (!['widget', 'micro', 'page'].includes(entry.node.kind) ||
+        (entry.node.kind !== 'page' && entry.children.length)) return fallback;
+    const field = editing ? editor.alternateFields(entry.key).find(field => field.property === 'icon' && field.kind === 'icon') :
+        entry.node.fields?.find(field => field.name === 'icon' && field.state !== 'redacted' && field.state !== 'source ambiguous');
+    const preview = localIconPreview(field?.value, root.dataset.configEditor ?? root.dataset.configInspector);
+    if (!preview) return fallback;
+    if (preview.text) { fallback.textContent = preview.text; return fallback; }
+    const image = element('img', undefined, 'inspector-structural-icon');
+    image.alt = '';
+    image.src = preview.src;
+    image.addEventListener('error', () => { fallback.textContent = treeIcon(entry); }, { once: true });
+    fallback.replaceChildren(image);
+    return fallback;
+}
+
+function selectionDescription() {
+    const entry = entries.get(selection);
+    return entry ? (isColumn(entry.node) ? entry.node.label : displayLabel(entry)) : heading.textContent;
+}
+
 function displayLabel(entry) {
-    if (!editing || entry.node.type !== 'group' || entry.node.label.toLowerCase() !== 'group') return entry.node.label;
-    const members = layoutChildren(entry).slice(0, 2).map(child => child.node.label);
-    return members.length ? 'Group · ' + members.join(', ') : 'Group';
+    return structuralPresentation(entry.node, entry.children).title;
+}
+
+// Preserve the source width in accessible names and include the real widget type.
+// These names are for navigation only; the entry key still identifies the object.
+function accessibleEntryLabel(entry) {
+    const { node } = entry;
+    const title = isColumn(node) ? node.label : displayLabel(entry);
+    return title + (node.type && node.type !== title ? ', ' + node.type : '');
+}
+
+function appendStructuralTitle(container, entry, className, includeCount = true, includeType = false) {
+    const { title, width, count, type } = structuralPresentation(entry.node, entry.children);
+    const text = element('span', title, className);
+    container.append(text);
+    if (width) container.append(document.createTextNode(' '), element('small', width, 'inspector-width-label'));
+    if (includeCount && count !== undefined) {
+        const tail = /\S+$/.exec(title);
+        const suffix = element('span', undefined, 'inspector-title-suffix');
+        const countLabel = element('small', String(count), 'inspector-member-count');
+        countLabel.setAttribute('aria-label', count + ' members');
+        if (tail) {
+            text.textContent = title.slice(0, tail.index);
+            suffix.append(element('span', tail[0]), document.createTextNode(' '), countLabel);
+            text.append(suffix);
+        } else container.append(countLabel);
+    }
+    if (includeType && type) container.append(document.createTextNode(' '), element('small', type, 'inspector-widget-type'));
 }
 
 let treeMatches;
@@ -362,10 +396,13 @@ function appendTreeBranch(container, entry, level) {
     const children = treeMatches ? entry.children.filter(child => treeMatches.has(child.key)) : entry.children;
     const row = element('div', undefined, 'inspector-tree-row');
     row.dataset.treeKey = entry.key;
+    if (isColumn(entry.node)) row.dataset.treeContainer = 'column';
+    else if (entry.node.kind === 'section' && ['Head widgets', 'Bottom widgets'].includes(entry.node.label)) row.dataset.treeContainer = 'region';
+    else if (entry.node.kind === 'widget' && entry.children.length) row.dataset.treeContainer = 'widget';
     if (entry.node.type) row.dataset.widgetType = entry.node.type;
     row.setAttribute('role', 'treeitem');
     row.setAttribute('aria-level', level);
-    row.setAttribute('aria-label', displayLabel(entry) + (entry.node.type && entry.node.type !== displayLabel(entry) ? ', ' + entry.node.type : ''));
+    row.setAttribute('aria-label', accessibleEntryLabel(entry));
     row.setAttribute('aria-selected', String(entry.key === selection));
     if (stagedKeys.has(entry.key)) {
         row.dataset.draftChange = '';
@@ -378,35 +415,18 @@ function appendTreeBranch(container, entry, level) {
     const toggle = element('span', children.length ? (open ? '▾' : '▸') : '', 'inspector-tree-toggle');
     if (children.length && !treeMatches) toggle.dataset.treeToggle = '';
     toggle.setAttribute('aria-hidden', 'true');
-    const icon = element('span', treeIcon(entry), 'inspector-icon');
-    icon.setAttribute('aria-hidden', 'true');
+    const icon = structuralIcon(entry);
     const line = element('div', undefined, 'inspector-tree-line');
     const label = element('span', undefined, 'inspector-tree-label');
     label.title = displayLabel(entry);
-    if (editing) {
-        icon.classList.add('inspector-tree-symbol');
-        label.append(icon, element('span', displayLabel(entry), 'inspector-tree-text'));
-    } else label.textContent = displayLabel(entry);
+    icon.classList.add('inspector-tree-symbol');
+    label.append(icon);
+    const title = element('span', undefined, 'inspector-tree-title');
+    appendStructuralTitle(title, entry, 'inspector-tree-text');
+    label.append(title);
     line.append(toggle);
-    if (!editing) line.append(icon);
     line.append(label);
-    if (!editing && entry.node.type && entry.node.type !== entry.node.label) {
-        line.append(document.createTextNode(' '), element('small', entry.node.type, 'inspector-tree-type'));
-    }
-    if (editing) {
-        const fields = editor.alternateFields(entry.key);
-        const append = fields.find(field => field.property === 'append-widget');
-        if (append) {
-            const button = editor.control(entry.key, actionLabel(append, entry), append.property, element, entry.node.label, true);
-            if (button) {
-                button.classList.add('inspector-tree-add');
-                line.append(button);
-            }
-        }
-        if (structuralItem(entry) || fields.some(field => field.property.endsWith('.append-collection'))) {
-            line.append(contextButton(entry));
-        }
-    }
+    if (editing && itemCommands(entry).length) line.append(contextButton(entry));
     row.append(line);
     setTreeTabStop(row, entry.key === treeFocus);
     container.append(row);
@@ -466,12 +486,12 @@ function renderSectionIndex(entry, searchLabel) {
 
 function renderTree(focus = false) {
     if (outline.contains(contextTrigger)) closeItemActions();
-    if (editing) syncGlobalSections();
+    syncGlobalSections();
     const query = treeSearch?.value.trim().toLowerCase();
     treeMatches = query ? new Set() : undefined;
     if (query) {
         for (const entry of entries.values()) {
-            if (![entry.node.label, entry.node.type].some(value => value?.toLowerCase().includes(query))) continue;
+            if (![entry.node.label, entry.node.type, displayLabel(entry)].some(value => value?.toLowerCase().includes(query))) continue;
             for (let match = entry; match; match = match.parent) treeMatches.add(match.key);
         }
     }
@@ -484,13 +504,10 @@ function renderTree(focus = false) {
     const global = element('div', undefined, 'inspector-global-tree');
     global.setAttribute('role', 'group');
     global.setAttribute('aria-label', 'Global configuration');
-    const title = element('div', 'Global configuration', 'inspector-tree-heading');
-    title.setAttribute('aria-hidden', 'true');
-    if (!editing) global.append(title);
     for (const entry of entries.values()) {
         if (!entry.parent && entry.key.startsWith('global.')) appendTreeBranch(global, entry, 1);
     }
-    if (global.children.length > (editing ? 0 : 1)) tree.append(global);
+    if (global.children.length > 0) tree.append(global);
     outline.replaceChildren(tree);
     if (treeMatches?.size === 0) outline.append(element('p', 'No items match your search.', 'inspector-muted'));
     if (!outline.querySelector('[tabindex="0"]')) {
@@ -519,10 +536,6 @@ function focusRow(row) {
 function toggleTree(entry) {
     if (expanded.has(entry.key)) {
         expanded.delete(entry.key);
-        if (!editing && selection?.startsWith(entry.key + '.')) {
-            selection = entry.key;
-            renderSelection();
-        }
     } else {
         expanded.add(entry.key);
     }
@@ -538,13 +551,13 @@ function selectEntry(key, origin) {
     }
     selection = key;
     treeFocus = key;
-    if (editing) layoutRevealSelection = key;
+    layoutRevealSelection = key;
     if (origin === 'layout') {
+        // An active filter can hide the layout selection entirely. Clear it only
+        // when it excludes the selected item, rather than leaving no visible selection.
+        if (treeMatches && !treeMatches.has(key)) treeSearch.value = '';
         for (let parent = entries.get(key).parent; parent; parent = parent.parent) expanded.add(parent.key);
         renderTree();
-        const current = outline.querySelector('[tabindex="0"] > .inspector-tree-line');
-        if (editing) revealInPane(outline, current);
-        else current?.scrollIntoView({ block: 'nearest' });
     } else {
         outline.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected', 'false');
         const row = outline.querySelector('[data-tree-key="' + key + '"]');
@@ -556,7 +569,8 @@ function selectEntry(key, origin) {
         }
     }
     renderSelection();
-    if (editing && narrow.matches) {
+    if (origin === 'layout') revealStructureSelection();
+    if (narrow.matches) {
         if (workspace.dataset.panel !== 'properties') {
             const panel = workspace.dataset.panel === 'layout' ? 'layout' : 'structure';
             const scroller = panel === 'layout' ? layout : outline;
@@ -565,26 +579,29 @@ function selectEntry(key, origin) {
         selectPanel('properties');
         heading.focus({ preventScroll: true });
         heading.scrollIntoView({ block: 'nearest' });
-    } else if (!editing && narrow.matches && referencePanelLabels.has(entry.node.kind)) {
-        selectPanel('layout');
-        layoutHeading.focus();
-    } else if (editing) {
+    } else {
         properties.parentElement.scrollTop = 0;
     }
 }
 
+function revealStructureSelection() {
+    revealInPane(outline, outline.querySelector('[aria-selected="true"] > .inspector-tree-line'));
+}
+
 function revealInPane(pane, item) {
-    if (!item || !pane.clientHeight || pane.scrollHeight <= pane.clientHeight) return;
+    if (!item || !item.getClientRects().length || !pane.clientHeight || pane.scrollHeight <= pane.clientHeight) return;
     const bounds = pane.getBoundingClientRect();
     const target = item.getBoundingClientRect();
-    if (target.top < bounds.top) pane.scrollTop += target.top - bounds.top - 5;
-    else if (target.bottom > bounds.bottom) pane.scrollTop += target.bottom - bounds.bottom + 5;
+    const top = bounds.top + pane.clientTop;
+    const bottom = top + pane.clientHeight;
+    if (target.top < top) pane.scrollTop += target.top - top - 5;
+    else if (target.bottom > bottom) pane.scrollTop += Math.min(target.top - top, target.bottom - bottom + 5);
 }
 
 treeSearch?.addEventListener('input', () => renderTree());
 
 outline.addEventListener('click', event => {
-    if (event.target.closest('.inspector-tree-add, .inspector-context-trigger')) return;
+    if (event.target.closest('.inspector-context-trigger')) return;
     const row = event.target.closest('.inspector-tree-line')?.parentElement;
     if (!row) return;
     focusRow(row);
@@ -625,7 +642,8 @@ function locationLabel(source) {
     const occurrence = sources.get(source.occurrence);
     if (!occurrence?.name) return occurrence?.opaque ? 'Protected source' : 'Source unavailable';
     const reuse = sourceUses.get(occurrence.definition) ?? 0;
-    return occurrence.name + ' · Line ' + source.line + (reuse > 1 ? ' · Shared by ' + reuse + ' references' : '');
+    return occurrence.name + (source.line > 0 ? ' · Line ' + source.line : '') +
+        (reuse > 1 ? ' · Shared by ' + reuse + ' references' : '');
 }
 
 function property(list, label, value, note, control) {
@@ -652,15 +670,107 @@ function fieldLabel(name) {
     }).join(' · ');
 }
 
+// Membership actions are scoped to the selected dashboard, independently
+// of the page whose widget settings are currently loaded.
+function renderDashboardPages(entry) {
+    const owner = view.dashboards[Number(dashboard.value)];
+    if (!owner) return;
+    const section = element('section', undefined, 'inspector-dashboard-pages');
+    section.setAttribute('aria-label', 'Pages in this dashboard');
+    section.append(element('h4', 'Pages in this dashboard'));
+    const tools = element('div', undefined, 'inspector-dashboard-page-tools');
+    const seen = new Set();
+    for (const key of ['dashboard-tools.' + dashboard.value, 'dashboard.' + dashboard.value + '.' + pageKey, pageKey]) {
+        for (const field of editor.alternateFields(key)) {
+            if (!['create-page', 'add-existing-page'].includes(field.property) || seen.has(field.property)) continue;
+            const control = editor.control(key, actionLabel(field, entry), field.property, element, owner.label, false, owner.label);
+            if (control) {
+                tools.append(control);
+                seen.add(field.property);
+            }
+        }
+    }
+    if (tools.childElementCount) section.append(tools);
+    const members = element('ul', undefined, 'inspector-reference-list');
+    for (const id of owner.pages) {
+        const name = view.pages[id].label;
+        const row = element('li', undefined, 'inspector-dashboard-page');
+        const label = element('button', name, 'inspector-dashboard-page-label');
+        label.type = 'button';
+        label.addEventListener('click', () => {
+            if (page.value !== String(id)) {
+                page.value = String(id);
+                page.dispatchEvent(new Event('change'));
+            } else selectEntry('page.' + id, 'tree');
+        });
+        row.append(label);
+        const commands = () => {
+            const key = 'dashboard.' + dashboard.value + '.page.' + id;
+            const actions = editor.alternateFields(key).filter(field =>
+                ['move-page-up', 'move-page-down', 'remove-from-dashboard'].includes(field.property));
+            if (actions.length) return actions.map(field => ({ key, field, label: actionLabel(field, entry), context: name, dashboardLabel: owner.label }));
+            const definition = 'page.' + id;
+            return editor.alternateFields(definition).filter(field => ['move-page-up', 'move-page-down'].includes(field.property))
+                .map(field => ({ key: definition, field, label: actionLabel(field, entry), context: name, dashboardLabel: owner.label }));
+        };
+        if (commands().length) row.append(actionTrigger(name, commands));
+        members.append(row);
+    }
+    section.append(members);
+    properties.append(section);
+}
+
+// Inspect mode only consumes the accepted projection. It never constructs
+// writable fields, acquires capabilities, or uses the mutation renderer.
+function renderInspection(entry) {
+    const { node } = entry;
+    const sourceNode = node.scope === 'footer' ? entries.get(entry.controlKey)?.node ?? node : node;
+    const inspection = element('div');
+    const summary = element('section', undefined, 'inspector-settings-group');
+    const details = element('dl');
+    if (node.kind === 'page') {
+        const count = view.dashboards.filter(item => item.pages.includes(Number(page.value))).length;
+        property(details, 'Dashboard membership', count > 1 ? 'Shared page · ' + count + ' dashboards' : 'One dashboard');
+    }
+    const width = isColumn(node) ? columnWidth(node.label) : undefined;
+    if (width) property(details, 'Size', width);
+    if (node.kind === 'diagnostics') property(details, 'Messages', String(view.diagnostics?.length ?? 0));
+    if (node.kind === 'schema') property(details, 'Widget types', String(view.schema.length));
+    if (details.childElementCount) {
+        summary.append(details);
+        inspection.append(summary);
+    }
+    // Snapshot property names are relative to the selected node. Adapt only
+    // presentation metadata, leaving every value and redaction state intact.
+    const settings = (sourceNode.fields ?? []).map(field => ({ ...field, property: field.name }));
+    renderSettings(inspection, entry, settings, undefined, true);
+    if (sourceNode.source || sourceNode.reason) {
+        const section = element('section', undefined, 'inspector-settings-group inspector-file-section inspector-source-block');
+        section.append(element('h4', 'Source'), element('span', locationLabel(sourceNode.source), 'inspector-source-label'));
+        if (sourceNode.reason) section.append(element('small', sourceNode.reason, 'inspector-muted'));
+        inspection.append(section);
+    }
+    if (node.kind === 'diagnostics' || node.kind === 'schema') inspection.append(globalLayout(entry));
+    properties.append(inspection);
+    if (node.kind === 'dashboard') renderDashboardPages(entry);
+    if (['widget-defaults', 'theme-presets', 'footer', 'footer-left', 'footer-right'].includes(node.scope)) {
+        renderSectionIndex(entry, node.scope === 'widget-defaults' ? 'Find widget defaults' :
+            node.scope === 'theme-presets' ? 'Find a theme preset' : 'Find a footer item');
+    }
+}
+
 function renderProperties(entry) {
-    heading.textContent = entry ? displayLabel(entry) : 'Selection';
+    if (properties.contains(contextTrigger)) closeItemActions();
+    heading.replaceChildren();
+    if (entry) appendStructuralTitle(heading, entry, 'inspector-selection-title', false);
+    else heading.textContent = entry?.node.label ?? 'Selection';
     properties.replaceChildren();
-    if (editing) {
+    {
         const context = find('selection-context');
         const trail = [];
         for (let parent = entry?.parent; parent; parent = parent.parent) {
             const target = parent;
-            trail.unshift(navigationButton(parent.node.label, () => selectEntry(target.key, 'layout')));
+            trail.unshift(navigationButton(displayLabel(parent), () => selectEntry(target.key, 'layout')));
         }
         if (!trail.length && dashboard.value === globalChoice) trail.push('Global settings');
         if (entry?.node.type && entry.node.type !== entry.node.label) trail.push(fieldLabel(entry.node.type));
@@ -671,44 +781,11 @@ function renderProperties(entry) {
         });
         context.hidden = !trail.length;
     }
+    find('property-search').hidden = entry?.node.kind === 'sources';
     if (!entry) return;
     const { node } = entry;
     const projectedFields = node.fields ?? [];
     delete properties.dataset.scalarGlobal;
-    if (!editing) {
-        const kind = isColumn(node) ? 'Column' : kindLabels[node.kind];
-        const inspection = element('div');
-        inspection.append(element('p', node.type ? kind + ' · ' + node.type : kind, 'inspector-muted'));
-        const summary = element('dl');
-        if (node.kind === 'dashboard') {
-            const count = view.dashboards[Number(dashboard.value)]?.pages.length ?? 0;
-            property(summary, 'Pages', String(count));
-        } else if (node.kind === 'page') {
-            const count = view.dashboards.filter(item => item.pages.includes(Number(page.value))).length;
-            property(summary, 'Dashboard membership', count > 1 ? 'Shared page · ' + count + ' dashboards' : 'One dashboard');
-        }
-        const width = isColumn(node) ? columnWidth(node.label) : undefined;
-        if (width) property(summary, 'Column size', width);
-        if (node.source || node.reason) property(summary, 'Source', locationLabel(node.source), node.reason);
-        if (node.kind === 'diagnostics') property(summary, 'Messages', String(view.diagnostics?.length ?? 0));
-        if (node.kind === 'schema') property(summary, 'Widget types', String(view.schema.length));
-        if (summary.childElementCount) inspection.append(summary);
-        if (projectedFields.length) {
-            const fields = element('dl', undefined, 'inspector-fields');
-            for (const field of projectedFields) {
-                const state = fieldState(field);
-                const value = field.value === '' ? 'Empty string' : field.value ?? state;
-                const notes = [field.value === undefined ? '' : state, field.effective === undefined ? '' : 'Effective: ' + field.effective];
-                if (field.origin && field.origin !== 'Built-in widget default') notes.push(field.origin);
-                if (field.source) notes.push(locationLabel(field.source));
-                property(fields, fieldLabel(field.name), value, notes.filter(Boolean).join(' · '));
-            }
-            inspection.append(fields);
-        }
-        properties.append(inspection);
-        return;
-    }
-
     const fromLayout = (settingsReturn?.panel ?? workspace.dataset.navigator) === 'layout';
     const back = element('button', fromLayout ? '‹ Layout' : '‹ Structure', 'inspector-back-to-tree');
     back.type = 'button';
@@ -726,6 +803,10 @@ function renderProperties(entry) {
     properties.append(back);
     if (node.kind === 'sources') {
         properties.append(fileBrowser());
+        return;
+    }
+    if (!editing) {
+        renderInspection(entry);
         return;
     }
 
@@ -758,6 +839,15 @@ function renderProperties(entry) {
         if (field.property === 'append-widget') control.classList.add('inspector-add-action');
         toolbar.append(control);
     }
+    const identityFields = node.kind === 'page' ? [entry.key, 'dashboard.' + dashboard.value + '.' + entry.key] :
+        node.kind === 'dashboard' ? ['dashboard-tools.' + dashboard.value] : [];
+    for (const key of identityFields) {
+        for (const field of editor.alternateFields(key)) {
+            if (!['rename-page', 'change-page-route', 'rename-dashboard'].includes(field.property)) continue;
+            if (actions.some(action => action.property === field.property)) continue;
+            toolbar.append(editor.control(key, actionLabel(field, entry), field.property, element, node.label));
+        }
+    }
     if (toolbar.childElementCount) properties.append(toolbar);
     if (sectionIndex) renderSectionIndex(entry, node.scope === 'widget-defaults' ? 'Find widget defaults' : 'Find a theme preset');
     if (pageTheme) properties.append(element('p', 'Unset settings inherit the active theme.', 'inspector-muted'));
@@ -785,21 +875,19 @@ function renderProperties(entry) {
         properties.append(section);
     }
     const file = sources.get(node.source?.occurrence);
-    const pageSource = ['page', 'widget', 'micro'].includes(node.kind) && file?.name;
-    if (!pageSource && file?.name) properties.append(element('p', locationLabel(node.source), 'inspector-object-source'));
-    if (fileActions.length || templates.length || pageSource) {
+    const hasSource = Boolean(file?.name);
+    if (fileActions.length || templates.length || hasSource) {
         const section = element('section', undefined, 'inspector-settings-group inspector-file-section inspector-source-block');
-        section.append(element('h4', 'File location'));
-        if (pageSource) {
-            section.append(navigationButton(file.name, () => openSourceFile(file)));
-            if (node.source.line > 0) section.append(element('small', 'Line ' + node.source.line));
+        section.append(element('h4', 'Source'));
+        if (hasSource) {
+            section.append(element('span', locationLabel(node.source), 'inspector-source-label'));
         }
         for (const id of new Set(node.templateIncludes ?? [])) {
             const templateSource = sources.get(id);
             if (templateSource?.name) {
                 const uses = sourceUses.get(templateSource.definition) ?? 1;
-                section.append(navigationButton(templateSource.name + ' · ' + uses + (uses === 1 ? ' use' : ' uses'),
-                    () => openSourceFile(templateSource)));
+                section.append(element('span', templateSource.name + ' · ' + uses + (uses === 1 ? ' use' : ' uses'),
+                    'inspector-source-label'));
             }
         }
         const targets = new Map();
@@ -834,9 +922,6 @@ function renderProperties(entry) {
     renderCollections(properties, entry, display.collections);
     if (eligible.some(field => /^(?:append|replace|remove)-provider-profile$/.test(field.property) || field.kind === 'profile-choice')) {
         properties.append(element('p', 'Provider profiles supply operator-managed settings. The controls shown in Settings are editable. Protected settings and credentials are hidden.', 'inspector-muted'));
-    } else if (editor.contextVerified?.() && (isColumn(node) || node.kind === 'region') &&
-        eligible.some(field => field.property === 'append-widget')) {
-        properties.append(element('p', 'No provider profile is available for this destination with your current access.', 'inspector-muted'));
     }
     if (additional.length) {
         const more = element('details', undefined, 'inspector-more-settings');
@@ -872,13 +957,7 @@ function renderProperties(entry) {
         });
         properties.append(more);
     }
-    if (node.kind === 'dashboard' && view.dashboards[Number(dashboard.value)]?.pages.length) {
-        const members = element('ul', undefined, 'inspector-reference-list');
-        for (const id of view.dashboards[Number(dashboard.value)].pages) {
-            members.append(element('li', view.pages[id].label));
-        }
-        properties.append(element('h4', 'Pages in this dashboard'), members);
-    }
+    if (node.kind === 'dashboard') renderDashboardPages(entry);
     if (!sectionIndex && !footerSide && node.scope !== 'footer' &&
         !toolbar.childElementCount && !settings.length && !templates.length && !fileActions.length && node.kind !== 'dashboard') {
         let explanation = 'No editable settings or actions for this item.';
@@ -908,10 +987,6 @@ function renderProperties(entry) {
     if (node.kind === 'micro' && !actions.length && !editor.enumerationIncomplete()) {
         properties.append(element('p', 'Management actions require a verified entry and compatible placement.', 'inspector-muted'));
     }
-    if (['page', 'widget', 'micro'].includes(node.kind) && !editor.enumerationIncomplete() &&
-        !eligible.some(field => field.property.endsWith('-include'))) {
-        properties.append(element('p', 'Include actions require a verified literal block or a complete leaf include with a writable reference.', 'inspector-muted'));
-    }
     if (['html', 'custom-api'].includes(node.type) && !editor.enumerationIncomplete() &&
         !eligible.some(field => field.kind === 'template')) {
         properties.append(element('p', 'Template authoring requires the operator’s restricted template policy and a verified literal source. Status bar Custom API uses its fixed JSON format.', 'inspector-muted'));
@@ -927,13 +1002,13 @@ function collectionDisplayName(name, index, item) {
     return collectionItemName(item) ?? (singular === 'group' ? 'Group ' + index : 'Untitled ' + singular + ' ' + index);
 }
 
-function renderSettings(container, entry, settings, item) {
+function renderSettings(container, entry, settings, item, readOnly = false) {
     const rank = name => {
         const index = collectionFieldOrder.indexOf(name);
         return index < 0 ? collectionFieldOrder.length : index;
     };
-    const prefix = item ? item.path + '.' : entry.settingPrefix ?? '';
-    const themed = ['theme', 'page-theme'].includes(entry.node.scope) || prefix.startsWith('theme.presets.');
+    const prefix = readOnly ? '' : item ? item.path + '.' : entry.settingPrefix ?? '';
+    const themed = !readOnly && (['theme', 'page-theme'].includes(entry.node.scope) || prefix.startsWith('theme.presets.'));
     const groupFields = themed ? settings.map(field => {
         const path = field.property.slice((prefix || 'theme.').length);
         return !path.includes('.') && !field.group && !isStructuralField(field) ?
@@ -947,6 +1022,15 @@ function renderSettings(container, entry, settings, item) {
         if (item) rows.sort((a, b) => rank(a.name) - rank(b.name));
         for (const { field, name } of rows) {
             const label = fieldLabel(name);
+            if (readOnly) {
+                const state = fieldState(field);
+                const value = field.value === '' ? 'Empty string' : field.value ?? state;
+                const notes = [field.value === undefined ? '' : state, field.effective === undefined ? '' : 'Effective: ' + field.effective];
+                if (field.origin && field.origin !== 'Built-in widget default') notes.push(field.origin);
+                if (field.source) notes.push(locationLabel(field.source));
+                property(fields, label, value, notes.filter(Boolean).join(' · '));
+                continue;
+            }
             if (isStructuralField(field) && field.kind !== 'template') {
                 const action = field.property.endsWith('.append-collection') ? 'Add item' :
                     field.property.endsWith('-include') ? actionLabel(field, entry) : label;
@@ -966,9 +1050,15 @@ function renderSettings(container, entry, settings, item) {
             } else if (field.value === '') {
                 origin = 'Configured · Empty string';
             }
-            const note = [origin, field.help, field.kind === 'template' && field.options?.join(', ')].filter(Boolean).join(' · ');
+            const note = [field.help, field.kind === 'template' && field.options?.join(', ')].filter(Boolean).join(' · ');
             property(fields, label, '', note, editor.control(entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key), label, field.property, element, item?.context ?? entry.node.label));
             fields.lastElementChild.dataset.settingKind = field.kind;
+            if (origin) {
+                const details = fields.lastElementChild.lastElementChild;
+                const state = element('small', origin, 'inspector-value-origin');
+                if (note) details.insertBefore(state, details.lastElementChild);
+                else details.append(state);
+            }
             const staged = element('small', undefined, 'inspector-staged-value');
             staged.dataset.settingStaged = '';
             staged.hidden = true;
@@ -1007,12 +1097,18 @@ function renderCollections(container, entry, collections, parentLabel = entry.no
             const key = entry.key + ':' + item.path;
             card.dataset.collectionKey = key;
             card.open = collectionDisclosure.get(key) ?? (items.size === 1 && item.collections.size > 0);
-            card.append(element('summary', itemLabel));
+            const summary = element('summary', itemLabel);
+            const itemActions = item.fields.filter(field => collectionItemAction(field, item));
+            const commands = () => itemActions.map(field => ({ key: entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key),
+                field, label: fieldLabel(field.property.split('.').at(-1)) + ' · ' + itemLabel, context }));
+            if (itemActions.length) summary.append(actionTrigger(itemLabel, commands));
+            card.append(summary);
             const populate = () => {
                 if (card.childElementCount > 1) return;
                 const body = element('div', undefined, 'inspector-collection-body');
                 renderCollections(body, entry, item.collections, context);
-                renderSettings(body, entry, item.fields, { path: item.path, label: itemLabel, context });
+                renderSettings(body, entry, item.fields.filter(field => !collectionItemAction(field, item)),
+                    { path: item.path, label: itemLabel, context });
                 card.append(body);
             };
             if (!large || card.open) populate();
@@ -1038,7 +1134,10 @@ function renderCollections(container, entry, collections, parentLabel = entry.no
             const applyFilter = () => {
                 const query = filter.value.trim().toLowerCase();
                 collectionFilters.set(filterKey, filter.value);
-                for (const { card, itemLabel } of itemRows) card.hidden = !itemLabel.includes(query);
+                for (const { card, itemLabel } of itemRows) {
+                    card.hidden = !itemLabel.includes(query);
+                    if (card.hidden && card.contains(contextTrigger)) closeItemActions();
+                }
                 empty.hidden = itemRows.some(({ card }) => !card.hidden);
             };
             header.after(filter, empty);
@@ -1059,25 +1158,19 @@ function layoutButton(entry) {
     const button = element('button', undefined, 'inspector-card');
     button.type = 'button';
     button.dataset.layoutKey = key;
-    if (editing) button.dataset.layoutKind = node.type ?? (isColumn(node) ? 'column' : node.kind);
-    button.setAttribute('aria-label', displayLabel(entry) + (node.type && node.type !== displayLabel(entry) ? ', ' + node.type : ''));
+    button.dataset.layoutKind = node.type ?? (isColumn(node) ? 'column' : node.kind);
+    button.setAttribute('aria-label', accessibleEntryLabel(entry));
     button.setAttribute('aria-pressed', String(selection === key));
-    const icon = element('span', treeIcon(entry), 'inspector-icon');
-    icon.setAttribute('aria-hidden', 'true');
+    const icon = structuralIcon(entry);
     const label = element('span', undefined, 'inspector-card-name');
-    const width = editing && isColumn(node) ? /^(Column(?: \d+)?) · (\w+)$/.exec(node.label) : null;
-    label.append(element('span', width ? width[1] : displayLabel(entry), 'inspector-card-title'));
-    if (width) label.append(element('small', width[2]));
-    button.title = displayLabel(entry);
+    appendStructuralTitle(label, entry, 'inspector-card-title', !(layoutDraftVisible && layoutDraft), true);
+    button.title = isColumn(node) ? node.label : displayLabel(entry);
     if (entry.draft) {
         button.disabled = true;
         button.dataset.draftWidget = '';
     }
     if (stagedKeys.has(key)) button.dataset.draftChange = '';
     button.append(icon, label);
-    if (node.type && node.type !== node.label && (!editing || !entry.children.length)) {
-        label.append(document.createTextNode(' '), element('small', node.type));
-    }
     if (!entry.draft) layoutCards.set(key, button);
     return button;
 }
@@ -1135,7 +1228,7 @@ function renderManagement() {
             }
         }
         if (fileActions.childElementCount) {
-            fileActions.prepend(element('strong', 'File location'));
+            fileActions.prepend(element('strong', 'Source'));
             actions.append(fileActions);
         }
         if (label === 'page') {
@@ -1149,6 +1242,24 @@ function renderManagement() {
             if (!editor.enumerationIncomplete() && !groups.some(([, fields]) => fields.some(field => field.property === 'create-page'))) {
                 actions.append(element('small', 'Adding a page requires writable definition and reference sources, plus compatible dashboard access rules.'));
             }
+        }
+        if (label === 'dashboard' && entry.node.label !== 'Default' &&
+            !groups.some(([, fields]) => fields.some(field => field.property === 'remove-dashboard'))) {
+            // Do not synthesize a writable action: only the server can issue
+            // removal handles. Explain the restriction in the same menu.
+            const unavailable = element('button', 'Remove dashboard');
+            unavailable.type = 'button';
+            unavailable.disabled = true;
+            const reason = element('small', editor.dashboardRemovalBlockedByAccess(dashboard.value)
+                ? 'This dashboard is referenced by access or guest rules. An operator must update those rules before it can be removed.'
+                : editor.enumerationIncomplete() ? 'Dashboard removal may not have been checked.'
+                    : editor.alternateFields(visibleDashboardKey).some(field => field.property === 'rename-dashboard')
+                        ? 'The dashboard name is writable, but the complete membership block could not be verified for removal.'
+                        : 'Removal requires a verified writable dashboard membership source.');
+            const reasonID = 'inspector-dashboard-removal-reason';
+            reason.id = reasonID;
+            unavailable.setAttribute('aria-describedby', reasonID);
+            actions.append(unavailable, reason);
         }
         if (label === 'dashboard' && !editor.enumerationIncomplete() && !editor.alternateFields(visibleDashboardKey).some(field => field.property === 'rename-dashboard')) {
             actions.append(element('small', 'The default dashboard and dashboards named in access or guest rules cannot be renamed here.'));
@@ -1182,32 +1293,72 @@ function actionLabel(field, entry) {
     if (field.property === 'add-existing-page') return 'Reference existing page';
     if (field.property === 'move-to-column') return 'Move widget to';
     if (field.property === 'move-widgets-to') return 'Move consecutive widgets';
-    if (field.property === 'group-siblings') return 'Group consecutive widgets';
     if (field.property === 'duplicate-widget-to') return 'Duplicate widget to';
     if (field.property !== 'append-widget') return fieldLabel(field.property);
     return field.scope === 'footer' || entry.node.type === 'status-bar' ? 'Add micro-widget' : 'Add widget';
 }
 
-function structuralItem(entry) {
-    return ['widget', 'micro', 'page', 'region'].includes(entry.node.kind) || isColumn(entry.node);
+// Only advertised structural capabilities belong in the row menu. Property,
+// provider configuration and source-file settings stay in their own forms.
+function itemCommands(entry) {
+    const groups = [[entry.key, editor.alternateFields(entry.key)]];
+    if (entry.node.kind === 'page') {
+        const key = 'dashboard.' + dashboard.value + '.' + entry.key;
+        groups.push([key, editor.alternateFields(key)]);
+    } else if (entry.node.kind === 'dashboard' && dashboard.value !== globalChoice) {
+        const key = 'dashboard-tools.' + dashboard.value;
+        groups.push([key, editor.alternateFields(key)]);
+    }
+    const commands = [];
+    const seen = new Set();
+    for (const [key, fields] of groups) {
+        for (const field of fields) {
+            if (!isStructuralField(field) || field.kind === 'template' || field.property.includes('.') ||
+                /^(rename-|change-page-route$)|-include$/.test(field.property) ||
+                ['move-to-column', 'move-widgets-to', 'duplicate-widget', 'duplicate-widget-to'].includes(field.property) ||
+                seen.has(field.handle)) continue;
+            seen.add(field.handle);
+            const label = field.property === 'append-widget' && ['group', 'stack', 'split-column'].includes(entry.node.type)
+                ? 'Add member' : actionLabel(field, entry);
+            commands.push({ key, field, label, context: entry.node.label });
+        }
+    }
+    return commands;
 }
 
-function contextButton(entry) {
-    const actions = element('button', '⋯', 'inspector-context-trigger');
+function collectionItemAction(field, item) {
+    return ['move-up', 'move-down', 'duplicate-item', 'remove-item'].some(action =>
+        field.kind === 'action' && field.property === item.path + '.' + action);
+}
+
+function actionTrigger(title, commands) {
+    const actions = element('button', undefined, 'inspector-context-trigger');
     actions.type = 'button';
-    actions.title = 'Actions for ' + displayLabel(entry);
+    actions.title = 'Actions for ' + title;
     actions.setAttribute('aria-label', actions.title);
     actions.setAttribute('aria-controls', 'inspector-item-actions');
     actions.setAttribute('aria-expanded', 'false');
-    actions.addEventListener('click', () => openItemActions(entry, actions));
+    actions.addEventListener('click', event => {
+        // Collection summaries must not expand when their action button is used.
+        event.preventDefault();
+        event.stopPropagation();
+        openItemActions(title, actions, commands());
+    });
     return actions;
+}
+
+function contextButton(entry) {
+    return actionTrigger(isColumn(entry.node) ? entry.node.label : displayLabel(entry), () => itemCommands(entry));
 }
 
 function closeItemActions(restoreFocus = false) {
     const panel = find('item-actions');
     if (!panel?.matches(':popover-open')) return;
     panel.hidePopover();
-    if (restoreFocus) contextTrigger?.focus({ preventScroll: true });
+    if (restoreFocus) {
+        if (contextTrigger?.isConnected && contextTrigger.getClientRects().length) contextTrigger.focus({ preventScroll: true });
+        else heading.focus({ preventScroll: true });
+    }
 }
 
 function positionItemActions(panel, trigger) {
@@ -1230,7 +1381,15 @@ function positionItemActions(panel, trigger) {
     panel.style.top = Math.max(8, Math.min(top, innerHeight - panel.offsetHeight - 8)) + 'px';
 }
 
-function openItemActions(entry, trigger) {
+function actionSection(property) {
+    const action = property.split('.').at(-1);
+    if (action.startsWith('move-') || ['page-include-up', 'page-include-down'].includes(action)) return 0;
+    if (/^(remove-|delete-)/.test(action)) return 3;
+    if (/^(append-|add-|create-|insert-)/.test(action)) return 1;
+    return 2;
+}
+
+function openItemActions(title, trigger, commands) {
     const panel = find('item-actions');
     if (panel.matches(':popover-open') && contextTrigger === trigger) {
         closeItemActions(true);
@@ -1239,87 +1398,39 @@ function openItemActions(entry, trigger) {
     closeItemActions();
     contextTrigger = trigger;
     const body = find('item-actions-body');
-    find('item-actions-title').textContent = displayLabel(entry);
-    const addCommand = (label, run) => {
-        const command = element('button', label);
-        command.type = 'button';
-        command.addEventListener('click', () => { closeItemActions(true); run(); });
-        body.append(command);
-    };
+    find('item-actions-title').textContent = title;
     body.replaceChildren();
-    addCommand('Show settings', () => {
-        selectEntry(entry.key, outline.contains(trigger) ? 'tree' : 'layout');
-        showCurrentSettings();
-    });
-    if (entry.key.startsWith('page.') && (entry.children.length || isColumn(entry.node))) {
-        addCommand('Focus in layout', () => {
-            selectPanel('layout');
-            focusLayout(entry.key);
-        });
+    let previousSection;
+    for (const { key, field, label, context, dashboardLabel } of commands.sort((a, b) =>
+        actionSection(a.field.property) - actionSection(b.field.property))) {
+        const control = editor.control(key, label, field.property, element, context, false, dashboardLabel);
+        if (!control) continue;
+        const section = actionSection(field.property);
+        if (previousSection !== undefined && section !== previousSection) body.append(element('hr'));
+        previousSection = section;
+        if (section === 3) control.classList.add('inspector-destructive');
+        // Enum and text actions still need their labelled input, not an
+        // ambiguous value or an immediate mutation.
+        if (control.tagName !== 'BUTTON') {
+            const row = element('div', undefined, 'inspector-context-field');
+            row.append(element('span', label), control);
+            body.append(row);
+        } else body.append(control);
     }
-    if (entry.parent?.children.some(sibling => sibling !== entry && expanded.has(sibling.key))) {
-        addCommand('Collapse sibling branches', () => {
-            for (const sibling of entry.parent.children) if (sibling !== entry) expanded.delete(sibling.key);
-            renderTree();
-        });
-    }
-    if (entry.node.kind === 'widget' && entry.children.length) {
-        addCommand(layoutExpanded.has(entry.key) ? 'Collapse members' : 'Expand members', () => {
-            if (layoutExpanded.has(entry.key)) {
-                layoutExpanded.delete(entry.key);
-            } else layoutExpanded.add(entry.key);
-            layoutKey = undefined;
-            renderTree();
-            renderSelection();
-            layoutCards.get(entry.key)?.focus();
-        });
-    }
-    const groups = [[entry.key, editor.alternateFields(entry.key)]];
-    if (entry.node.kind === 'page') {
-        const key = 'dashboard.' + dashboard.value + '.' + entry.key;
-        groups.push([key, editor.alternateFields(key)]);
-    }
-    let verified = 0;
-    for (const [key, fields] of groups) {
-        for (const field of fields) {
-            const collection = field.property.endsWith('.append-collection');
-            if (!collection && !isStructuralField(field) && !(isColumn(entry.node) && field.property === 'size')) continue;
-            if ((!collection && field.property.includes('.')) || field.kind === 'template') continue;
-            const label = field.property === 'append-widget' && ['group', 'stack', 'split-column'].includes(entry.node.type)
-                ? 'Add member' : collection ? 'Add to ' + fieldLabel(field.property.slice(0, -'.append-collection'.length)) : actionLabel(field, entry);
-            const control = editor.control(key, label, field.property, element, entry.node.label);
-            if (!control) continue;
-            body.append(control);
-            verified++;
-        }
-    }
-    if (!verified || isColumn(entry.node) && !groups[0][1].some(field => field.property === 'remove-column')) {
-        body.append(element('p', isColumn(entry.node) && entry.children.length
-            ? 'Move the widgets out before removing this column.'
-            : 'Available actions depend on the source file, permissions and valid layout.', 'inspector-muted'));
-    }
+    if (!body.childElementCount) return;
     trigger.setAttribute('aria-expanded', 'true');
     panel.showPopover({ source: trigger });
     positionItemActions(panel, trigger);
     editor.update?.();
-    panel.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+    body.querySelector('button:not(:disabled), select:not(:disabled), input:not(:disabled)')?.focus({ preventScroll: true });
 }
 
 function layoutRow(entry) {
     const card = layoutButton(entry);
-    if (!editing || layoutDraftVisible && layoutDraft || entry.draft) return card;
+    if (layoutDraftVisible && layoutDraft || entry.draft) return card;
     const row = element('div', undefined, 'inspector-layout-row');
     row.append(card);
-    const append = editor.alternateFields(entry.key).find(field => field.property === 'append-widget');
-    if (append) {
-        const label = ['group', 'stack', 'split-column'].includes(entry.node.type) ? 'Add member' : actionLabel(append, entry);
-        const add = editor.control(entry.key, label, append.property, element, entry.node.label, true);
-        if (add) {
-            add.classList.add('inspector-layout-add-button');
-            row.append(add);
-        }
-    }
-    row.append(contextButton(entry));
+    if (editing && itemCommands(entry).length) row.append(contextButton(entry));
     return row;
 }
 
@@ -1399,11 +1510,6 @@ function projectDraftLayout() {
             if (['remove-column', 'remove-widget'].includes(action)) children.splice(index, 1);
             if (action === 'duplicate-widget') children.splice(index + 1, 0, draftNode(source.node, source.children));
             if (action === 'ungroup') children.splice(index, 1, ...source.children);
-            if (action === 'group-siblings') {
-                const count = Number(value);
-                const members = children.slice(index, index + count);
-                children.splice(index, count, draftNode({ label: 'Group', type: 'group', kind: 'widget' }, members));
-            }
             const offset = { 'move-up': -1, 'move-down': 1, 'move-column-left': -1, 'move-column-right': 1 }[action];
             if (offset) [children[index], children[index + offset]] = [children[index + offset], children[index]];
         });
@@ -1431,9 +1537,18 @@ function layoutWidgets(entriesToRender, parent, containingType) {
         if (children.length) {
             const details = element('details', undefined, 'inspector-container');
             details.dataset.layoutGroup = entry.key;
-            if (editing) details.dataset.layoutKind = entry.node.type ?? entry.node.kind;
+            details.dataset.layoutKind = entry.node.type ?? entry.node.kind;
             const label = {group: 'Group members', stack: 'Stack members', 'split-column': 'Split columns'}[entry.node.type] ?? 'Nested widgets';
-            details.append(element('summary', label + ' (' + children.length + ')'));
+            const summary = element('summary', label + ' (' + children.length + ')');
+            if (!entry.draft && !(layoutDraftVisible && layoutDraft)) {
+                // Keep native disclosure and selection as separate keyboard targets.
+                block.classList.add('inspector-integrated-disclosure');
+                const description = label + ' (' + children.length + ') for ' + displayLabel(entry);
+                summary.textContent = '';
+                summary.append(element('span', description, 'visually-hidden'));
+                summary.title = description;
+            }
+            details.append(summary);
             // Build the nested composition only while it is expanded.
             if (layoutExpanded.has(entry.key) || entry.draft || layoutDraftChildren.has(entry.key)) {
                 details.open = true;
@@ -1458,7 +1573,18 @@ function layoutRegion(entry) {
     if (region.dataset.width === 'unknown') region.append(element('small', 'Column width unavailable', 'inspector-muted'));
     const children = layoutChildren(entry);
     if (children.length) region.append(layoutWidgets(children, entry));
-    else region.append(element('small', 'Empty region', 'inspector-muted'));
+    else {
+        const empty = element('div', undefined, 'inspector-empty-region');
+        empty.append(element('small', 'Empty region', 'inspector-muted'));
+        if (editing && !entry.draft && !(layoutDraftVisible && layoutDraft)) {
+            const add = editor.control(entry.key, 'Add widget', 'append-widget', element, entry.node.label);
+            if (add) {
+                add.classList.add('inspector-empty-add');
+                empty.append(add);
+            }
+        }
+        region.append(empty);
+    }
     return region;
 }
 
@@ -1506,46 +1632,11 @@ function footerLayout(entry) {
     return body;
 }
 
-function openSourceFile(file) {
-    requestedFile = file.id;
-    dashboard.value = globalChoice;
-    showDashboard('');
-    const files = [...entries.values()].find(item => item.node.kind === 'sources');
-    if (files) selectEntry(files.key, 'layout');
-}
-
 function navigationButton(label, go) {
     const button = element('button', label);
     button.type = 'button';
     button.addEventListener('click', go);
     return button;
-}
-
-function sourcePageLinks() {
-    const links = new Map();
-    const visit = (node, pageIndex, trail, path) => {
-        const locations = new Set([node.source?.occurrence, ...(node.templateIncludes ?? []),
-            ...(node.fields ?? []).filter(field => field.state !== 'inherited').map(field => field.source?.occurrence)]);
-        for (const id of locations) {
-            if (!id) continue;
-            if (!links.has(id)) links.set(id, []);
-            links.get(id).push({ pageIndex, trail, path });
-        }
-        const children = node.children ?? [];
-        const items = children.length === 1 && children[0].kind === 'section' && children[0].label === 'Child widgets' ?
-            children[0].children ?? [] : children;
-        items.forEach((child, index) => visit(child, pageIndex, [...trail, child.label], [...path, index]));
-    };
-    view.pages.forEach((node, index) => visit(node, index, [node.label], []));
-    return links;
-}
-
-function visitSourceItem({ pageIndex, path }) {
-    const owner = view.dashboards.findIndex(item => item.pages.includes(pageIndex));
-    if (owner < 0) return;
-    dashboard.value = String(owner);
-    showDashboard(String(pageIndex));
-    selectEntry([pageKey, ...path].join('.'), 'layout');
 }
 
 function fileBrowser() {
@@ -1555,123 +1646,43 @@ function fileBrowser() {
         panel.append(element('p', 'Source information is unavailable.', 'inspector-muted'));
         return panel;
     }
-    const links = sourcePageLinks();
-    const groups = new Map();
-    const children = new Map();
-    const definition = source => source.definition ?? 'protected';
-    for (const source of view.sources) {
-        if (source.parent) {
-            if (!children.has(source.parent)) children.set(source.parent, []);
-            children.get(source.parent).push(source);
-        }
-        if (!groups.has(definition(source))) groups.set(definition(source), []);
-        groups.get(definition(source)).push(source);
-    }
     const label = source => source.name || (source.opaque ? 'Protected source' : 'Configuration file');
     const root = element('section', undefined, 'inspector-file-section');
     root.append(element('h4', label(rootFile)));
-    const direct = children.get(rootFile.id) ?? [];
+    const direct = view.sources.filter(source => source.parent === rootFile.id);
     const management = element('div', undefined, 'inspector-edit-property');
-    const rootList = element('ul', undefined, 'inspector-reference-list');
+    const rootList = element('ul', undefined, 'inspector-reference-list inspector-root-files');
     const names = {
         'add-page-include': 'Add existing page file',
         'create-page-include': 'Create new page file',
-        'retarget-page-include': 'Change target',
-        'remove-page-include': 'Remove reference',
+        'remove-page-include': 'Remove from configuration',
         'page-include-up': 'Move up',
         'page-include-down': 'Move down',
     };
-    const cards = new Map();
-    const selectFile = source => {
-        const card = cards.get(definition(source));
-        if (!card) return;
-        card.hidden = false;
-        card.open = true;
-        card.scrollIntoView({ block: 'nearest' });
-        card.firstElementChild.focus({ preventScroll: true });
-    };
     for (const source of direct) {
         const row = element('li');
-        const tools = element('div', undefined, 'inspector-edit-property');
-        row.append(navigationButton(label(source), () => selectFile(source)));
+        row.append(element('span', label(source)));
         const key = 'root-file.' + source.id;
+        const commands = [];
         for (const field of editor.alternateFields(key)) {
-            const control = editor.control(key, names[field.property], field.property, element, label(source));
-            if (field.property === 'add-page-include' || field.property === 'create-page-include') management.append(control);
-            else tools.append(control);
+            if (!Object.hasOwn(names, field.property)) continue;
+            if (field.property === 'add-page-include' || field.property === 'create-page-include') {
+                const control = editor.control(key, names[field.property], field.property, element, label(source));
+                if (control) management.append(control);
+            } else commands.push({ key, field, label: names[field.property], context: label(source) });
         }
-        if (tools.childElementCount) row.append(tools);
+        if (commands.length) row.append(actionTrigger(label(source), () => commands));
         rootList.append(row);
     }
-    root.append(management, element('h5', 'Direct includes in source order'), rootList);
+    root.append(management, element('h5', 'Included files in configuration order'), rootList);
     if (!direct.length) root.append(element('p', 'There are no direct includes.', 'inspector-muted'));
-    else if (!management.childElementCount) root.append(element('p',
-        'Page file actions need a writable root pages list and a verified single-page reference.', 'inspector-muted'));
+    else if (editing && !management.childElementCount) root.append(element('p',
+        'Page file actions require a writable root pages list and a verified single-page reference.', 'inspector-muted'));
     panel.append(root);
-    const search = element('input', undefined, 'inspector-settings-filter');
-    search.type = 'search';
-    search.placeholder = 'Find a configuration file';
-    search.setAttribute('aria-label', search.placeholder);
-    panel.append(element('h4', 'Files in the accepted configuration'), search);
-    for (const [key, uses] of groups) {
-        const file = uses[0];
-        const card = element('details', undefined, 'inspector-collection-item');
-        cards.set(key, card);
-        const count = uses.filter(source => source.parent).length;
-        const identity = file.name ?? key;
-        card.open = openFiles.has(identity) || requestedFile && uses.some(source => source.id === requestedFile);
-        card.addEventListener('toggle', () => {
-            if (!card.isConnected) return;
-            if (card.open) openFiles.add(identity);
-            else openFiles.delete(identity);
-        });
-        card.append(element('summary', label(file) + (count ? ' · ' + count + (count === 1 ? ' reference' : ' references') : '')));
-        const body = element('div', undefined, 'inspector-collection-body');
-        if (count) {
-            body.append(element('h5', 'Included by'));
-            const references = element('ul', undefined, 'inspector-reference-list');
-            for (const source of uses) {
-                const parent = sources.get(source.parent);
-                const row = element('li');
-                if (parent) row.append(navigationButton(label(parent), () => selectFile(parent)));
-                for (const usage of links.get(source.id) ?? []) {
-                    const title = usage.trail.join(' › ');
-                    if (view.dashboards.some(item => item.pages.includes(usage.pageIndex))) {
-                        row.append(navigationButton(title, () => visitSourceItem(usage)));
-                    } else row.append(element('span', title + ' · Assign to a dashboard to edit'));
-                }
-                if (source.directiveLine) row.append(element('small', 'Line ' + source.directiveLine));
-                references.append(row);
-            }
-            body.append(references);
-        }
-        const nested = new Map();
-        for (const source of uses) {
-            for (const child of children.get(source.id) ?? []) nested.set(definition(child), child);
-        }
-        if (nested.size) {
-            body.append(element('h5', 'Includes'));
-            const list = element('ul', undefined, 'inspector-reference-list');
-            for (const child of nested.values()) {
-                const row = element('li');
-                row.append(navigationButton(label(child), () => selectFile(child)));
-                list.append(row);
-            }
-            body.append(list);
-        }
-        card.append(body);
-        panel.append(card);
-    }
-    search.addEventListener('input', () => {
-        const query = search.value.trim().toLowerCase();
-        for (const card of cards.values()) card.hidden = !card.firstElementChild.textContent.toLowerCase().includes(query);
-    });
-    if (requestedFile) {
-        const file = sources.get(requestedFile);
-        requestAnimationFrame(() => {
-            if (panel.isConnected && file) selectFile(file);
-        });
-        requestedFile = undefined;
+    if (!editing) {
+        const relationships = element('details', undefined, 'inspector-file-section');
+        relationships.append(element('summary', 'All include relationships'), sourceList());
+        panel.append(relationships);
     }
     return panel;
 }
@@ -1733,40 +1744,36 @@ function ensureLayout(entry, reveal = false) {
     if (!layout || !view) return;
     const globalEntry = entry?.key.startsWith('global.') ? entry : null;
     let globalRoot = globalEntry;
-    while (globalRoot?.parent && (!editing || !globalRoot.node.scope?.startsWith('footer-'))) globalRoot = globalRoot.parent;
-    const unavailable = editing && Boolean(globalRoot) && !globalRoot.node.scope?.startsWith('footer');
+    while (globalRoot?.parent && !globalRoot.node.scope?.startsWith('footer-')) globalRoot = globalRoot.parent;
+    const unavailable = Boolean(globalRoot) && !globalRoot.node.scope?.startsWith('footer');
     const availabilityChanged = unavailable !== workspace.hasAttribute('data-layout-unavailable');
     workspace.toggleAttribute('data-layout-unavailable', unavailable);
     layoutSwitch.hidden = unavailable;
-    if (editing) {
-        find('maximize').disabled = unavailable;
-        if (unavailable && workspace.hasAttribute('data-layout-maximized')) maximizeLayout(false);
-        syncSidePanes();
-        if (availabilityChanged) applyPreferredWidths();
-    }
+    syncSidePanes();
+    if (availabilityChanged) applyPreferredWidths();
     if (unavailable && workspace.dataset.navigator === 'layout') {
         workspace.dataset.navigator = 'structure';
         if (workspace.dataset.panel === 'layout') workspace.dataset.panel = 'structure';
         layoutSwitch.setAttribute('aria-pressed', 'false');
         panelSwitch.querySelector('[data-panel-target="structure"]').setAttribute('aria-pressed', 'true');
     }
-    layoutSwitch.textContent = referencePanelLabels.get(globalRoot?.node.kind) ?? 'Layout';
-    if (unavailable || (editing ? !wideEditor.matches : narrow.matches) && workspace.dataset.panel !== 'layout' &&
-        (!editing || narrow.matches || workspace.dataset.navigator !== 'layout')) return;
+    layoutSwitch.textContent = 'Layout';
+    if (unavailable || !wideEditor.matches && workspace.dataset.panel !== 'layout' &&
+        (narrow.matches || workspace.dataset.navigator !== 'layout')) return;
     reveal ||= layoutRevealSelection !== undefined && layoutRevealSelection === entry?.key;
     layoutRevealSelection = undefined;
     const key = globalRoot?.key ?? (pageKey ?? 'empty') + ':' + (layoutFocus ?? '');
     if (layoutKey !== key) {
+        if (layout.contains(contextTrigger)) closeItemActions();
         layoutExpansionRun++;
         layoutKey = key;
         if (!layoutExpansionByScope.has(key)) layoutExpansionByScope.set(key, new Set());
         layoutExpanded = layoutExpansionByScope.get(key);
         layoutCards.clear();
         projectDraftLayout();
-        layoutHeading.textContent = globalRoot ? globalRoot.node.label + (editing ? ' layout' : '') :
-            entries.get(layoutFocus)?.node.label ?? 'Page layout';
+        layoutHeading.textContent = 'Layout';
         layout.replaceChildren(globalRoot ? globalLayout(globalRoot) : pageLayout());
-        if (editing) {
+        {
             const tools = find('layout-tools');
             tools.replaceChildren();
             const state = element('span', layoutDraftVisible && layoutDraft ? 'Draft preview · ' + layoutDraft.label +
@@ -1778,14 +1785,8 @@ function ensureLayout(entry, reveal = false) {
             disclosure.setAttribute('aria-label', 'Layout disclosure');
             const expandAll = navigationButton('Expand all', () => setLayoutDisclosure(true));
             const collapseAll = navigationButton('Collapse all', () => setLayoutDisclosure(false));
-            const revealSelection = navigationButton('Reveal selection', () => {
-                if (layoutFocus && selection !== layoutFocus && !selection?.startsWith(layoutFocus + '.')) focusLayout();
-                ensureLayout(entries.get(selection), true);
-                layoutCards.get(selection)?.focus({ preventScroll: true });
-            });
-            revealSelection.dataset.layoutReveal = '';
             expandAll.disabled = collapseAll.disabled = !layout.querySelector('[data-layout-group]');
-            disclosure.append(expandAll, collapseAll, revealSelection);
+            disclosure.append(expandAll, collapseAll);
             tools.append(disclosure);
             if (layoutDraft) {
                 tools.append(navigationButton(layoutDraftVisible ? 'Show accepted layout' : 'Preview draft', () => {
@@ -1824,17 +1825,17 @@ function ensureLayout(entry, reveal = false) {
     }
     // When the tree selects a nested widget, open just its layout ancestors.
     const parents = [];
-    for (let parent = reveal || !editing ? entry?.parent : null; parent; parent = parent.parent) parents.unshift(parent);
+    for (let parent = reveal ? entry?.parent : null; parent; parent = parent.parent) parents.unshift(parent);
     for (const parent of parents) {
         const card = layoutCards.get(parent.key);
-        const details = (editing ? card?.parentElement : card)?.nextElementSibling;
+        const details = card?.parentElement?.nextElementSibling;
         if (details?.matches('details[data-layout-group]')) {
             details.open = true;
             populateContainer(details);
         }
     }
     updateCards();
-    if (editing && reveal) revealInPane(layout, layoutCards.get(selection));
+    if (reveal) revealInPane(layout, layoutCards.get(selection));
 }
 
 function setLayoutDisclosure(open) {
@@ -1881,27 +1882,7 @@ function updateCards() {
     for (const [key, card] of layoutCards) {
         card.setAttribute('aria-pressed', String(key === selection));
     }
-    if (!editing) return;
-    const reveal = find('layout-tools').querySelector('[data-layout-reveal]');
-    if (reveal) {
-        const node = entries.get(selection)?.node;
-        reveal.disabled = !node || !(['widget', 'micro', 'region'].includes(node.kind) || isColumn(node));
-    }
-    if (layoutDraftVisible && layoutDraft) return;
-    const selected = layoutCards.get(selection)?.closest('.inspector-layout-row');
-    const previous = layout.querySelector('[data-layout-reorder]');
-    if (previous?.parentElement === selected) return;
-    previous?.remove();
-    const entry = entries.get(selection);
-    if (!selected || !entry) return;
-    const reorder = element('div', undefined, 'inspector-layout-reorder');
-    reorder.dataset.layoutReorder = '';
-    for (const field of editor.alternateFields(entry.key)) {
-        if (!['move-up', 'move-down', 'move-column-left', 'move-column-right'].includes(field.property)) continue;
-        const action = editor.control(entry.key, actionLabel(field, entry), field.property, element, entry.node.label, true);
-        if (action) reorder.append(action);
-    }
-    if (reorder.childElementCount) selected.append(reorder);
+
 }
 
 function populateContainer(details) {
@@ -1932,7 +1913,7 @@ layout?.addEventListener('click', event => {
 
 function renderSelection() {
     const entry = entries.get(selection);
-    if (editing && settingsFilterKey !== entry?.key) {
+    if (settingsFilterKey !== entry?.key) {
         settingsFilterKey = entry?.key;
         find('property-search').value = '';
     }
@@ -1944,7 +1925,6 @@ function renderSelection() {
 }
 
 function filterProperties() {
-    if (!editing) return;
     const query = find('property-search').value.trim().toLowerCase();
     const rows = [...properties.querySelectorAll('.inspector-property')].filter(row => !row.closest('[data-collection-filtered]'));
     let matches = 0;
@@ -1987,18 +1967,35 @@ panelSwitch.addEventListener('click', event => {
     selectPanel(button.dataset.panelTarget);
 });
 
+for (const [name, modify] of [
+    ['expand-tree', () => { for (const entry of entries.values()) if (entry.children.length) expanded.add(entry.key); }],
+    ['collapse-tree', () => { for (const entry of entries.values()) expanded.delete(entry.key); }],
+]) {
+    find(name).addEventListener('click', () => {
+        modify();
+        renderTree();
+        revealInPane(outline, outline.querySelector('[aria-selected="true"] > .inspector-tree-line'));
+    });
+}
+
 if (editing) {
     const itemActions = find('item-actions');
-    find('item-actions-close').addEventListener('click', () => closeItemActions(true));
     itemActions.addEventListener('beforetoggle', event => {
         if (event.newState === 'closed') contextTrigger?.setAttribute('aria-expanded', 'false');
     });
-    itemActions.addEventListener('click', () => {
+    itemActions.addEventListener('click', event => {
+        const action = event.target.closest('button[data-editor-action]');
+        if (!action) return;
         const dialog = root.querySelector('dialog[open]');
-        if (!dialog) return;
         const trigger = contextTrigger;
-        closeItemActions();
-        dialog.addEventListener('close', () => trigger?.focus({ preventScroll: true }), { once: true });
+        closeItemActions(!dialog);
+        if (dialog) dialog.addEventListener('close', () => {
+            if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
+            else heading.focus({ preventScroll: true });
+        }, { once: true });
+    });
+    itemActions.addEventListener('change', event => {
+        if (event.target.matches('select[data-editor-action]')) closeItemActions(true);
     });
     itemActions.addEventListener('keydown', event => {
         if (event.key !== 'Escape') return;
@@ -2013,28 +2010,6 @@ if (editing) {
             positionItemActions(itemActions, contextTrigger);
         }
     }, true);
-    const maximize = find('maximize');
-    maximize.addEventListener('click', () => {
-        const active = !workspace.hasAttribute('data-layout-maximized');
-        maximizeLayout(active);
-        selectPanel(active ? 'layout' : layoutPanelBeforeMaximize ?? 'structure');
-    });
-    for (const [name, modify] of [
-        ['expand-tree', () => { for (const entry of entries.values()) if (entry.children.length) expanded.add(entry.key); }],
-        ['collapse-tree', () => { for (const entry of entries.values()) expanded.delete(entry.key); }],
-        ['reveal-tree', () => {
-            treeSearch.value = '';
-            treeFocus = selection;
-            for (let parent = entries.get(selection)?.parent; parent; parent = parent.parent) expanded.add(parent.key);
-        }],
-    ]) {
-        find(name).addEventListener('click', () => {
-            modify();
-            renderTree();
-            revealInPane(outline, outline.querySelector('[aria-selected="true"] > .inspector-tree-line'));
-        });
-    }
-    find('show-settings').addEventListener('click', showCurrentSettings);
     document.addEventListener('click', event => {
         for (const menu of root.querySelectorAll('.inspector-management[open]')) {
             if (!menu.contains(event.target)) menu.open = false;
@@ -2063,16 +2038,20 @@ const dividers = [...workspace.querySelectorAll('[data-inspector-divider]')];
 const pane = name => workspace.querySelector('[data-panel-name="' + name + '"]');
 const sideButtons = [...root.querySelectorAll('[data-inspector-side]')];
 const paneLimits = { structure: [192, 440], properties: [250, 640] };
-const panePreference = 'glance.config-editor.panel-widths';
+// Reader preferences must not alter a writer's existing workspace settings.
+const panePreference = editing ? 'glance.config-editor.panel-widths' : 'glance.config-inspector.panel-widths';
 const collapsedPanes = new Set();
 let preferredWidths = {};
-if (editing) {
+{
     try {
         const prefs = JSON.parse(localStorage.getItem(panePreference));
         for (const [key, [min, max]] of Object.entries(paneLimits)) {
             if (Number.isSafeInteger(prefs?.[key])) preferredWidths[key] = Math.max(min, Math.min(max, prefs[key]));
-            if (Array.isArray(prefs?.collapsed) && prefs.collapsed.includes(key)) collapsedPanes.add(key);
         }
+        for (const name of ['structure', 'layout', 'properties']) {
+            if (Array.isArray(prefs?.collapsed) && prefs.collapsed.includes(name)) collapsedPanes.add(name);
+        }
+        if (collapsedPanes.size === 3) collapsedPanes.delete('layout');
         if (Array.from(sizing.options).some(option => option.value === prefs?.sizing)) {
             sizing.value = prefs.sizing;
             workspace.dataset.sizing = prefs.sizing;
@@ -2090,38 +2069,56 @@ function rememberPanePreferences() {
     }
 }
 
+// Stored desktop preferences are independent of temporary layout availability.
+function availablePanes() {
+    return ['structure', 'layout', 'properties'].filter(name =>
+        name !== 'layout' || !workspace.hasAttribute('data-layout-unavailable'));
+}
+
+function visiblePanes() {
+    const available = availablePanes();
+    const visible = available.filter(name => !collapsedPanes.has(name));
+    // Global settings have no layout. Keep them reachable without losing the
+    // user's page-layout preference when returning to a dashboard.
+    return visible.length ? visible : available;
+}
+
 function layoutHasSidePanes() {
-    return wideEditor.matches && !workspace.hasAttribute('data-layout-unavailable') &&
-        !workspace.hasAttribute('data-layout-maximized');
+    return wideEditor.matches && visiblePanes().length > 1;
 }
 
 function syncSidePanes() {
-    const available = layoutHasSidePanes();
+    const available = availablePanes();
+    const visible = visiblePanes();
     for (const button of sideButtons) {
         const name = button.dataset.inspectorSide;
-        workspace.toggleAttribute('data-' + name + '-collapsed', collapsedPanes.has(name));
-        button.disabled = !available;
-        button.setAttribute('aria-pressed', String(!workspace.hasAttribute('data-layout-maximized') &&
-            (!available || !collapsedPanes.has(name))));
+        workspace.toggleAttribute('data-' + name + '-collapsed', !visible.includes(name));
+        button.disabled = !available.includes(name) || visible.length === 1 && visible.includes(name);
+        button.setAttribute('aria-pressed', String(visible.includes(name)));
     }
-    const show = find('show-settings');
-    show.hidden = !selection || !wideEditor.matches ||
-        !(workspace.hasAttribute('data-layout-maximized') || available && collapsedPanes.has('properties'));
-    show.setAttribute('aria-label', 'Show settings for ' + heading.textContent);
-}
-
-function showCurrentSettings() {
-    if (workspace.hasAttribute('data-layout-maximized')) maximizeLayout(false);
-    if (wideEditor.matches && collapsedPanes.has('properties')) toggleSidePane('properties');
-    selectPanel('properties');
-    heading.focus({ preventScroll: true });
+    workspace.toggleAttribute('data-layout-only', wideEditor.matches && visible.length === 1 && visible.includes('layout'));
+    workspace.toggleAttribute('data-single-pane', visible.length === 1);
 }
 
 function toggleSidePane(name) {
+    const available = availablePanes();
+    const visible = visiblePanes();
+    if (!available.includes(name) || visible.length === 1 && visible.includes(name)) return;
+    // Materialize any temporary fallback only when the user changes it.
+    for (const item of available) {
+        if (visible.includes(item)) collapsedPanes.delete(item);
+        else collapsedPanes.add(item);
+    }
     if (collapsedPanes.has(name)) collapsedPanes.delete(name);
     else collapsedPanes.add(name);
+    closeItemActions();
     syncSidePanes();
     applyPreferredWidths();
+    if (name === 'structure' && visiblePanes().includes(name)) revealStructureSelection();
+    if (name === 'layout' && visiblePanes().includes(name)) {
+        ensureLayout(entries.get(selection));
+        revealInPane(layout, layoutCards.get(selection));
+    }
     rememberPanePreferences();
 }
 
@@ -2129,7 +2126,7 @@ for (const button of sideButtons) button.addEventListener('click', () => toggleS
 
 function dividerBounds(divider) {
     const name = divider.dataset.inspectorDivider;
-    const other = pane(name === 'structure' ? 'properties' : 'structure').offsetWidth;
+    const other = visiblePanes().includes('layout') ? pane(name === 'structure' ? 'properties' : 'structure').offsetWidth : 0;
     const gap = dividers.reduce((total, item) => total + item.offsetWidth, 0);
     const [min, limit] = paneLimits[name];
     return [min, Math.max(min, Math.min(limit, workspace.clientWidth - other - gap - 340))];
@@ -2138,7 +2135,7 @@ function dividerBounds(divider) {
 function syncDividerValues() {
     if (!layoutHasSidePanes()) return;
     for (const divider of dividers) {
-        if (collapsedPanes.has(divider.dataset.inspectorDivider)) continue;
+        if (!divider.offsetWidth) continue;
         const [min, max] = dividerBounds(divider);
         divider.setAttribute('aria-valuemin', min);
         divider.setAttribute('aria-valuemax', max);
@@ -2191,20 +2188,18 @@ function applyPreferredWidths() {
     if (!layoutHasSidePanes()) return;
     for (const divider of dividers) {
         const name = divider.dataset.inspectorDivider;
-        if (!collapsedPanes.has(name) && preferredWidths[name]) setPaneWidth(divider, preferredWidths[name]);
+        if (divider.offsetWidth && preferredWidths[name]) setPaneWidth(divider, preferredWidths[name]);
     }
     syncDividerValues();
 }
 
 sizing?.addEventListener('change', event => {
     workspace.dataset.sizing = event.target.value;
-    if (editing) {
-        preferredWidths = {};
-        applyPreferredWidths();
-        rememberPanePreferences();
-    }
+    preferredWidths = {};
+    applyPreferredWidths();
+    rememberPanePreferences();
 });
-if (editing) {
+{
     syncSidePanes();
     let previousWidth;
     new ResizeObserver(() => {
@@ -2214,10 +2209,9 @@ if (editing) {
     }).observe(workspace);
 }
 narrow.addEventListener('change', () => {
-    if (editing && narrow.matches && workspace.hasAttribute('data-layout-maximized')) maximizeLayout(false);
     selectPanel(workspace.dataset.panel);
 });
-if (editing) wideEditor.addEventListener('change', () => {
+wideEditor.addEventListener('change', () => {
     syncSidePanes();
     applyPreferredWidths();
     selectPanel(workspace.dataset.panel);
@@ -2237,21 +2231,17 @@ function rememberedPage() {
 }
 
 dashboard.addEventListener('change', () => {
-    if (editing) {
-        selection = undefined;
-        dashboardMenu.open = pageMenu.open = false;
-    }
-    showDashboard(editing ? rememberedPage() : page.value);
-    if (editing) showContextPanel();
+    selection = undefined;
+    if (editing) dashboardMenu.open = pageMenu.open = false;
+    showDashboard(rememberedPage());
+    showContextPanel();
 });
 page.addEventListener('change', () => {
-    if (editing) {
-        pageMenu.open = false;
-        rememberPage();
-        selection = undefined;
-    }
+    if (editing) pageMenu.open = false;
+    rememberPage();
+    selection = undefined;
     rebuildPage();
-    if (editing) showContextPanel();
+    showContextPanel();
 });
 
 function showSnapshot(result, preserveRevision) {
@@ -2281,7 +2271,7 @@ function showSnapshot(result, preserveRevision) {
         if (item.definition) sourceUses.set(item.definition, (sourceUses.get(item.definition) ?? 0) + 1);
     }
     const choices = view.dashboards.map((entry, i) => option(entry.label, i));
-    if (editing) choices.unshift(option('Global', globalChoice));
+    choices.unshift(option('Global', globalChoice));
     dashboard.replaceChildren(...choices);
     dashboard.value = previousDashboard;
     let preferred = previousPage;
@@ -2292,9 +2282,9 @@ function showSnapshot(result, preserveRevision) {
         const matchesPage = pages.filter(i => view.pages[i].label === previousPageLabel);
         if (matchesPage.length === 1) preferred = String(matchesPage[0]);
     }
-    if (dashboard.selectedIndex === -1) dashboard.value = choices.length ? (editing ? globalChoice : '0') : '';
+    if (dashboard.selectedIndex === -1) dashboard.value = choices.length ? globalChoice : '';
     showDashboard(preferred, keepSelection);
-    if (editing) rememberPage();
+    rememberPage();
     content.hidden = false;
 }
 

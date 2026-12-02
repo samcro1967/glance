@@ -11,17 +11,17 @@
     <script type="module" src="{{ .App.StaticAssetPath "js/config-inspector.js" }}"></script>
 </head>
 <body>
-    <main class="content-bounds inspector-main" data-config-inspector="{{ .App.Config.Server.BaseURL }}/api/config-inspector/snapshot"
+    <main class="content-bounds inspector-main" data-config-workspace data-config-inspector="{{ .App.Config.Server.BaseURL }}/api/config-inspector/snapshot"
         {{ if .Editor }}data-config-editor="{{ .App.Config.Server.BaseURL }}/api/config-inspector/editor"{{ end }}>
         <header class="widget-content widget-content-frame inspector-header">
             <div>
-                <a class="color-primary" href="{{ .ReturnURL }}"{{ if .Editor }} aria-label="Back to dashboard"{{ end }}>{{ if .Editor }}<span aria-hidden="true">‹&nbsp;</span><span class="inspector-dashboard-label">Back to dashboard</span><span class="inspector-dashboard-short">Dashboard</span>{{ else }}Back to dashboard{{ end }}</a>
-                <h1 class="size-h1 color-highlight">{{ if .Editor }}Edit configuration{{ else }}Configuration inspector{{ end }}</h1>
+                <a class="color-primary" href="{{ .ReturnURL }}" aria-label="Back to dashboard"><span aria-hidden="true">‹&nbsp;</span><span class="inspector-dashboard-label">Back to dashboard</span><span class="inspector-dashboard-short">Dashboard</span></a>
+                <h1 class="size-h1 color-highlight">{{ if .Editor }}Edit configuration{{ else }}Inspect configuration{{ end }}</h1>
             </div>
             <div class="inspector-actions">
                 <span class="inspector-badge" data-inspector-mode>Read only</span>
                 {{ if .Editor }}<span class="inspector-muted inspector-pending-count" data-inspector-pending-count hidden></span>{{ end }}
-                <button type="button" data-inspector-refresh>{{ if .Editor }}Refresh{{ else }}Refresh snapshot{{ end }}</button>
+                <button type="button" data-inspector-refresh><span aria-hidden="true" class="inspector-refresh-glyph">↻</span>Refresh</button>
             </div>
         </header>
         <p role="status" tabindex="-1" data-inspector-status>Loading configuration snapshot…</p>
@@ -83,7 +83,6 @@
                 aria-labelledby="inspector-item-actions-title" data-inspector-item-actions>
                 <h2 id="inspector-item-actions-title" data-inspector-item-actions-title></h2>
                 <div class="inspector-context-actions" data-inspector-item-actions-body></div>
-                <button type="button" data-inspector-item-actions-close>Close</button>
             </div>
             <dialog class="inspector-dialog" aria-labelledby="inspector-discard-title" data-inspector-discard-dialog>
                 <header class="inspector-dialog-heading"><h2 id="inspector-discard-title">Discard draft?</h2></header>
@@ -109,7 +108,7 @@
             {{ end }}
             <nav class="inspector-controls" aria-label="Configuration navigation">
                 <div class="inspector-control" data-inspector-dashboard-control>
-                    <label for="inspector-dashboard">{{ if .Editor }}Configuration{{ else }}Dashboard{{ end }}</label>
+                    <label for="inspector-dashboard">Configuration</label>
                     <div class="inspector-picker">
                         <select id="inspector-dashboard" data-inspector-dashboard></select>
                         {{ if .Editor }}<details class="inspector-management" data-inspector-dashboard-menu hidden>
@@ -134,51 +133,50 @@
                         <option value="balanced">Balanced</option>
                         <option value="structure">Wider structure</option>
                         <option value="layout">Wider layout</option>
-                        <option value="properties">Wider {{ if .Editor }}settings{{ else }}properties{{ end }}</option>
+                        <option value="properties">Wider settings</option>
                     </select>
                 </div>
-                {{ if .Editor }}
-                <div class="inspector-side-toggles" role="group" aria-label="Visible side panels">
+                <div class="inspector-side-toggles" role="group" aria-label="Visible panels">
                     <button type="button" data-inspector-side="structure" aria-label="Structure pane" aria-controls="inspector-structure-panel" aria-pressed="true">Structure</button>
+                    <button type="button" data-inspector-side="layout" aria-label="Layout pane" aria-controls="inspector-layout-panel" aria-pressed="true">Layout</button>
                     <button type="button" data-inspector-side="properties" aria-label="Settings pane" aria-controls="inspector-properties-panel" aria-pressed="true">Settings</button>
                 </div>
-                <button class="inspector-maximize" type="button" data-inspector-maximize aria-controls="inspector-layout-panel" aria-pressed="false">Maximize layout</button>
-                <button type="button" data-inspector-show-settings aria-controls="inspector-properties-panel" hidden>Show settings</button>{{ end }}
             </nav>
             <div class="inspector-panel-switch" role="group" aria-label="Inspector panels">
                 <button type="button" aria-controls="inspector-structure-panel" aria-pressed="true" data-panel-target="structure">Structure</button>
                 <button type="button" aria-controls="inspector-layout-panel" aria-pressed="false" data-panel-target="layout">Layout</button>
-                <button type="button" aria-controls="inspector-properties-panel" aria-pressed="false" data-panel-target="properties">{{ if .Editor }}Settings{{ else }}Properties{{ end }}</button>
+                <button type="button" aria-controls="inspector-properties-panel" aria-pressed="false" data-panel-target="properties">Settings</button>
             </div>
             <div class="inspector-workspace" data-inspector-workspace data-panel="structure">
                 <nav id="inspector-structure-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="structure" aria-labelledby="inspector-structure-title">
-                    <h2 class="inspector-panel-title" id="inspector-structure-title">{{ if .Editor }}Configuration tree{{ else }}Structure{{ end }}</h2>
+                    <h2 class="inspector-panel-title" id="inspector-structure-title">Structure</h2>
                     <div class="inspector-tree-search">
                         <label class="visually-hidden" for="inspector-tree-search">Find in configuration tree</label>
                         <input id="inspector-tree-search" type="search" placeholder="Find in configuration tree" data-inspector-tree-search>
                     </div>
-                    {{ if .Editor }}<div class="inspector-structure-tools" role="group" aria-label="Tree controls">
-                        <button type="button" data-inspector-expand-tree aria-label="Expand all">Expand</button>
-                        <button type="button" data-inspector-collapse-tree aria-label="Collapse all">Collapse</button>
-                        <button type="button" data-inspector-reveal-tree aria-label="Reveal selection">Reveal</button>
-                    </div>{{ end }}
+                    <div class="inspector-structure-tools" role="group" aria-label="Tree controls">
+                        <button type="button" data-inspector-expand-tree aria-label="Expand all">Expand all</button>
+                        <button type="button" data-inspector-collapse-tree aria-label="Collapse all">Collapse all</button>
+                    </div>
                     <div class="inspector-panel-body" data-inspector-outline></div>
                 </nav>
-                {{ if .Editor }}<div class="inspector-divider" role="separator" aria-label="Resize configuration tree" aria-controls="inspector-structure-panel" aria-orientation="vertical" aria-valuemin="192" aria-valuemax="440" aria-valuenow="230" tabindex="0" data-inspector-divider="structure"></div>{{ end }}
+                <div class="inspector-divider" role="separator" aria-label="Resize Structure" aria-controls="inspector-structure-panel" aria-orientation="vertical" aria-valuemin="192" aria-valuemax="440" aria-valuenow="230" tabindex="0" data-inspector-divider="structure"></div>
                 <section id="inspector-layout-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="layout" aria-labelledby="inspector-layout-title">
-                    <h2 class="inspector-panel-title" id="inspector-layout-title" tabindex="-1">Page layout</h2>
-                    {{ if .Editor }}<div class="inspector-layout-tools" data-inspector-layout-tools hidden></div>{{ end }}
+                    <h2 class="inspector-panel-title" id="inspector-layout-title" tabindex="-1">Layout</h2>
+                    <div class="inspector-layout-tools" data-inspector-layout-tools hidden></div>
                     <div class="inspector-panel-body" data-inspector-layout></div>
                 </section>
-                {{ if .Editor }}<div class="inspector-divider" role="separator" aria-label="Resize settings" aria-controls="inspector-properties-panel" aria-orientation="vertical" aria-valuemin="250" aria-valuemax="640" aria-valuenow="280" tabindex="0" data-inspector-divider="properties"></div>{{ end }}
+                <div class="inspector-divider" role="separator" aria-label="Resize settings" aria-controls="inspector-properties-panel" aria-orientation="vertical" aria-valuemin="250" aria-valuemax="640" aria-valuenow="280" tabindex="0" data-inspector-divider="properties"></div>
                 <section id="inspector-properties-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="properties" aria-labelledby="inspector-properties-title">
-                    <h2 class="inspector-panel-title" id="inspector-properties-title">{{ if .Editor }}Settings{{ else }}Properties{{ end }}</h2>
+                    <h2 class="inspector-panel-title" id="inspector-properties-title">Settings</h2>
                     <div class="inspector-panel-body">
-                        {{ if .Editor }}<p class="inspector-selection-context" data-inspector-selection-context hidden></p>{{ end }}
+                        <p class="inspector-selection-context" data-inspector-selection-context hidden></p>
                         <h3 id="inspector-selection" class="size-h2 color-highlight" tabindex="-1">Selection</h3>
-                        {{ if .Editor }}<label class="visually-hidden" for="inspector-property-search">Find properties</label>
-                        <input id="inspector-property-search" type="search" placeholder="Find properties" data-inspector-property-search>
-                        <p class="inspector-muted" data-inspector-property-search-empty hidden>No matching properties.</p>{{ end }}
+                        <div class="inspector-property-search">
+                            <label class="visually-hidden" for="inspector-property-search">Find properties</label>
+                            <input id="inspector-property-search" type="search" placeholder="Find properties" data-inspector-property-search>
+                        </div>
+                        <p class="inspector-muted" data-inspector-property-search-empty hidden>No matching properties.</p>
                         <div data-inspector-properties></div>
                     </div>
                 </section>

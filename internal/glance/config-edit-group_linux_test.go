@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestConfigEditGrouping(t *testing.T) {
+func TestConfigEditUngroup(t *testing.T) {
 	dir := t.TempDir()
 	requireEditRoot(t, dir)
 	header := "pages:\r\n  - name: Home\r\n    columns:\r\n      - size: full # keep\r\n        widgets:\r\n"
@@ -20,16 +20,17 @@ func TestConfigEditGrouping(t *testing.T) {
 		value   any
 		want    string
 	}{
-		{"group literal siblings", base, configEditGroupSiblings, "2", header + group + tail},
 		{"ungroup preserves order and bytes", header + group + tail, configEditUngroup, true, base},
-		{"reject more siblings than available", base, configEditGroupSiblings, "4", ""},
-		{"reject forged size", base, configEditGroupSiblings, "02", ""},
-		{"reject a group crossing file boundaries", header + "          $include: items.yml\r\n" + tail, configEditGroupSiblings, "3", ""},
+		{"reject former grouping operation", base, "group-siblings", "2", ""},
+		{"reject former grouping with boolean value", base, "group-siblings", true, ""},
+		{"reject ungrouping non-group", base, configEditUngroup, true, ""},
+		{"reject ungrouping a shared source", header + "          $include: groups.yml\r\n          $include: groups.yml\r\n" + tail, configEditUngroup, true, ""},
+		{"reject invalid ungroup value", header + group + tail, configEditUngroup, "2", ""},
 		{"reject ungrouping configured wrapper settings", header + strings.Replace(group, "            widgets:", "            hide-header: true\r\n            widgets:", 1) + tail, configEditUngroup, true, ""},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			root := writeEditSourceFixture(t, dir, "glance.yml", scenario.initial)
-			writeEditSourceFixture(t, dir, "items.yml", strings.ReplaceAll(items, "          ", ""))
+			writeEditSourceFixture(t, dir, "groups.yml", strings.ReplaceAll(group, "          ", ""))
 			document, err := readConfigEditDocument(root)
 			if err != nil {
 				t.Fatal(err)

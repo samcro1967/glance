@@ -26,11 +26,10 @@ const scenarios = {
     'include-rejected': 'Restrictions and errors',
     "root-include-create": "Files and includes",
     "root-include-attach": "Files and includes",
-    "root-include-replace": "Files and includes",
     "root-include-detach-review": "Files and includes",
     "apply-unresolved": "Restrictions and errors",
     "revision-conflict": "Restrictions and errors",
-    'shared-template-references': 'Files and includes',
+    'root-include-list': 'Files and includes',
 };
 
 const e = value => String(value).replace(/[&<>"']/g, character =>

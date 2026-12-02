@@ -78,15 +78,17 @@ type configEditorContext struct {
 }
 
 type configEditorCapability struct {
-	Scope            string                                 `json:"scope,omitempty"`
-	Revision         string                                 `json:"revision"`
-	SnapshotRevision string                                 `json:"snapshotRevision"`
-	CSRF             string                                 `json:"csrf"`
-	Expires          time.Time                              `json:"expires"`
-	Fields           []configEditorField                    `json:"fields"`
-	Enumeration      configEditorEnumeration                `json:"enumeration"`
-	SourceProven     int                                    `json:"sourceProven"`
-	Creation         map[string][]configEditorCreationField `json:"creation,omitempty"`
+	Scope            string                  `json:"scope,omitempty"`
+	Revision         string                  `json:"revision"`
+	SnapshotRevision string                  `json:"snapshotRevision"`
+	CSRF             string                  `json:"csrf"`
+	Expires          time.Time               `json:"expires"`
+	Fields           []configEditorField     `json:"fields"`
+	Enumeration      configEditorEnumeration `json:"enumeration"`
+	SourceProven     int                     `json:"sourceProven"`
+	// Scoped explanatory metadata only, never a write handle or policy grant.
+	DashboardRemovalBlockedByAccess bool                                   `json:"dashboardRemovalBlockedByAccess,omitempty"`
+	Creation                        map[string][]configEditorCreationField `json:"creation,omitempty"`
 }
 
 type configEditorEnumeration struct {
@@ -124,6 +126,7 @@ type configEditorField struct {
 	Handle              string                      `json:"handle"`
 	File                string                      `json:"file"`
 	CreateInclude       bool                        `json:"createInclude,omitempty"`
+	PreservesIncludes   bool                        `json:"preservesIncludes,omitempty"`
 	Reference           int                         `json:"includeReference,omitempty"`
 	Sources             []int                       `json:"sources,omitempty"`
 	OptionSources       map[string][]int            `json:"optionSources,omitempty"`

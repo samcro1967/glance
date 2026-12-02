@@ -399,8 +399,7 @@ The editor gallery and registry use their own synthetic profile fixtures.
 three medium columns, uneven widget density, nested groups, stacks, a split
 column, and an empty column. It verifies the workspace in both themes at six
 viewport sizes, keyboard pane resizing, pane restoration, column focus,
-readable composition, contextual actions, draft undo and redo, grouping,
-ungrouping and atomic movement. Set
+readable composition, contextual actions, draft undo and redo, ungrouping and atomic movement. Set
 `GLANCE_EDITOR_SCREENSHOTS` to capture its review images. The target also runs
 as part of `make validate`. The full editor gallery and registry remain
 available through `make config-editor-gallery` and

@@ -183,8 +183,13 @@ func (b *configInspectorBuilder) widgetFields(node *yaml.Node, item widget, name
 				}
 				continue
 			}
-			if usesDefaults && (key == "hide-header" || (key == "limit" && widgetSupportsCapability(scopes, widgetCapabilityLimit, widgetCapabilityScopeInstance))) {
+			if usesDefaults && (key == "title" || key == "hide-header" || (key == "limit" && widgetSupportsCapability(scopes, widgetCapabilityLimit, widgetCapabilityScopeInstance))) {
 				if field, ok := b.inheritedWidgetField(scopes, key, fieldKind, resolved); ok {
+					// Never project a runtime title that differs from its proven default.
+					if key == "title" && field.Value != nil && base.Title != *field.Value {
+						field.Value = nil
+						field.State = "source ambiguous"
+					}
 					inspectorClockEffectiveHeader(&field, name, kind, base)
 					fields = append(fields, field)
 				}
@@ -213,6 +218,9 @@ func (b *configInspectorBuilder) inheritedWidgetField(widgetType, key, kind stri
 	defaults := b.config.WidgetDefaults
 	typeValues := defaults.Types[widgetType]
 	winning := func(values widgetDefaultValues) bool {
+		if key == "title" {
+			return resolved.Title != nil && resolved.Title == values.Title
+		}
 		if key == "hide-header" {
 			return resolved.HideHeader != nil && resolved.HideHeader == values.HideHeader
 		}
@@ -247,7 +255,9 @@ func (b *configInspectorBuilder) inheritedWidgetField(widgetType, key, kind stri
 
 func inspectorDefaultValue(values widgetDefaultValues, key string) *string {
 	var value string
-	if key == "hide-header" {
+	if key == "title" {
+		value = *values.Title
+	} else if key == "hide-header" {
 		value = strconv.FormatBool(*values.HideHeader)
 	} else {
 		value = strconv.Itoa(*values.Limit)

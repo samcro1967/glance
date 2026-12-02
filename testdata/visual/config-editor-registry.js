@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const catalogLabels = {
     widget: ['Head widgets', 'Add widget', 'Widget library'],
-    'status-bar': ['status-bar', 'Add micro-widget', 'Micro-widget library'],
+    'status-bar': ['Status bar, status-bar', 'Add micro-widget', 'Micro-widget library'],
     footer: ['Footer left', 'Add micro-widget', 'Micro-widget library'],
 };
 

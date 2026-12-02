@@ -371,7 +371,7 @@ func TestConfigInspectorHTTPBoundary(t *testing.T) {
 		{"?dashboard=1&page=%2F%2Fexample.org", "/glance/"},
 	} {
 		rec := request(http.MethodGet, workspace+check.query, token, "same-origin")
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `href="`+check.want+`">Back to dashboard`) {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `href="`+check.want+`" aria-label="Back to dashboard"`) {
 			t.Errorf("workspace %s returned %d or missing return link to %s", check.query, rec.Code, check.want)
 		}
 	}

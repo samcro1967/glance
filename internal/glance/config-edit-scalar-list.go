@@ -118,6 +118,34 @@ func (d *configEditDocument) planConfigEditScalarFlowList(before *yaml.Node, pat
 	return plan, nil
 }
 
+// Swap only the two scalar tokens, preserving every delimiter and all
+// spacing in a verified inline list. The same proof is used for membership
+// lists and ordinary scalar widget collections.
+func (d *configEditDocument) planConfigEditScalarFlowReorder(before *yaml.Node, path []configEditStep, item reflect.Type, length, index, neighbor int) (configEditSequencePlan, error) {
+	if len(path) == 0 || index < 0 || neighbor < 0 || index >= length || neighbor >= length || index == neighbor {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
+	parent, name := path[:len(path)-1], path[len(path)-1].key
+	rawOwner, expandedOwner := configEditOwner(d.root, parent), configEditOwner(before, parent)
+	if !directConfigEditorMapping(rawOwner) || !directConfigEditorMapping(expandedOwner) || rawOwner.Style != 0 || expandedOwner.Style != 0 {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	key, raw := configEditMappingValue(rawOwner, name)
+	_, expanded := configEditMappingValue(expandedOwner, name)
+	_, tokens, ok := d.scalarFlowListBounds(key, raw, expanded, item)
+	if !ok || len(tokens) != length {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	first, second := tokens[min(index, neighbor)], tokens[max(index, neighbor)]
+	source := d.parsed.inspector.editFiles[first.occurrence].contents
+	plan := configEditSequencePlan{token: configEditToken{first.occurrence, first.start, second.end},
+		sequence: expanded, items: slices.Clone(expanded.Content)}
+	plan.post = append(bytes.Clone(source[second.start:second.end]), source[first.end:second.start]...)
+	plan.post = append(plan.post, source[first.start:first.end]...)
+	plan.items[index], plan.items[neighbor] = plan.items[neighbor], plan.items[index]
+	return plan, nil
+}
+
 // Reset is distinct from removing an item: it removes the entire override.
 // Only a comment-free, contiguous, literal scalar list in a block mapping
 // can be reset. The parent and any sibling settings remain untouched.

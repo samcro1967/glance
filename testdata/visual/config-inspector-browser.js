@@ -61,7 +61,9 @@ async function inspect(browser, viewport, light, output) {
         if (light) await context.addCookies([{ name: 'theme', value: 'glance-light', url: base }]);
         const page = await context.newPage();
         const errors = [];
+        const editorRequests = [];
         page.on('pageerror', error => errors.push(error.message));
+        page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/config-inspector/editor')) editorRequests.push(request.url()); });
         const dashboardResponse = await page.goto(base);
         assert.equal(dashboardResponse.status(), 200);
         const entry = page.getByRole('link', { name: 'Inspect config', exact: true });
@@ -88,12 +90,24 @@ async function inspect(browser, viewport, light, output) {
         await page.waitForURL(base + workspace + '?dashboard=0&page=0');
         await page.getByRole('status').filter({ hasText: 'Read-only snapshot of the accepted configuration.' }).waitFor();
         assert.equal(await page.locator('html').getAttribute('data-scheme'), light ? 'light' : 'dark');
-        await page.getByLabel('Dashboard', { exact: true }).selectOption({ label: 'Workbench' });
+        assert.equal(await page.locator('[data-config-workspace]').count(), 1);
+        assert.equal(await page.locator('[data-config-editor], [data-editor-action], [data-inspector-edit-bar], dialog').count(), 0);
+        for (const [panelName, name] of [['structure', 'Structure'], ['layout', 'Layout'], ['properties', 'Settings']]) {
+            const panel = page.locator('[data-panel-name="' + panelName + '"]');
+            const heading = panel.getByRole('heading', { name, level: 2, exact: true, includeHidden: true });
+            assert.equal(await panel.count(), 1, panelName);
+            assert.equal(await heading.count(), 1, name);
+            assert.equal(await heading.getAttribute('id'), 'inspector-' + panelName + '-title');
+            assert.equal(await panel.getAttribute('aria-labelledby'), await heading.getAttribute('id'));
+        }
+        await page.getByLabel('Configuration', { exact: true }).selectOption({ label: 'Workbench' });
         await page.getByLabel('Page', { exact: true }).selectOption({ label: 'Tools' });
         const tree = page.getByRole('tree', { name: 'Configuration structure' });
         const column = tree.getByRole('treeitem', { name: 'Column 1 · full', exact: true });
         await column.focus();
         assert.equal(await column.getAttribute('aria-expanded'), 'true');
+        assert.equal(await column.getAttribute('data-tree-container'), 'column');
+        assert.equal(await column.locator(':scope > .inspector-tree-line .inspector-width-label').textContent(), 'full');
         await page.keyboard.press('ArrowLeft');
         assert.equal(await column.getAttribute('aria-expanded'), 'false');
         await page.keyboard.press('ArrowRight');
@@ -103,9 +117,11 @@ async function inspect(browser, viewport, light, output) {
         await page.keyboard.press('ArrowDown');
         assert.equal(await tree.getByRole('treeitem', { name: 'Local clock, clock', exact: true }).evaluate(node => node === document.activeElement), true);
         await page.keyboard.press('Enter');
-        if (mobile) await page.getByRole('button', { name: 'Properties', exact: true }).tap();
+        if (mobile) await page.getByRole('button', { name: 'Settings', exact: true }).tap();
         await page.getByRole('heading', { name: 'Local clock', exact: true }).waitFor();
         const properties = await page.locator('[data-inspector-properties]').innerText();
+        assert.equal(await page.locator('[data-inspector-properties] input:not([type=search]), [data-inspector-properties] textarea, [data-editor-action]').count(), 0);
+        assert.equal(await page.locator('[data-inspector-properties] .inspector-source-label').count(), 1);
         assert.match(properties, /config-inspector\/widgets\.yml · Line 6 · Shared by 2 references/);
         assert.doesNotMatch(properties, /Source \d+, line \d+/);
         if (mobile) await page.getByRole('button', { name: 'Layout', exact: true }).tap();
@@ -116,7 +132,7 @@ async function inspect(browser, viewport, light, output) {
         await layout.getByRole('button', { name: 'World clocks, group', exact: true }).click();
         if (mobile) await page.getByRole('button', { name: 'Structure', exact: true }).tap();
         assert.equal(await tree.getByRole('treeitem', { name: 'World clocks, group', exact: true }).getAttribute('aria-selected'), 'true');
-        await page.getByRole('button', { name: 'Refresh snapshot' }).click();
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
         await page.getByRole('status').filter({ hasText: 'Read-only snapshot of the accepted configuration.' }).waitFor();
         assert.equal(await tree.getByRole('treeitem', { name: 'World clocks, group', exact: true }).getAttribute('aria-selected'), 'true');
         if (!mobile) {
@@ -128,9 +144,9 @@ async function inspect(browser, viewport, light, output) {
         assert.doesNotMatch(await page.locator('main').innerText(), /Protected fixture content|inspector-fixture-password/);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         if (!mobile) {
-            await layout.getByText('Group members (2)', { exact: true }).click();
+            await layout.getByRole('button', { name: 'World clocks, group', exact: true }).locator('xpath=../following-sibling::details[1]/summary').click();
             await layout.getByRole('button', { name: 'Office clock, clock', exact: true }).waitFor();
-            const split = layout.getByRole('button', { name: 'split-column', exact: true }).locator('..');
+            const split = layout.getByRole('button', { name: 'Split column, split-column', exact: true }).locator('xpath=../..');
             await split.locator('summary').click();
             await split.locator('[data-columns="2"]').getByRole('button', { name: 'Notes, markdown', exact: true }).waitFor();
         }
@@ -143,26 +159,26 @@ async function inspect(browser, viewport, light, output) {
                 await page.getByRole('button', { name: 'Structure', exact: true }).tap();
             }
         }
-        await tree.getByRole('treeitem', { name: 'Include relationships', exact: true }).click();
-        if (mobile) {
-            const includes = page.getByRole('button', { name: 'Includes', exact: true });
-            assert.equal(await includes.getAttribute('aria-pressed'), 'true');
-            assert.equal(await page.locator('#inspector-layout-title').evaluate(node => node === document.activeElement), true);
-        }
-        assert.match(await layout.innerText(), /config-inspector\.yml/);
-        assert.doesNotMatch(await layout.innerText(), /(?:^|\s)\/[^\s]/);
-        for (const [name, panel, content] of [
-            ['Configuration diagnostics', 'Diagnostics', /No configuration diagnostics\./],
-            ['Widget types and properties', 'Widget reference', /Widget type/],
+        await page.getByLabel('Configuration', { exact: true }).selectOption('global');
+        await tree.getByRole('treeitem', { name: 'Files & includes', exact: true }).click();
+        const settings = page.locator('[data-inspector-properties]');
+        assert.match(await settings.innerText(), /config-inspector\.yml/);
+        assert.doesNotMatch(await settings.innerText(), /(?:^|\s)\/[^\s]/);
+        assert.equal(await settings.getByText('Add existing page file', { exact: true }).count(), 0);
+        await settings.getByText('All include relationships', { exact: true }).click();
+        assert.match(await settings.innerText(), /Included by/);
+        for (const [name, content] of [
+            ['Configuration diagnostics', /No configuration diagnostics\./],
+            ['Widget types and properties', /Widget type/],
         ]) {
             if (mobile) await page.getByRole('button', { name: 'Structure', exact: true }).tap();
             await tree.getByRole('treeitem', { name, exact: true }).click();
-            if (mobile) assert.equal(await page.getByRole('button', { name: panel, exact: true }).getAttribute('aria-pressed'), 'true');
-            assert.match(await layout.innerText(), content);
+            if (mobile) assert.equal(await page.getByRole('button', { name: 'Settings', exact: true }).getAttribute('aria-pressed'), 'true');
+            assert.match(await settings.innerText(), content);
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         }
         if (mobile) await page.getByRole('button', { name: 'Structure', exact: true }).tap();
-        await tree.getByRole('treeitem', { name: 'Footer left', exact: true }).click();
+        await tree.getByRole('treeitem', { name: 'Footer left', exact: true }).locator(':scope > .inspector-tree-line').click();
         if (mobile) await page.getByRole('button', { name: 'Layout', exact: true }).tap();
         await layout.getByRole('heading', { name: 'Position 1', exact: true }).waitFor();
         await layout.getByRole('button', { name: 'Footer clock, clock', exact: true }).waitFor();
@@ -172,14 +188,14 @@ async function inspect(browser, viewport, light, output) {
             json.revision = 'new-fixture-revision';
             await route.fulfill({ response, json });
         });
-        await page.getByRole('button', { name: 'Refresh snapshot' }).click();
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
         await page.getByRole('status').filter({ hasText: 'Read-only snapshot of the accepted configuration.' }).waitFor();
         assert.equal(await page.getByLabel('Page', { exact: true }).locator('option:checked').textContent(), 'Home');
         if (mobile) await page.getByRole('button', { name: 'Structure', exact: true }).tap();
         const head = tree.getByRole('treeitem', { name: 'Head widgets', exact: true });
         await head.focus();
         await page.keyboard.press('ArrowRight');
-        const statusBar = tree.getByRole('treeitem', { name: /^status-bar/ });
+        const statusBar = tree.getByRole('treeitem', { name: 'Status bar, status-bar', exact: true });
         await statusBar.focus();
         await page.keyboard.press('ArrowRight');
         await tree.getByRole('treeitem', { name: 'Local time, clock', exact: true }).click();
@@ -191,18 +207,19 @@ async function inspect(browser, viewport, light, output) {
                 code: 'expanded-lines', observed: 40000, limit: 32768, message: 'PRIVATE_SYNTHETIC_SENTINEL',
             } },
         }));
-        await page.getByRole('button', { name: 'Refresh snapshot' }).click();
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
         await page.getByRole('status').filter({ hasText: 'The configuration exceeded the line limit after includes were expanded. Observed 40000, limit 32768.' }).waitFor();
         assert.equal(await page.getByText('PRIVATE_SYNTHETIC_SENTINEL').count(), 0);
         await page.unroute('**' + snapshot);
-        await page.getByRole('button', { name: 'Refresh snapshot' }).click();
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
         await page.getByRole('status').filter({ hasText: 'Read-only snapshot of the accepted configuration.' }).waitFor();
         await page.route('**' + snapshot, route => route.fulfill({ status: 403 }));
-        await page.getByRole('button', { name: 'Refresh snapshot' }).click();
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
         await page.getByRole('status').filter({ hasText: 'Configuration inspector access is unavailable.' }).waitFor();
         assert.equal(await tree.count(), 0);
         assert.equal(await layout.locator('[data-layout-key]').count(), 0);
         assert.deepEqual(errors, []);
+        assert.deepEqual(editorRequests, [], 'inspection must not acquire editor capabilities');
         await page.unroute('**' + snapshot);
         await page.goto(base + workspace + '?dashboard=1&page=1');
         await page.getByRole('link', { name: 'Back to dashboard', exact: true }).click();
@@ -245,7 +262,7 @@ async function measureScale(browser, viewport) {
         }, snapshot);
         assert.ok(initial.snapshotBytes > 300000);
         assert.ok(initial.responseToPaintMs >= 0);
-        await page.getByLabel('Dashboard', { exact: true }).selectOption({ label: 'Workbench' });
+        await page.getByLabel('Configuration', { exact: true }).selectOption({ label: 'Workbench' });
         const pageSwitchMs = await page.getByLabel('Page', { exact: true }).evaluate(select => {
             const start = performance.now();
             select.selectedIndex = select.options.length - 1;

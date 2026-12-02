@@ -382,21 +382,6 @@ func planConfigEditExistingProviderProfile(d *configEditDocument, c *config, tre
 			return configEditSequencePlan{}, errConfigEditSource
 		}
 	}
-	token, ok := d.blockSequenceEntryWithOwnership(raw, true, func(string) bool { return true }, true, true)
-	if !ok {
-		return configEditSequencePlan{}, errConfigEditSource
-	}
-	first, err := d.token(raw.Content[0])
-	if err != nil {
-		return configEditSequencePlan{}, err
-	}
-	file := d.parsed.inspector.editFiles[token.occurrence].contents
-	prefix := file[token.start:first.start]
-	ending := "\n"
-	if bytes.HasSuffix(file[token.start:token.end], []byte("\r\n")) {
-		ending = "\r\n"
-	}
-	plan := configEditSequencePlan{token: token, sequence: effective, items: slices.Clone(effective.Content)}
 	profiles := c.Server.ConfigInspector.Editor.ProviderProfiles
 	if replacement == "" {
 		matched := marked || allowLegacy
@@ -418,13 +403,27 @@ func planConfigEditExistingProviderProfile(d *configEditDocument, c *config, tre
 		if !matched {
 			return configEditSequencePlan{}, errConfigEditSource
 		}
-		plan.items = slices.Delete(plan.items, index, index+1)
-		if len(plan.items) == 0 {
-			plan.emptyCollection = true
-			plan.post = append(bytes.Clone(prefix[:bytes.IndexByte(prefix, '-')]), "[]"+ending...)
-		}
-		return plan, nil
+		return d.planSequenceRemoval(path, source, effective, index, func(node *yaml.Node) (configEditToken, bool) {
+			return d.blockSequenceEntryWithOwnership(node, true, configEditAllRemovalKeys, true, true)
+		}, func(node *yaml.Node) bool {
+			return d.removalLiteral(node, true, configEditAllRemovalKeys, true, 0)
+		}, len(selector.widgets) == 1, true)
 	}
+	token, ok := d.blockSequenceEntryWithOwnership(raw, true, func(string) bool { return true }, true, true)
+	if !ok {
+		return configEditSequencePlan{}, errConfigEditSource
+	}
+	first, err := d.token(raw.Content[0])
+	if err != nil {
+		return configEditSequencePlan{}, err
+	}
+	file := d.parsed.inspector.editFiles[token.occurrence].contents
+	prefix := file[token.start:first.start]
+	ending := "\n"
+	if bytes.HasSuffix(file[token.start:token.end], []byte("\r\n")) {
+		ending = "\r\n"
+	}
+	plan := configEditSequencePlan{token: token, sequence: effective, items: slices.Clone(effective.Content)}
 	profile := profiles[replacement]
 	if profile.Type != item.GetType() || profile.Micro != isMicro {
 		return configEditSequencePlan{}, errConfigEditOperations

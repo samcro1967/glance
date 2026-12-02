@@ -1,7 +1,9 @@
 package glance
 
 import (
+	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -90,5 +92,59 @@ func TestConfigInspectorFixtureSemantics(t *testing.T) {
 	home := find(view.Pages, "Home")
 	if override := find(home.Children, "Page theme override"); override.Source != nil || override.Reason != "No direct source definition" {
 		t.Fatal("fixture's omitted page theme was projected as configured")
+	}
+}
+
+// Inherited labels must match the existing resolver and remain source-proven.
+func TestConfigInspectorInheritedPresentationTitle(t *testing.T) {
+	for _, tc := range []struct{ name, title, expected string }{
+		{"literal", "Inherited clock", "Inherited clock"},
+		{"substitution", "${GLANCE_INSPECTOR_TITLE_SECRET}", ""},
+		{"path-like", "TV/Movies", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GLANCE_INSPECTOR_TITLE_SECRET", "PROTECTEDTITLEMARKER")
+			path := inspectorTestConfigCopy(t)
+			replaceInspectorFixture(t, path, "      hide-header: true\n", "      hide-header: true\n      title: "+tc.title+"\n")
+			replaceInspectorFixture(t, filepath.Join(filepath.Dir(path), "config-inspector", "widgets.yml"), "      title: Local clock\n", "")
+			state := inspectorTestApp(t, path).configInspector.Load()
+			if state == nil || state.Unavailable {
+				t.Fatal("fixture snapshot unavailable")
+			}
+			if bytes.Contains(state.Snapshot, []byte("PROTECTEDTITLEMARKER")) {
+				t.Fatal("substituted title leaked")
+			}
+			var view configInspectorProjection
+			if err := json.Unmarshal(state.Snapshot, &view); err != nil {
+				t.Fatal(err)
+			}
+			var found *configInspectorField
+			var walk func(*configInspectorNode)
+			walk = func(node *configInspectorNode) {
+				if node.Type == "clock" && node.Label == "clock" {
+					for i := range node.Fields {
+						if node.Fields[i].Name == "title" && node.Fields[i].Origin == "Widget type default" {
+							found = &node.Fields[i]
+						}
+					}
+				}
+				for _, child := range node.Children {
+					walk(child)
+				}
+			}
+			for _, page := range view.Pages {
+				walk(page)
+			}
+			if found == nil {
+				t.Fatal("missing inherited title metadata")
+			}
+			if tc.expected != "" {
+				if found.State != "inherited" || found.Value == nil || *found.Value != tc.expected || found.Source == nil {
+					t.Fatalf("unexpected inherited title: %+v", found)
+				}
+			} else if found.Value != nil {
+				t.Fatal("protected title was projected")
+			}
+		})
 	}
 }

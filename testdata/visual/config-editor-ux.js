@@ -67,6 +67,59 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
                 assert.equal(await layout.locator('.inspector-columns').evaluate(element =>
                     getComputedStyle(element).flexDirection), width >= 1100 ? 'row' : 'column');
             }
+            if (!baseline && !previous) {
+                const chrome = await page.evaluate(() => {
+                    const style = (node, keys) => {
+                        const computed = getComputedStyle(node);
+                        return keys.map(key => computed[key]);
+                    };
+                    const samples = (selector, keys) => [...document.querySelectorAll(selector)].map(node => style(node, keys));
+                    const controls = ['borderTopColor', 'borderTopWidth', 'borderTopStyle', 'borderTopLeftRadius',
+                        'fontSize', 'lineHeight', 'paddingTop', 'paddingLeft', 'minHeight'];
+                    // Layout intentionally has its own canvas surface; Structure and
+                    // Settings share the ordinary panel surface. Resolve each theme
+                    // token through the browser rather than compare color spellings.
+                    const surfaces = [...document.querySelectorAll('.inspector-panel[data-panel-name]')].map(panel => {
+                        const probe = document.createElement('span');
+                        const name = panel.dataset.panelName;
+                        probe.hidden = true;
+                        probe.style.backgroundColor = name === 'layout' ? 'var(--editor-canvas)' : 'var(--editor-surface)';
+                        panel.append(probe);
+                        const actual = getComputedStyle(panel).backgroundColor;
+                        const expected = getComputedStyle(probe).backgroundColor;
+                        probe.remove();
+                        return { name, actual, expected };
+                    });
+                    return {
+                        toolbar: samples('.inspector-structure-tools button, .inspector-layout-disclosure button', controls.concat('backgroundColor')),
+                        // The two pane searches reserve leading space for their glyph.
+                        // Other shared input styling must still match the dialog fields.
+                        fields: samples('#inspector-tree-search, #inspector-property-search, #inspector-widget-search, #inspector-include-name',
+                            controls.filter(key => key !== 'paddingLeft').concat('backgroundColor')),
+                        searchPadding: samples('#inspector-tree-search, #inspector-property-search', ['paddingInlineStart']),
+                        rows: samples('button.inspector-context-trigger',
+                            controls.concat('backgroundColor', 'minWidth')),
+                        surfaces,
+                        headings: samples('.inspector-panel-title', ['fontSize', 'fontWeight', 'color', 'paddingTop', 'paddingLeft']),
+                        touch: Number.parseFloat(getComputedStyle(document.querySelector('[data-inspector-refresh]')).minHeight),
+                    };
+                });
+                for (const [kind, values] of Object.entries(chrome)) {
+                    if (kind === 'touch' || kind === 'surfaces') continue;
+                    assert.ok(values.length > 1, name + ' missing ' + kind + ' style samples');
+                    assert.ok(values.every(value => JSON.stringify(value) === JSON.stringify(values[0])),
+                        name + ' inconsistent ' + kind + ': ' + JSON.stringify(values));
+                }
+                assert.deepEqual(chrome.surfaces.map(surface => surface.name).sort(), ['layout', 'properties', 'structure']);
+                for (const { name: paneName, actual, expected } of chrome.surfaces) {
+                    assert.notEqual(expected, 'rgba(0, 0, 0, 0)', name + ' unresolved ' + paneName + ' surface token');
+                    assert.equal(actual, expected, name + ' incorrect ' + paneName + ' surface');
+                }
+                assert.equal(chrome.searchPadding.length, 2);
+                assert.ok(chrome.searchPadding.every(([padding]) => Number.parseFloat(padding) >= 26),
+                    name + ' search glyph overlaps text');
+                if (width < 740) assert.ok(chrome.touch >= 44, name + ' touch target too small');
+            }
             await capture('workspace');
             if (width < 740) {
                 await pane('structure').click();
@@ -146,29 +199,31 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             console.log('Hearth layout', JSON.stringify({ baseline, previous, viewport: name, geometry, layoutMetrics, ...samples }));
             if (baseline) continue;
             if (width >= 740) {
-                await page.getByRole('button', { name: 'Maximize layout', exact: true }).click();
-                if (!previous && width >= 820) assert.equal(await layout.locator('.inspector-columns').evaluate(element =>
-                    getComputedStyle(element).flexDirection), 'row');
-                await capture('maximized');
-                assert.equal(await page.locator('#inspector-properties-panel').isVisible(), false);
-                await page.getByRole('button', { name: 'Restore workspace', exact: true }).click();
-                assert.equal(await page.locator('#inspector-properties-panel').isVisible(), true);
-                if (name === 'desktop-dark') {
-                    await page.getByRole('button', { name: 'Maximize layout', exact: true }).click();
-                    await page.setViewportSize({ width: 390, height: 844 });
-                    await pane('properties').click();
-                    await page.locator('#inspector-properties-panel').waitFor();
-                    assert.equal(await page.locator('[data-layout-maximized]').count(), 0);
-                    await page.setViewportSize({ width, height });
+                if (width >= 1100) {
+                    const structure = page.locator('[data-inspector-side="structure"]');
+                    const settings = page.locator('[data-inspector-side="properties"]');
+                    await structure.click();
+                    await settings.click();
+                    assert.equal(await layout.locator('.inspector-columns').evaluate(element =>
+                        getComputedStyle(element).flexDirection), 'row');
+                    await capture('maximized');
+                    assert.equal(await page.locator('#inspector-properties-panel').isVisible(), false);
+                    if (name === 'desktop-dark') {
+                        await page.setViewportSize({ width: 390, height: 844 });
+                        await pane('properties').click();
+                        await page.locator('#inspector-properties-panel').waitFor();
+                        await page.setViewportSize({ width, height });
+                        await settings.waitFor();
+                        assert.equal(await settings.getAttribute('aria-pressed'), 'false');
+                    }
+                    await structure.click();
+                    await settings.click();
+                    assert.equal(await page.locator('#inspector-properties-panel').isVisible(), true);
                 }
             } else {
                 await pane('properties').click();
                 await page.getByRole('searchbox', { name: 'Find properties', exact: true }).fill('title');
-                if (!previous) {
-                    const grouping = page.getByRole('combobox', { name: 'Group consecutive widgets', exact: true });
-                    const fits = await grouping.evaluate(control => control.clientWidth >= control.closest('.inspector-selection-actions').clientWidth - 5);
-                    assert.ok(fits, 'The grouping control has insufficient space for its caption');
-                }
+                if (!previous && !baseline) assert.equal(await page.getByRole('combobox', { name: 'Group consecutive widgets', exact: true }).count(), 0);
                 await capture('property-search');
             }
             if (previous) continue;
@@ -176,10 +231,10 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             const settings = page.locator('[data-inspector-properties]');
             const structurePanel = page.locator('#inspector-structure-panel');
             const settingsPanel = page.locator('#inspector-properties-panel');
-            const visiblePanels = page.getByRole('group', { name: 'Visible side panels' });
+            const visiblePanels = page.getByRole('group', { name: 'Visible panels' });
             const structureToggle = visiblePanels.getByRole('button', { name: 'Structure pane', exact: true });
             const propertiesToggle = visiblePanels.getByRole('button', { name: 'Settings pane', exact: true });
-            const structureDivider = page.getByRole('separator', { name: 'Resize configuration tree' });
+            const structureDivider = page.getByRole('separator', { name: 'Resize Structure' });
             const settingsDivider = page.getByRole('separator', { name: 'Resize settings' });
             await structureDivider.press('ArrowRight');
             await settingsDivider.press('Home');
@@ -199,8 +254,8 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             assert.equal(await settingsPanel.isVisible(), false);
             await propertiesToggle.press('Space');
             await capture('layout-with-narrow-properties');
-            await page.getByRole('button', { name: 'Maximize layout', exact: true }).click();
-            await page.getByRole('button', { name: 'Restore workspace', exact: true }).click();
+            await propertiesToggle.click();
+            await propertiesToggle.click();
             assert.equal(await structurePanel.isVisible(), false);
             assert.equal(await settingsPanel.isVisible(), true);
             await page.reload();
@@ -211,20 +266,22 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             await structureToggle.click();
             assert.equal((await structurePanel.boundingBox()).width, sizedStructure);
             const groupRow = layout.getByRole('button', { name: 'Recipes and routines, group', exact: true }).locator('..');
-            await groupRow.getByRole('button', { name: 'Add member', exact: true }).click();
+            await groupRow.getByRole('button', { name: 'Actions for Recipes and routines', exact: true }).click();
+            await page.getByRole('group', { name: 'Recipes and routines', exact: true }).getByRole('button', { name: 'Add member', exact: true }).click();
             await page.getByRole('dialog', { name: 'Widget library', exact: true }).getByRole('button', { name: 'Cancel' }).click();
             assert.equal(await fs.readFile(fixture, 'utf8'), original);
             await propertiesToggle.click();
-            await groupRow.getByRole('button', { name: 'Actions for Recipes and routines', exact: true }).click();
-            await page.getByRole('group', { name: 'Recipes and routines', exact: true }).getByRole('button', { name: 'Show settings' }).click();
+            assert.equal(await settingsPanel.isVisible(), false);
+            await groupRow.getByRole('button', { name: 'Recipes and routines, group', exact: true }).click();
+            assert.equal(await settingsPanel.isVisible(), false);
+            await propertiesToggle.click();
             assert.equal(await settingsPanel.isVisible(), true);
             assert.equal(await page.locator('#inspector-selection').textContent(), 'Recipes and routines');
-            assert.equal(await page.evaluate(() => document.activeElement.id), 'inspector-selection');
             for (const [label, id] of [['Recipes and routines', 'group-menu'], ['Column 1 · medium', 'column-menu']]) {
                 await layout.getByRole('button', { name: 'Actions for ' + label, exact: true }).click();
                 const menu = page.getByRole('group', { name: label, exact: true });
                 await capture(id);
-                await menu.getByRole('button', { name: 'Close', exact: true }).click();
+                await page.keyboard.press('Escape');
             }
             const focusColumn = page.getByRole('button', { name: 'Focus Column 1 · medium', exact: true });
             await focusColumn.click();
@@ -250,32 +307,12 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             await selectItem(page, 'Afternoon clock, clock', ['Hearth review', 'Column 1 · medium']);
             await layout.getByRole('button', { name: 'Actions for Afternoon clock', exact: true }).click();
             const actionMenu = page.getByRole('group', { name: 'Afternoon clock', exact: true });
-            await actionMenu.getByRole('button', { name: 'Add to Timezones', exact: true }).waitFor();
+            await actionMenu.getByRole('button', { name: 'Add widget after', exact: true }).waitFor();
+            assert.equal(await actionMenu.getByRole('button', { name: 'Add to Timezones', exact: true }).count(), 0);
             await capture('widget-menu');
-            await actionMenu.getByRole('button', { name: 'Close', exact: true }).click();
+            await page.keyboard.press('Escape');
             await focusColumn.click();
-            const draftStarted = performance.now();
-            await settings.getByRole('combobox', { name: 'Group consecutive widgets', exact: true }).selectOption('2');
-            await layout.locator('[data-draft-widget]').first().waitFor();
-            assert.equal(await layout.locator('.inspector-columns > [data-width]').count(), 3);
-            samples.draftMs = Math.round(performance.now() - draftStarted);
-            assert.equal(await fs.readFile(fixture, 'utf8'), original);
-            await capture('group-draft');
-            await page.getByRole('button', { name: 'Undo', exact: true }).click();
-            assert.equal(await layout.locator('[data-draft-widget]').count(), 0);
-            await page.getByRole('button', { name: 'Redo', exact: true }).click();
-            await layout.locator('[data-draft-widget]').first().waitFor();
-            await capture('redo');
-            await apply('hearth-' + name + '-group-review.png');
-            const grouped = await fs.readFile(fixture, 'utf8');
-            assert.match(grouped, /- type: group\n          widgets:\n            - type: clock\n              title: Afternoon clock/);
-            assert.equal(await fs.readFile(sharedPath, 'utf8'), shared);
-            await layout.getByRole('button', { name: /^Group · Afternoon clock, Evening clock(?:, group)?$/ }).click();
-            await settings.getByRole('button', { name: 'Ungroup', exact: true }).click();
-            await assert.doesNotReject(() => capture('ungroup-draft'));
-            await apply();
-            assert.equal(await fs.readFile(fixture, 'utf8'), original);
-            await selectItem(page, 'Afternoon clock, clock', ['Hearth review', 'Column 1 · medium']);
+            assert.equal(await settings.getByRole('combobox', { name: 'Group consecutive widgets', exact: true }).count(), 0);
             const pickerStarted = performance.now();
             await settings.getByRole('button', { name: 'Move consecutive widgets', exact: true }).click();
             const picker = page.getByRole('dialog');
@@ -283,10 +320,32 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             samples.pickerMs = Math.round(performance.now() - pickerStarted);
             await capture('move-picker');
             await picker.getByRole('button', { name: '2 widgets · Column 3', exact: true }).click();
+            const draftStarted = performance.now();
             await picker.getByRole('button', { name: 'Stage move', exact: true }).click();
+            await layout.locator('[data-draft-widget]').first().waitFor();
+            assert.equal(await layout.locator('.inspector-columns > [data-width]').count(), 3);
+            samples.draftMs = Math.round(performance.now() - draftStarted);
+            await capture('move-draft');
+            await page.getByRole('button', { name: 'Undo', exact: true }).click();
+            assert.equal(await layout.locator('[data-draft-widget]').count(), 0);
+            await page.getByRole('button', { name: 'Redo', exact: true }).click();
+            await layout.locator('[data-draft-widget]').first().waitFor();
+            await capture('redo');
             assert.equal(await fs.readFile(fixture, 'utf8'), original);
             await apply();
             assert.match(await fs.readFile(fixture, 'utf8'), /size: medium\n      widgets:\s*\n        - type: clock\n          title: Afternoon clock\n        - type: clock\n          title: Evening clock\n  bottom-widgets:/);
+            assert.equal(await fs.readFile(sharedPath, 'utf8'), shared);
+            // Ungrouping remains available independently of the retired bulk grouping action.
+            const moved = await fs.readFile(fixture, 'utf8');
+            const wrapper = '        - type: group\n          title: Household links and quiet evening tools\n          widgets:\n';
+            const children = '            - type: clock\n              title: Evening activity planner\n            - type: calendar\n            - type: clock\n              title: Family quiet hours\n';
+            const ungrouped = moved.replace(wrapper + children, children.replace(/^ {4}/gm, ''));
+            assert.notEqual(ungrouped, moved);
+            await selectItem(page, 'Household links and quiet evening tools, group', ['Hearth review', 'Column 2 · medium']);
+            await settings.getByRole('button', { name: 'Ungroup', exact: true }).click();
+            await capture('ungroup-draft');
+            await apply();
+            assert.equal(await fs.readFile(fixture, 'utf8'), ungrouped);
             assert.equal(await fs.readFile(sharedPath, 'utf8'), shared);
             console.log('Hearth draft timings', JSON.stringify(samples));
         } finally {
@@ -294,7 +353,7 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
         }
     }
     console.log('Hearth layout qualified at twelve viewport/theme combinations.' +
-        (baseline || previous ? '' : ' Grouping, reversible previews, ungrouping and atomic range movement preserved source bytes.'));
+        (baseline || previous ? '' : ' Reversible previews, ungrouping and atomic range movement preserved source bytes.'));
 }
 
 module.exports = { run };

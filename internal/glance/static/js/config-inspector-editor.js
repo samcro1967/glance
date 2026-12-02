@@ -31,6 +31,36 @@ function rememberWidget(kind) {
     }
 }
 
+// The same staged form handles creation, renaming and route changes. Its
+// confirmation should describe the operation, not the form implementation.
+export function stagedFormLabel(property) {
+    if (property.startsWith('rename-')) return 'Stage rename';
+    if (property === 'change-page-route') return 'Stage route change';
+    if (property === 'add-page-include') return 'Stage include';
+    if (property === 'retarget-page-include') return 'Stage target change';
+    if (property === 'replace-provider-profile') return 'Stage replacement';
+    return 'Stage creation';
+}
+
+// Presentation only: never use these labels to resolve YAML ownership or keys.
+export function structuralPresentation(node, children = []) {
+    const column = node.kind === 'section' && /^(Column(?: \d+)?)(?: · (small|medium|full))?$/.exec(node.label);
+    if (column) return { title: column[1], width: column[2] };
+    if (node.scope === 'page-theme') return { title: 'Page theme' };
+    const widget = ['widget', 'micro'].includes(node.kind);
+    const humanize = type => type.replaceAll('-', ' ').replace(/\b(?:api|rss|html|css|url|ics|dns|http|https)\b/g, word => word.toUpperCase()).replace(/^./, char => char.toUpperCase());
+    const inheritedTitle = widget && node.fields?.find(field => field.name === 'title' && field.state === 'inherited' && field.value)?.value;
+    const unnamed = widget && node.type && node.label === node.type && !inheritedTitle &&
+        !node.fields?.some(field => field.name === 'title' && field.state === 'configured' && field.value === node.label);
+    const container = widget && children.length > 0;
+    const memberNames = unnamed && ['group', 'stack'].includes(node.type) ? children.slice(0, 2).map(child => structuralPresentation(child.node).title) : [];
+    return {
+        title: memberNames.length ? memberNames.join(', ') + (children.length > memberNames.length ? ' +' + (children.length - memberNames.length) : '') : inheritedTitle || (unnamed ? humanize(node.type) : node.label),
+        count: container ? children.length : undefined,
+        type: widget && node.type && !container && !unnamed ? humanize(node.type) : undefined,
+    };
+}
+
 export function reviewScalar(value) {
     if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
     if (value === '') return 'Empty string';
@@ -47,7 +77,7 @@ export function localIconPreview(value, endpoint) {
         }
     }
     if (/^\/assets\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:svg|png|webp|jpe?g|gif|ico|avif)$/i.test(icon)) {
-        const prefix = endpoint.replace(/\/api\/config-inspector\/editor$/, '');
+        const prefix = endpoint.replace(/\/api\/config-inspector\/(?:editor|snapshot)$/, '');
         if (prefix === '' || /^\/(?!\/)[a-zA-Z0-9_/-]*$/.test(prefix)) return { src: prefix + icon };
     }
 }
@@ -132,6 +162,9 @@ export function collectionItemName(item) {
 // only the synthetic "Child widgets" section around nested widgets.
 export function editorFieldKey(field, snapshot) {
     if (!/^[a-z][a-z0-9-]*(?:\[\d+\])?(?:\.[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\[\d+\])?)*$/.test(field.property) || !fieldKind(field)) return undefined;
+    if (['group-siblings', 'duplicate-dashboard'].includes(field.property) ||
+        (snapshot.dashboards?.[field.dashboard]?.label === 'Default' &&
+            ['add-existing-page', 'remove-dashboard'].includes(field.property))) return undefined;
     if (field.scope === 'root-page-file') {
         return Number.isSafeInteger(field.includeReference) && field.includeReference > 1 ?
             'root-file.' + field.includeReference + ':' + field.property : undefined;
@@ -219,6 +252,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     draftChanged, markDraftChanges, describeSelection, describeDestination }) {
     if (!endpoint) return {
         snapshot() {}, navigate() {}, reset() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
+        dashboardRemovalBlockedByAccess() { return false; },
     };
     const bar = find('edit-bar');
     const status = find('edit-status');
@@ -502,9 +536,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             for (const field of data.fields) {
                 const key = editorFieldKey(field, result.snapshot);
                 if (!key) continue;
-                if (field.property === 'group-siblings') {
-                    field.optionLabels = Object.fromEntries(field.options.map(count => [count, count + ' consecutive widgets']));
-                }
                 fields.set(key, field);
                 const node = key.slice(0, key.lastIndexOf(':'));
                 if (!fieldsByNode.has(node)) fieldsByNode.set(node, []);
@@ -537,6 +568,14 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     function alternateFields(key) {
         if (!capability || loading || paused || blocked || pending) return [];
         return fieldsByNode.get(key) ?? [];
+    }
+
+    // This is explanatory metadata for the loaded scope, not permission to
+    // stage an operation. A removal still needs a normal issued write handle.
+    function dashboardRemovalBlockedByAccess(index) {
+        if (!capability || loading || paused || blocked || pending) return false;
+        return (capability.scope === 'dashboard:' + index || capability.scope?.startsWith('page:' + index + ':')) &&
+            capability.dashboardRemovalBlockedByAccess === true;
     }
 
     function destinationBreadcrumb(option) {
@@ -738,7 +777,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             input.type = 'checkbox';
             row.classList?.add('inspector-checkbox-label');
             input.checked = !proposed?.reset && value === true;
-            input.indeterminate = value === null || Boolean(proposed?.reset);
+            // The effective default may be a known boolean, but it is still
+            // an omitted override. Keep its mixed state distinct from explicit values.
+            input.indeterminate = value === null || Boolean(usingDefault);
             booleanState.textContent = usingDefault ? resetLabel : input.checked ? 'Enabled' : 'Disabled';
             row.append(input, booleanState);
         } else if (kind === 'enum') {
@@ -747,11 +788,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 placeholder.value = '';
                 input.append(placeholder);
             }
-            const info = property === 'group-siblings' ? describeSelection?.(key) : undefined;
             for (const optionValue of field.options) {
-                const members = info?.index >= 0 ? info.siblings.slice(info.index, info.index + Number(optionValue)) : undefined;
                 const caption = field.optionLabels?.[optionValue] ?? optionValue[0].toUpperCase() + optionValue.slice(1);
-                const option = create('option', members?.length ? caption + ' · ' + members.join(', ') : caption);
+                const option = create('option', caption);
                 option.value = optionValue;
                 input.append(option);
             }
@@ -801,8 +840,11 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const reset = field.canReset ? create('button') : undefined;
         const labelReset = () => {
             const removing = draft.get(field.handle)?.reset;
-            reset.textContent = removing ? 'Keep override' : resetLabel;
-            reset.setAttribute('aria-label', reset.textContent + ' for ' + label);
+            const description = (removing ? 'Keep override' : resetLabel) + ' for ' + label;
+            reset.textContent = removing ? 'Keep override' : '↶';
+            reset.setAttribute('aria-label', description);
+            reset.title = description;
+            reset.dataset.resetStaged = String(Boolean(removing));
         };
         const stageInput = () => {
             const numeric = kind === 'integer' || kind === 'decimal';
@@ -1057,7 +1099,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             include.addEventListener('invalid', () => { storage.open = true; });
         }
         const submit = find('library-submit');
-        submit.textContent = choice.field.property.startsWith('rename-') ? 'Stage rename' : 'Stage creation';
+        submit.textContent = stagedFormLabel(choice.field.property);
         form.addEventListener('submit', event => {
             event.preventDefault();
             const values = fields.collect();
@@ -1348,13 +1390,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 /^Page \d+ \/ /.test(coordinate) ? 'The Layout preview shows one page at a time. Review both locations above.' : '',
             ].filter(Boolean).join(' ');
         }
-        if (action === 'group-siblings' && index >= 0) {
-            const count = Number(value);
-            const grouped = siblings.slice(index, index + count);
-            const remaining = siblings.filter((name, i) => i < index || i >= index + count);
-            return 'Create a group at ' + subject + '’s current position' + inLocation + '. Members, in order: ' + grouped.join(', ') + '.' +
-                (remaining.length ? ' Outside the group, in order: ' + remaining.join(', ') + '.' : '');
-        }
         if (action === 'ungroup' && members.length) {
             return 'Replace the group wrapper' + inLocation + ' with its members, in order: ' + members.join(', ') + '.';
         }
@@ -1481,6 +1516,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             } else if (field.property.startsWith('remove-') || field.property.endsWith('.remove-item') || field.property.endsWith('.remove-named-entry')) {
                 impacts.push('Remove this item from the configuration.');
             }
+            if (field.preservesIncludes) {
+                impacts.push('Detached include files will be kept unchanged.');
+            }
             if (field.sharedDashboards > 1 && field.property !== 'remove-from-dashboard') {
                 const names = sharedDashboardLabels?.(field) ?? [];
                 impacts.push((context || 'This selection') + ' affects ' + field.sharedDashboards + ' dashboards' +
@@ -1574,7 +1612,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         update();
         focusSelection();
     });
-    return { snapshot, navigate, reset, control, alternateFields, blocksRefresh, enumerationIncomplete, update,
+    return { snapshot, navigate, reset, control, alternateFields, blocksRefresh, enumerationIncomplete, dashboardRemovalBlockedByAccess, update,
         contextVerified: () => Boolean(capability && !loading && !paused && !blocked && !pending),
         contextStatus: () => loading ? 'loading' : paused ? 'paused' : '',
         isStaged: handle => draft.has(handle) };
