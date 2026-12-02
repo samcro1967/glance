@@ -1,4 +1,4 @@
-import { collectionItemName, createInspectorEditor, globalSettingSection, isStructuralField, settingsCollections, settingsGroups, structuralPresentation, localIconPreview } from './config-inspector-editor.js';
+import { collectionActionLabel, collectionItemName, createInspectorEditor, globalSettingSection, isStructuralField, settingsCollections, settingsGroups, structuralPresentation, localIconPreview } from './config-inspector-editor.js';
 
 const root = document.querySelector('[data-config-inspector]');
 const find = name => root.querySelector('[data-inspector-' + name + ']');
@@ -7,8 +7,6 @@ const content = find('content');
 const refresh = find('refresh');
 const dashboard = find('dashboard');
 const page = find('page');
-const dashboardMenu = find('dashboard-menu');
-const pageMenu = find('page-menu');
 const editing = Boolean(root.dataset.configEditor);
 const globalChoice = 'global';
 const pageByDashboard = new Map();
@@ -51,11 +49,18 @@ const editor = createInspectorEditor({
     contextScope: () => dashboard.value === globalChoice ? 'global' :
         page.value === '' ? 'dashboard:' + dashboard.value : 'page:' + dashboard.value + ':' + page.value,
     render: () => {
+        // A pending transaction disables controls, not navigation. Keep the
+        // accepted collection projection until the transaction is reconciled;
+        // otherwise the pre-request render destroys the selection identity
+        // before loadSnapshot can preserve it.
+        if (!editor.transactionPending?.()) syncCollectionEntries();
         layoutKey = undefined;
         renderTree();
         renderSelection();
     },
     draftChanged: change => {
+        const changingDashboardSizes = [change, layoutDraft].some(item => item?.field.property === 'change-column-sizes');
+        const focusSize = changingDashboardSizes && document.activeElement?.dataset.dashboardColumnSizes !== undefined;
         if (change && !draftOrigins.has(change)) draftOrigins.set(change, entries.get(change.key));
         layoutDraft = change && { ...change, origin: draftOrigins.get(change) };
         layoutDraftVisible = Boolean(change);
@@ -63,33 +68,13 @@ const editor = createInspectorEditor({
         if (change) layoutFocus = undefined;
         layoutKey = undefined;
         ensureLayout(entries.get(selection));
+        if (changingDashboardSizes) {
+            renderManagement();
+            editor.update();
+            if (focusSize) find('layout-tools').querySelector('[data-dashboard-column-sizes]')?.focus({ preventScroll: true });
+        }
     },
     describeSelection: describeReviewSelection,
-    describeDestination: (coordinate, pageIndex) => {
-        const parts = coordinate.split(' / ');
-        if (/^Page \d+$/.test(parts[0])) pageIndex = Number(parts.shift().slice(5)) - 1;
-        let node = view.pages[pageIndex];
-        if (!node) return;
-        const dashboards = view.dashboards.filter(item => item.pages.includes(pageIndex)).map(item => item.label);
-        const trail = [dashboards.join(', '), node.label].filter(Boolean);
-        for (const part of parts) {
-            const column = /^Column (\d+)$/.exec(part);
-            const member = /^(\S+) (\d+)$/.exec(part);
-            const children = projectedChildren(node);
-            if (column) node = children.filter(isColumn)[Number(column[1]) - 1];
-            else if (part === 'Head widgets' || part === 'Bottom widgets') node = children.find(child => child.label === part);
-            else if (member) {
-                node = children[Number(member[2]) - 1];
-                if (node?.type !== member[1].toLowerCase()) return;
-            } else return;
-            if (!node) {
-                // An omitted region can still have a verified insertion point.
-                if (part === parts.at(-1) && /^(Head|Bottom) widgets$/.test(part)) trail.push(part);
-                else return;
-            } else trail.push(node.label);
-        }
-        return trail.join(' / ');
-    },
     markDraftChanges(keys) {
         if (keys.size && ['Changes applied.', 'No configuration changes were needed.'].includes(status.textContent)) {
             status.textContent = '';
@@ -135,7 +120,9 @@ function selectPanel(panel) {
     }
     ensureLayout(entries.get(selection));
     if (panel === 'structure') revealStructureSelection();
+    renderManagement();
     if (panel === 'layout') revealInPane(layout, layoutCards.get(selection));
+    renderNavigationActions();
     editor.update?.();
 }
 
@@ -181,6 +168,61 @@ function indexEntry(node, key, parent = null) {
     return entry;
 }
 
+// Reuse the same field partition for Settings, collection navigation and
+// Layout commands. Named defaults and presets are owned by their child row.
+function ownEditorFields(entry, key) {
+    const fields = editor.alternateFields(key);
+    if (entry.settingPrefix) return fields.filter(field => field.property.startsWith(entry.settingPrefix));
+    if (['widget-defaults', 'theme-presets'].includes(entry.node.scope)) {
+        return fields.filter(field => !globalSettingSection(field.property));
+    }
+    return fields;
+}
+
+// Collection identities are derived from the same canonical indexed property
+// paths used by the mutation capability. They are navigation entries, never
+// alternate YAML owners. Refresh when scoped capabilities change.
+function syncCollectionEntries() {
+    for (const [key, entry] of [...entries]) {
+        if (entry.syntheticCollection) entries.delete(key);
+        else entry.children = entry.children.filter(child => !child.syntheticCollection);
+    }
+    for (const owner of [...entries.values()]) {
+        if (owner.syntheticCollection) continue;
+        const controlKey = owner.controlKey ?? (owner.settingPrefix ? owner.parent?.key : owner.key);
+        const writable = editing ? ownEditorFields(owner, controlKey) : [];
+        const names = new Set(writable.map(field => field.property));
+        const readable = (owner.node.fields ?? []).filter(field => /\[\d+\]/.test(field.name) && !names.has(field.name));
+        const fields = [...writable, ...readable.map(field => ({ ...field, property: field.name }))];
+        if (!fields.length) continue;
+        const collections = settingsCollections(fields);
+        const addCollections = (parent, groups) => {
+            for (const [path, group] of groups) {
+                const key = owner.key + ':collection:' + path;
+                const section = { key, parent, children: [], syntheticCollection: true,
+                    controlKey, collectionActions: group.actions,
+                    node: { label: fieldLabel(group.name), kind: 'collection' } };
+                entries.set(key, section);
+                parent.children.push(section);
+                for (const [index, item] of [...group.items].sort(([a], [b]) => a - b)) {
+                    const itemKey = owner.key + ':collection:' + item.path;
+                    const scalar = owner.node.type === 'astronomy' && path === 'sections' &&
+                        item.fields.find(field => field.property === item.path && field.state === 'configured');
+                    const label = scalar && ['sun', 'moon', 'planets', 'stars', 'events'].includes(scalar.value)
+                        ? fieldLabel(scalar.value) : collectionDisplayName(group.name, index, item);
+                    const member = { key: itemKey, parent: section, children: [], syntheticCollection: true,
+                        controlKey, collectionItem: item, node: { label, kind: 'collection-item' } };
+                    entries.set(itemKey, member);
+                    section.children.push(member);
+                    addCollections(member, item.collections);
+                }
+            }
+        };
+        addCollections(owner, collections.collections);
+    }
+    if (selection && !entries.has(selection)) selection = entries.get(pageKey)?.key ?? 'dashboard';
+}
+
 function rebuildPage(keepSelection) {
     closeItemActions();
     layoutFocus = undefined;
@@ -223,6 +265,7 @@ function rebuildPage(keepSelection) {
         }
     }
     syncGlobalSections();
+    syncCollectionEntries();
     if (keepSelection) selection = recoverSelection(keepSelection);
     if (!entries.has(selection)) selection = inGlobal ? entries.keys().next().value : pageKey ?? 'dashboard';
     for (let ancestor = entries.get(selection)?.parent; ancestor; ancestor = ancestor.parent) expanded.add(ancestor.key);
@@ -290,13 +333,19 @@ function sameEntry(a, b) {
     return a.node.label === b.node.label;
 }
 
-function recoverSelection(path) {
+function recoverSelection(path, preserveCollectionCoordinates = false) {
     let parent;
     for (const previous of path) {
         const candidates = parent?.children ?? [...entries.values()].filter(entry => !entry.parent);
         const matches = candidates.filter(entry => sameEntry(entry, previous));
-        const next = matches.length === 1 ? matches[0] :
-            matches.find(entry => entry.key === previous.key);
+        // The accepted scalar-only transaction may have renamed a collection
+        // member. Its canonical path is unchanged; do not use it to follow an
+        // item after a structural operation, when indexes may have shifted.
+        const coordinate = preserveCollectionCoordinates && previous.syntheticCollection &&
+            candidates.find(entry => entry.syntheticCollection && entry.node.kind === previous.node.kind &&
+                entry.key === previous.key);
+        const next = coordinate || (matches.length === 1 ? matches[0] :
+            matches.find(entry => entry.key === previous.key));
         if (!next) break;
         parent = next;
     }
@@ -319,6 +368,8 @@ function showDashboard(preferredPage, keepSelection) {
 function treeIcon(entry) {
     const { node, children } = entry;
     if (isColumn(node)) return '▥';
+    if (node.kind === 'collection') return '▤';
+    if (node.kind === 'collection-item') return children.length ? '◇' : '·';
     if (node.kind === 'micro') return '·';
     if (node.type === 'group') return '▤';
     if (node.type === 'stack') return '▱';
@@ -337,9 +388,12 @@ function treeIcon(entry) {
 function structuralIcon(entry) {
     const fallback = element('span', treeIcon(entry), 'inspector-icon');
     fallback.setAttribute('aria-hidden', 'true');
-    if (!['widget', 'micro', 'page'].includes(entry.node.kind) ||
-        (entry.node.kind !== 'page' && entry.children.length)) return fallback;
-    const field = editing ? editor.alternateFields(entry.key).find(field => field.property === 'icon' && field.kind === 'icon') :
+    const member = entry.collectionItem;
+    if (!member && (!['widget', 'micro', 'page'].includes(entry.node.kind) ||
+        (entry.node.kind !== 'page' && entry.children.some(child => !child.syntheticCollection)))) return fallback;
+    const field = member ? member.fields.find(field => field.property === member.path + '.icon' &&
+        field.state !== 'redacted' && field.state !== 'source ambiguous') :
+        editing ? editor.alternateFields(entry.key).find(field => field.property === 'icon' && field.kind === 'icon') :
         entry.node.fields?.find(field => field.name === 'icon' && field.state !== 'redacted' && field.state !== 'source ambiguous');
     const preview = localIconPreview(field?.value, root.dataset.configEditor ?? root.dataset.configInspector);
     if (!preview) return fallback;
@@ -376,10 +430,10 @@ function appendStructuralTitle(container, entry, className, includeCount = true,
     if (width) container.append(document.createTextNode(' '), element('small', width, 'inspector-width-label'));
     if (includeCount && count !== undefined) {
         const tail = /\S+$/.exec(title);
-        const suffix = element('span', undefined, 'inspector-title-suffix');
         const countLabel = element('small', String(count), 'inspector-member-count');
         countLabel.setAttribute('aria-label', count + ' members');
-        if (tail) {
+        if (!includeType && tail) {
+            const suffix = element('span', undefined, 'inspector-title-suffix');
             text.textContent = title.slice(0, tail.index);
             suffix.append(element('span', tail[0]), document.createTextNode(' '), countLabel);
             text.append(suffix);
@@ -398,7 +452,8 @@ function appendTreeBranch(container, entry, level) {
     row.dataset.treeKey = entry.key;
     if (isColumn(entry.node)) row.dataset.treeContainer = 'column';
     else if (entry.node.kind === 'section' && ['Head widgets', 'Bottom widgets'].includes(entry.node.label)) row.dataset.treeContainer = 'region';
-    else if (entry.node.kind === 'widget' && entry.children.length) row.dataset.treeContainer = 'widget';
+    else if (entry.node.kind === 'widget' && entry.children.some(child => !child.syntheticCollection)) row.dataset.treeContainer = 'widget';
+    if (entry.syntheticCollection) row.dataset.treeCollection = entry.node.kind;
     if (entry.node.type) row.dataset.widgetType = entry.node.type;
     row.setAttribute('role', 'treeitem');
     row.setAttribute('aria-level', level);
@@ -426,7 +481,6 @@ function appendTreeBranch(container, entry, level) {
     label.append(title);
     line.append(toggle);
     line.append(label);
-    if (editing && itemCommands(entry).length) line.append(contextButton(entry));
     row.append(line);
     setTreeTabStop(row, entry.key === treeFocus);
     container.append(row);
@@ -546,7 +600,7 @@ function toggleTree(entry) {
 function selectEntry(key, origin) {
     if (!entries.has(key)) return;
     const entry = entries.get(key);
-    if (layoutFocus && key !== layoutFocus && !key.startsWith(layoutFocus + '.')) {
+    if (layoutFocus && !entryIdentity(entry).some(item => item.key === layoutFocus)) {
         layoutFocus = undefined;
     }
     selection = key;
@@ -569,6 +623,8 @@ function selectEntry(key, origin) {
         }
     }
     renderSelection();
+    // The management row can change the canvas viewport when it wraps.
+    revealInPane(layout, layoutCards.get(selection));
     if (origin === 'layout') revealStructureSelection();
     if (narrow.matches) {
         if (workspace.dataset.panel !== 'properties') {
@@ -589,9 +645,18 @@ function revealStructureSelection() {
 }
 
 function revealInPane(pane, item) {
-    if (!item || !item.getClientRects().length || !pane.clientHeight || pane.scrollHeight <= pane.clientHeight) return;
-    const bounds = pane.getBoundingClientRect();
+    if (!item || !item.getClientRects().length || !pane.clientHeight) return;
     const target = item.getBoundingClientRect();
+    if (pane.scrollHeight <= pane.clientHeight) {
+        if (pane === layout && (narrow.matches || innerHeight < 650)) {
+            const toolbar = find('layout-tools').getBoundingClientRect();
+            if (target.top < Math.max(0, toolbar.bottom) || target.bottom > innerHeight) {
+                item.scrollIntoView({ block: 'center', inline: 'nearest' });
+            }
+        }
+        return;
+    }
+    const bounds = pane.getBoundingClientRect();
     const top = bounds.top + pane.clientTop;
     const bottom = top + pane.clientHeight;
     if (target.top < top) pane.scrollTop += target.top - top - 5;
@@ -672,25 +737,13 @@ function fieldLabel(name) {
 
 // Membership actions are scoped to the selected dashboard, independently
 // of the page whose widget settings are currently loaded.
-function renderDashboardPages(entry) {
+function dashboardPageLayout(entry) {
     const owner = view.dashboards[Number(dashboard.value)];
     if (!owner) return;
     const section = element('section', undefined, 'inspector-dashboard-pages');
     section.setAttribute('aria-label', 'Pages in this dashboard');
+    section.dataset.dashboardPagesManagement = '';
     section.append(element('h4', 'Pages in this dashboard'));
-    const tools = element('div', undefined, 'inspector-dashboard-page-tools');
-    const seen = new Set();
-    for (const key of ['dashboard-tools.' + dashboard.value, 'dashboard.' + dashboard.value + '.' + pageKey, pageKey]) {
-        for (const field of editor.alternateFields(key)) {
-            if (!['create-page', 'add-existing-page'].includes(field.property) || seen.has(field.property)) continue;
-            const control = editor.control(key, actionLabel(field, entry), field.property, element, owner.label, false, owner.label);
-            if (control) {
-                tools.append(control);
-                seen.add(field.property);
-            }
-        }
-    }
-    if (tools.childElementCount) section.append(tools);
     const members = element('ul', undefined, 'inspector-reference-list');
     for (const id of owner.pages) {
         const name = view.pages[id].label;
@@ -704,20 +757,10 @@ function renderDashboardPages(entry) {
             } else selectEntry('page.' + id, 'tree');
         });
         row.append(label);
-        const commands = () => {
-            const key = 'dashboard.' + dashboard.value + '.page.' + id;
-            const actions = editor.alternateFields(key).filter(field =>
-                ['move-page-up', 'move-page-down', 'remove-from-dashboard'].includes(field.property));
-            if (actions.length) return actions.map(field => ({ key, field, label: actionLabel(field, entry), context: name, dashboardLabel: owner.label }));
-            const definition = 'page.' + id;
-            return editor.alternateFields(definition).filter(field => ['move-page-up', 'move-page-down'].includes(field.property))
-                .map(field => ({ key: definition, field, label: actionLabel(field, entry), context: name, dashboardLabel: owner.label }));
-        };
-        if (commands().length) row.append(actionTrigger(name, commands));
         members.append(row);
     }
     section.append(members);
-    properties.append(section);
+    return section;
 }
 
 // Inspect mode only consumes the accepted projection. It never constructs
@@ -742,7 +785,7 @@ function renderInspection(entry) {
     }
     // Snapshot property names are relative to the selected node. Adapt only
     // presentation metadata, leaving every value and redaction state intact.
-    const settings = (sourceNode.fields ?? []).map(field => ({ ...field, property: field.name }));
+    const settings = (sourceNode.fields ?? []).filter(field => !/\[\d+\]/.test(field.name)).map(field => ({ ...field, property: field.name }));
     renderSettings(inspection, entry, settings, undefined, true);
     if (sourceNode.source || sourceNode.reason) {
         const section = element('section', undefined, 'inspector-settings-group inspector-file-section inspector-source-block');
@@ -752,11 +795,7 @@ function renderInspection(entry) {
     }
     if (node.kind === 'diagnostics' || node.kind === 'schema') inspection.append(globalLayout(entry));
     properties.append(inspection);
-    if (node.kind === 'dashboard') renderDashboardPages(entry);
-    if (['widget-defaults', 'theme-presets', 'footer', 'footer-left', 'footer-right'].includes(node.scope)) {
-        renderSectionIndex(entry, node.scope === 'widget-defaults' ? 'Find widget defaults' :
-            node.scope === 'theme-presets' ? 'Find a theme preset' : 'Find a footer item');
-    }
+
 }
 
 function renderProperties(entry) {
@@ -765,23 +804,23 @@ function renderProperties(entry) {
     if (entry) appendStructuralTitle(heading, entry, 'inspector-selection-title', false);
     else heading.textContent = entry?.node.label ?? 'Selection';
     properties.replaceChildren();
-    {
-        const context = find('selection-context');
-        const trail = [];
-        for (let parent = entry?.parent; parent; parent = parent.parent) {
-            const target = parent;
-            trail.unshift(navigationButton(displayLabel(parent), () => selectEntry(target.key, 'layout')));
-        }
-        if (!trail.length && dashboard.value === globalChoice) trail.push('Global settings');
-        if (entry?.node.type && entry.node.type !== entry.node.label) trail.push(fieldLabel(entry.node.type));
-        context.replaceChildren();
-        trail.forEach((item, index) => {
-            if (index) context.append(document.createTextNode(' / '));
-            context.append(item);
-        });
-        context.hidden = !trail.length;
+    const context = find('selection-context');
+    const parents = [];
+    for (let parent = entry?.parent; parent; parent = parent.parent) parents.unshift(parent);
+    const trail = parents.map(displayLabel);
+    const concise = parents.filter(parent => parent.node.kind !== 'collection' && parent.node.kind !== 'dashboard').map(displayLabel);
+    if (!trail.length && dashboard.value === globalChoice) {
+        trail.push('Global settings');
+        concise.push('Global settings');
     }
-    find('property-search').hidden = entry?.node.kind === 'sources';
+    if (entry?.node.type && entry.node.type !== entry.node.label) {
+        const type = fieldLabel(entry.node.type);
+        trail.push(type);
+        concise.push(type);
+    }
+    context.title = trail.join(' / ');
+    context.textContent = (concise.length > 3 ? [concise[0], '…', ...concise.slice(-2)] : concise).join(' / ');
+    context.hidden = !concise.length;
     if (!entry) return;
     const { node } = entry;
     const projectedFields = node.fields ?? [];
@@ -802,7 +841,27 @@ function renderProperties(entry) {
     });
     properties.append(back);
     if (node.kind === 'sources') {
-        properties.append(fileBrowser());
+        properties.append(element('p', 'Use Layout to browse the configuration files.', 'inspector-muted'));
+        return;
+    }
+    if (entry.syntheticCollection && !entry.collectionItem) {
+        const actions = editing && entry.collectionActions?.length;
+        properties.append(element('p', actions ? 'Manage this list in Layout, or select an entry to view its settings.' :
+            'Select an entry to view its settings.', 'inspector-muted'));
+        return;
+    }
+    if (entry.collectionItem) {
+        const fields = entry.collectionItem.fields.filter(field => !isStructuralField(field));
+        const item = { path: entry.collectionItem.path, label: node.label };
+        renderSettings(properties, entry, fields.filter(field => field.handle), item);
+        const projected = fields.filter(field => !field.handle);
+        if (projected.length) renderSettings(properties, entry, projected, item, true);
+        if (!fields.length) {
+            const actions = editing && entry.collectionItem.fields.some(isStructuralField);
+            properties.append(element('p', actions ? 'This item has structural actions in Layout.' :
+                'This item has no exposed settings.', 'inspector-muted'));
+        }
+        editor.update?.();
         return;
     }
     if (!editing) {
@@ -821,45 +880,16 @@ function renderProperties(entry) {
     }
     const footerSide = ['footer-left', 'footer-right'].includes(node.scope);
     const controlKey = entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key);
-    const eligible = editor.alternateFields(controlKey).filter(field => entry.settingPrefix ?
-        field.property.startsWith(entry.settingPrefix) : !sectionIndex || !globalSettingSection(field.property));
-    const fileActions = eligible.filter(field => field.property.endsWith('-include') &&
-        !(node.kind === 'page' && isPageManagement(field)));
-    const actions = eligible.filter(field => isStructuralField(field) && !field.property.endsWith('-include') &&
-        (!field.property.includes('.') || field.property.endsWith('.add-named-entry') && sectionIndex ||
-            field.property.endsWith('.remove-named-entry') && entry.settingPrefix ||
-            field.property === 'theme.remove-page-theme') &&
-        field.property !== 'add-widget-after' && !(entry.node.kind === 'page' && isPageManagement(field)));
-    const toolbar = element('div', undefined, 'inspector-edit-property inspector-selection-actions');
-    toolbar.setAttribute('role', 'group');
-    toolbar.setAttribute('aria-label', 'Actions for ' + node.label);
-    for (const field of actions) {
-        const control = editor.control(controlKey, actionLabel(field, entry), field.property, element, node.label, false);
-        if (/^remove-|\.remove-/.test(field.property)) control.classList.add('inspector-destructive');
-        if (field.property === 'append-widget') control.classList.add('inspector-add-action');
-        toolbar.append(control);
-    }
-    const identityFields = node.kind === 'page' ? [entry.key, 'dashboard.' + dashboard.value + '.' + entry.key] :
-        node.kind === 'dashboard' ? ['dashboard-tools.' + dashboard.value] : [];
-    for (const key of identityFields) {
-        for (const field of editor.alternateFields(key)) {
-            if (!['rename-page', 'change-page-route', 'rename-dashboard'].includes(field.property)) continue;
-            if (actions.some(action => action.property === field.property)) continue;
-            toolbar.append(editor.control(key, actionLabel(field, entry), field.property, element, node.label));
-        }
-    }
-    if (toolbar.childElementCount) properties.append(toolbar);
-    if (sectionIndex) renderSectionIndex(entry, node.scope === 'widget-defaults' ? 'Find widget defaults' : 'Find a theme preset');
+    const eligible = ownEditorFields(entry, controlKey);
+    // Structural controls belong exclusively in Layout.
     if (pageTheme) properties.append(element('p', 'Unset settings inherit the active theme.', 'inspector-muted'));
     if (node.scope === 'server-summary') properties.append(element('p',
         'Server and authentication settings are managed outside the editor.', 'inspector-muted'));
-    if (footerSide || node.scope === 'footer') renderSectionIndex(entry, 'Find a footer item');
 
     const templates = eligible.filter(field => field.kind === 'template');
-    const settings = eligible.filter(field => !actions.includes(field) && field.kind !== 'template' && !field.property.endsWith('-include') &&
-        (!isStructuralField(field) || field.property.includes('.')));
+    const settings = eligible.filter(field => !isStructuralField(field) && field.kind !== 'template' && !field.property.endsWith('-include'));
     const display = settingsCollections(settings);
-    const visible = display.fields.filter(field => isStructuralField(field) || field.state !== 'default' ||
+    const visible = display.fields.filter(field => field.state !== 'default' ||
         field.help || editor.isStaged(field.handle));
     const additional = display.fields.filter(field => !visible.includes(field));
     renderSettings(properties, entry, visible);
@@ -876,50 +906,11 @@ function renderProperties(entry) {
     }
     const file = sources.get(node.source?.occurrence);
     const hasSource = Boolean(file?.name);
-    if (fileActions.length || templates.length || hasSource) {
-        const section = element('section', undefined, 'inspector-settings-group inspector-file-section inspector-source-block');
-        section.append(element('h4', 'Source'));
-        if (hasSource) {
-            section.append(element('span', locationLabel(node.source), 'inspector-source-label'));
-        }
-        for (const id of new Set(node.templateIncludes ?? [])) {
-            const templateSource = sources.get(id);
-            if (templateSource?.name) {
-                const uses = sourceUses.get(templateSource.definition) ?? 1;
-                section.append(element('span', templateSource.name + ' · ' + uses + (uses === 1 ? ' use' : ' uses'),
-                    'inspector-source-label'));
-            }
-        }
-        const targets = new Map();
-        for (const field of fileActions) {
-            const target = field.property.includes('.') ? field.property.split('.')[0] : '';
-            if (!targets.has(target)) targets.set(target, []);
-            targets.get(target).push(field);
-        }
-        const detail = element('details', undefined, 'inspector-source-actions');
-        if (targets.size) {
-            detail.open = templates.length > 0;
-            detail.append(element('summary', 'Include options'));
-        }
-        for (const [target, actions] of targets) {
-            const name = !target ? (node.kind === 'micro' ? 'Micro-widget definition' : 'Widget definition') :
-                target === 'expanded-template' ? 'Expanded template file' : 'Template file';
-            const location = actions.some(field => field.property.endsWith('inline-include')) ? 'Included file' : 'Inline';
-            const controls = element('div', undefined, 'inspector-edit-property');
-            for (const field of actions) {
-                controls.append(editor.control(entry.key, actionLabel(field, entry), field.property, element, node.label));
-            }
-            const group = element('div', undefined, 'inspector-file-target');
-            group.append(element('h5', name), element('p', location, 'inspector-muted'), controls);
-            detail.append(group);
-        }
-        if (targets.size) section.append(detail);
-        if (!fileActions.length && templates.length) {
-            section.append(element('p', 'Moving the content requires a verified writable source.', 'inspector-muted'));
-        }
+    if (hasSource) {
+        const section = element('section', undefined, 'inspector-settings-group inspector-source-block');
+        section.append(element('h4', 'Source'), element('span', locationLabel(node.source), 'inspector-source-label'));
         properties.append(section);
     }
-    renderCollections(properties, entry, display.collections);
     if (eligible.some(field => /^(?:append|replace|remove)-provider-profile$/.test(field.property) || field.kind === 'profile-choice')) {
         properties.append(element('p', 'Provider profiles supply operator-managed settings. The controls shown in Settings are editable. Protected settings and credentials are hidden.', 'inspector-muted'));
     }
@@ -957,16 +948,19 @@ function renderProperties(entry) {
         });
         properties.append(more);
     }
-    if (node.kind === 'dashboard') renderDashboardPages(entry);
     if (!sectionIndex && !footerSide && node.scope !== 'footer' &&
-        !toolbar.childElementCount && !settings.length && !templates.length && !fileActions.length && node.kind !== 'dashboard') {
-        let explanation = 'No editable settings or actions for this item.';
+        !settings.length && !templates.length && node.kind !== 'dashboard') {
+        let explanation = 'No editable properties.';
         const contextStatus = editor.contextStatus();
         if (contextStatus === 'loading') explanation = 'Checking which settings you can edit…';
         else if (contextStatus === 'paused') explanation = 'Retry editing to check which settings are available.';
         else if (editor.enumerationIncomplete()) explanation = 'No settings were listed for this item. Its capabilities may not have been checked.';
         else if ((node.reason && node.reason !== 'No direct source definition') || projectedFields.some(field => field.state === 'source ambiguous')) {
             explanation = 'This item is read only because its source or property type could not be verified for editing.';
+        } else if (eligible.some(isStructuralField)) {
+            explanation = 'Manage this item in Layout.';
+        } else if (node.kind === 'section' || node.kind === 'diagnostics' || node.kind === 'schema') {
+            explanation = 'This section is for navigation and inspection.';
         }
         properties.append(element('p', explanation, 'inspector-muted'));
         const readable = projectedFields.filter(field => field.value !== undefined &&
@@ -978,14 +972,6 @@ function renderProperties(entry) {
             }
             properties.append(values);
         }
-    }
-    if (!editor.enumerationIncomplete() && (node.type === 'status-bar' || node.scope === 'footer-left' || node.scope === 'footer-right')) {
-        if (!eligible.some(field => field.property === 'append-widget')) {
-            properties.append(element('p', 'Adding a micro-widget is unavailable here. The editor needs a verified, writable list or insertion point in one source file.', 'inspector-muted'));
-        }
-    }
-    if (node.kind === 'micro' && !actions.length && !editor.enumerationIncomplete()) {
-        properties.append(element('p', 'Management actions require a verified entry and compatible placement.', 'inspector-muted'));
     }
     if (['html', 'custom-api'].includes(node.type) && !editor.enumerationIncomplete() &&
         !eligible.some(field => field.kind === 'template')) {
@@ -999,7 +985,7 @@ const collectionFieldOrder = ["title", "name", "label", "url", "icon", "descript
 
 function collectionDisplayName(name, index, item) {
     const singular = fieldLabel(name).replace(/ies$/, 'y').replace(/s$/, '').toLowerCase();
-    return collectionItemName(item) ?? (singular === 'group' ? 'Group ' + index : 'Untitled ' + singular + ' ' + index);
+    return collectionItemName(item) ?? fieldLabel(singular) + ' ' + index;
 }
 
 function renderSettings(container, entry, settings, item, readOnly = false) {
@@ -1007,7 +993,7 @@ function renderSettings(container, entry, settings, item, readOnly = false) {
         const index = collectionFieldOrder.indexOf(name);
         return index < 0 ? collectionFieldOrder.length : index;
     };
-    const prefix = readOnly ? '' : item ? item.path + '.' : entry.settingPrefix ?? '';
+    const prefix = item ? item.path + '.' : readOnly ? '' : entry.settingPrefix ?? '';
     const themed = !readOnly && (['theme', 'page-theme'].includes(entry.node.scope) || prefix.startsWith('theme.presets.'));
     const groupFields = themed ? settings.map(field => {
         const path = field.property.slice((prefix || 'theme.').length);
@@ -1021,7 +1007,7 @@ function renderSettings(container, entry, settings, item, readOnly = false) {
         const itemActions = element('div', undefined, 'inspector-edit-property inspector-collection-actions');
         if (item) rows.sort((a, b) => rank(a.name) - rank(b.name));
         for (const { field, name } of rows) {
-            const label = fieldLabel(name);
+            const label = fieldLabel(field.property === item?.path ? 'Value' : name || 'Value');
             if (readOnly) {
                 const state = fieldState(field);
                 const value = field.value === '' ? 'Empty string' : field.value ?? state;
@@ -1031,13 +1017,7 @@ function renderSettings(container, entry, settings, item, readOnly = false) {
                 property(fields, label, value, notes.filter(Boolean).join(' · '));
                 continue;
             }
-            if (isStructuralField(field) && field.kind !== 'template') {
-                const action = field.property.endsWith('.append-collection') ? 'Add item' :
-                    field.property.endsWith('-include') ? actionLabel(field, entry) : label;
-                const actionName = item ? action + ' · ' + item.label : group && !field.property.endsWith('-include') ? group + ' · ' + action : action;
-                itemActions.append(editor.control(entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key), actionName, field.property, element, item?.context ?? entry.node.label, !item));
-                continue;
-            }
+            if (isStructuralField(field)) continue;
             const projected = entry.node.fields?.find(item => item.name === field.property);
             const inherited = projected?.state === 'inherited' && projected.origin !== 'Built-in widget default';
             let origin = '';
@@ -1175,98 +1155,103 @@ function layoutButton(entry) {
     return button;
 }
 
-function isPageManagement(field) {
-    return ['create-page', 'duplicate-page', 'rename-page', 'change-page-route', 'remove-page', 'move-page-up', 'move-page-down',
-        'remove-from-dashboard', 'add-existing-page', 'extract-include', 'attach-include', 'inline-include'].includes(field.property);
+// Workspace actions follow the selectors, not the selected tree or canvas item.
+const dashboardActions = new Set(['create-dashboard', 'rename-dashboard', 'remove-dashboard',
+    'move-dashboard-up', 'move-dashboard-down']);
+const pageActions = new Set(['create-page', 'add-existing-page', 'rename-page', 'change-page-route',
+    'remove-page', 'move-page-up', 'move-page-down', 'remove-from-dashboard']);
+
+function navigationCommands(kind) {
+    const owner = entries.get('dashboard');
+    const current = entries.get(pageKey);
+    if (!owner) return [];
+    const groups = [
+        ['dashboard-tools.' + dashboard.value, owner],
+        ['dashboard.' + dashboard.value + '.' + pageKey, current],
+        [pageKey, current],
+    ];
+    const allowed = kind === 'dashboard' ? dashboardActions : pageActions;
+    const seen = new Set();
+    const commands = [];
+    for (const [key, entry] of groups) {
+        if (!entry) continue;
+        for (const field of editor.alternateFields(key)) {
+            if (!allowed.has(field.property) || seen.has(field.property)) continue;
+            seen.add(field.property);
+            commands.push({ key, field, label: actionLabel(field, entry),
+                context: entry.node.label, dashboardLabel: owner.node.label });
+        }
+    }
+    return commands;
 }
 
-function renderManagement() {
-    if (!editing) return;
-    const inGlobal = dashboard.value === globalChoice;
-    const visibleDashboardKey = 'dashboard-tools.' + dashboard.value;
-    const currentPageKey = 'dashboard.' + dashboard.value + '.' + pageKey;
-    const dashboardEntry = entries.get('dashboard');
-    const pageEntry = entries.get(pageKey);
-    const currentPageActions = editor.alternateFields(currentPageKey);
-    const dashboardActions = [
-        [visibleDashboardKey, editor.alternateFields(visibleDashboardKey).filter(field => !pageEntry || !isPageManagement(field))],
-        [currentPageKey, currentPageActions.filter(field => field.property === 'create-dashboard')],
-    ];
-    const pageActions = [
-        [currentPageKey, currentPageActions.filter(isPageManagement)],
-        [visibleDashboardKey, editor.alternateFields(visibleDashboardKey).filter(isPageManagement)],
-        [pageKey, editor.alternateFields(pageKey).filter(isPageManagement)],
-    ];
-
-    for (const [menu, entry, groups, label] of [
-        [dashboardMenu, dashboardEntry, dashboardActions, 'dashboard'],
-        [pageMenu, pageEntry, pageActions, 'page'],
-    ]) {
-        menu.hidden = inGlobal || !entry;
-        if (menu.hidden) {
-            menu.open = false;
+function renderNavigationActions() {
+    for (const kind of ['dashboard', 'page']) {
+        const picker = find(kind).parentElement;
+        const previous = picker.querySelector('[data-navigation-actions]');
+        const available = editing && navigationCommands(kind).length > 0;
+        if (!available) {
+            if (contextTrigger === previous) closeItemActions();
+            previous?.remove();
             continue;
         }
-        const actions = menu.querySelector('div');
-        const configure = element('button', 'Configure ' + label);
-        configure.type = 'button';
-        configure.addEventListener('click', () => {
-            menu.open = false;
-            for (let parent = entry.parent; parent; parent = parent.parent) expanded.add(parent.key);
-            selectEntry(entry.key, 'layout');
-            heading.focus();
-        });
-        actions.replaceChildren(configure);
-        const fileActions = element('div', undefined, 'inspector-management-files');
-        let count = 0;
-        for (const [key, fields] of groups) {
-            for (const field of fields) {
-                const destination = field.property.endsWith('-include') ? fileActions : actions;
-                destination.append(editor.control(key, actionLabel(field, entry), field.property, element, entry.node.label,
-                    false, dashboardEntry?.node.label));
-                count++;
-            }
-        }
-        if (fileActions.childElementCount) {
-            fileActions.prepend(element('strong', 'Source'));
-            actions.append(fileActions);
-        }
-        if (label === 'page') {
-            if (groups.some(([, fields]) => fields.some(field => field.property === 'remove-from-dashboard' || field.property === 'remove-page'))) {
-                actions.append(element('small', 'Remove from dashboard keeps the page definition. Delete page definition also removes its references.'));
-            }
-            if (!editor.enumerationIncomplete() && currentPageActions.some(field => field.property === 'remove-from-dashboard') &&
-                !groups.some(([, fields]) => fields.some(field => field.property === 'remove-page'))) {
-                actions.append(element('small', 'Deleting this definition requires verified write access to it and every reference.'));
-            }
-            if (!editor.enumerationIncomplete() && !groups.some(([, fields]) => fields.some(field => field.property === 'create-page'))) {
-                actions.append(element('small', 'Adding a page requires writable definition and reference sources, plus compatible dashboard access rules.'));
-            }
-        }
-        if (label === 'dashboard' && entry.node.label !== 'Default' &&
-            !groups.some(([, fields]) => fields.some(field => field.property === 'remove-dashboard'))) {
-            // Do not synthesize a writable action: only the server can issue
-            // removal handles. Explain the restriction in the same menu.
-            const unavailable = element('button', 'Remove dashboard');
-            unavailable.type = 'button';
-            unavailable.disabled = true;
-            const reason = element('small', editor.dashboardRemovalBlockedByAccess(dashboard.value)
-                ? 'This dashboard is referenced by access or guest rules. An operator must update those rules before it can be removed.'
-                : editor.enumerationIncomplete() ? 'Dashboard removal may not have been checked.'
-                    : editor.alternateFields(visibleDashboardKey).some(field => field.property === 'rename-dashboard')
-                        ? 'The dashboard name is writable, but the complete membership block could not be verified for removal.'
-                        : 'Removal requires a verified writable dashboard membership source.');
-            const reasonID = 'inspector-dashboard-removal-reason';
-            reason.id = reasonID;
-            unavailable.setAttribute('aria-describedby', reasonID);
-            actions.append(unavailable, reason);
-        }
-        if (label === 'dashboard' && !editor.enumerationIncomplete() && !editor.alternateFields(visibleDashboardKey).some(field => field.property === 'rename-dashboard')) {
-            actions.append(element('small', 'The default dashboard and dashboards named in access or guest rules cannot be renamed here.'));
-        }
-        if (!count) actions.append(element('small', editor.enumerationIncomplete()
-            ? 'Actions for this item may not have been checked.' : 'No structural actions can be verified for this source.'));
+        if (previous) continue;
+        const trigger = actionTrigger(kind === 'dashboard' ? 'Configuration' : 'Page',
+            () => navigationCommands(kind));
+        trigger.dataset.navigationActions = kind;
+        picker.append(trigger);
     }
+}
+
+// The selected-item Layout toolbar owns ordinary item management affordances. Structure remains a
+// pure navigator and Settings is limited to the selected item's scalar fields.
+function renderManagement() {
+    const tools = find('layout-tools');
+    if (!tools) return;
+    tools.querySelector('[data-layout-management]')?.remove();
+    layout.querySelector('[data-dashboard-pages-management]')?.remove();
+    const entry = entries.get(selection);
+    if (!entry) return;
+    // Dashboard membership follows selection, not the cached page layout.
+    // Keep the section in the original page canvas rather than the compact toolbar.
+    if (entry.node.kind === 'dashboard') {
+        const canvas = layout.querySelector('.inspector-page-map') ?? layout;
+        canvas.prepend(dashboardPageLayout(entry));
+    }
+    if (!editing) return;
+    const commands = itemCommands(entry).filter(command =>
+        !dashboardActions.has(command.field.property) && !pageActions.has(command.field.property));
+    const microRegion = entry.node.type === 'status-bar' || ['footer-left', 'footer-right'].includes(entry.node.scope);
+    const addUnavailable = microRegion && !editor.contextStatus() && !editor.enumerationIncomplete() &&
+        !commands.some(command => command.field.property === 'append-widget');
+    const pageEntry = entries.get(pageKey);
+    const sizes = pageEntry && (entry === pageEntry || isColumn(entry.node)) &&
+        editor.control(pageKey, 'Dashboard column sizes', 'change-column-sizes', element, pageEntry.node.label);
+    if (!commands.length && !addUnavailable && !sizes) return;
+    const management = element('div', undefined, 'inspector-layout-management');
+    management.dataset.layoutManagement = '';
+    management.setAttribute('role', 'group');
+    management.setAttribute('aria-label', 'Manage ' + displayLabel(entry));
+    management.append(element('span', displayLabel(entry), 'inspector-layout-management-label'));
+    for (const command of commands.sort((a, b) => actionSection(a.field.property) - actionSection(b.field.property))) {
+        const dashboardLabel = command.field.property === "remove-from-dashboard"
+            ? view.dashboards[Number(dashboard.value)]?.label
+            : undefined;
+        const control = editor.control(command.key, command.label,
+            command.field.property, element, command.context,
+            false, dashboardLabel);
+        if (!control) continue;
+        if (/^(remove-|delete-)|\.remove-/.test(command.field.property)) control.classList.add('inspector-destructive');
+        management.append(control);
+    }
+    if (sizes) {
+        const dropdown = sizes.querySelector('select');
+        dropdown.dataset.dashboardColumnSizes = '';
+        dropdown.title = 'Stage changes to the configured dashboard column sizes';
+        management.append(sizes);
+    }
+    if (addUnavailable) management.append(element('small', 'Adding a micro-widget requires a verified, writable list or insertion point.', 'inspector-muted'));
+    if (management.childElementCount > 1) tools.append(management);
 }
 
 function actionLabel(field, entry) {
@@ -1283,7 +1268,10 @@ function actionLabel(field, entry) {
     if (field.property === 'widget-defaults.types.add-named-entry') return 'Add widget defaults';
     if (field.property.startsWith('widget-defaults.types.') && field.property.endsWith('.remove-named-entry')) return 'Remove widget defaults';
     if (field.property === 'theme.presets.add-named-entry') return 'Add theme preset';
+    if (field.property.startsWith('theme.presets.') && field.property.endsWith('.remove-named-entry')) return 'Remove theme preset';
     if (field.property === 'theme.remove-page-theme') return 'Remove page theme override';
+    const collectionLabel = collectionActionLabel(field, entry.node.label);
+    if (collectionLabel) return collectionLabel;
     if (field.property === 'create-page') return 'Add page';
     if (field.property === 'change-page-route') return 'Change page route';
     if (field.property === 'create-dashboard') return 'Add dashboard';
@@ -1291,9 +1279,9 @@ function actionLabel(field, entry) {
     if (field.property === 'move-dashboard-down') return 'Move dashboard down';
     if (field.property === 'remove-page') return 'Delete page definition';
     if (field.property === 'add-existing-page') return 'Reference existing page';
-    if (field.property === 'move-to-column') return 'Move widget to';
-    if (field.property === 'move-widgets-to') return 'Move consecutive widgets';
-    if (field.property === 'duplicate-widget-to') return 'Duplicate widget to';
+    if (entry.collectionItem && field.property.startsWith(entry.collectionItem.path + '.')) {
+        return fieldLabel(field.property.slice(entry.collectionItem.path.length + 1));
+    }
     if (field.property !== 'append-widget') return fieldLabel(field.property);
     return field.scope === 'footer' || entry.node.type === 'status-bar' ? 'Add micro-widget' : 'Add widget';
 }
@@ -1301,33 +1289,41 @@ function actionLabel(field, entry) {
 // Only advertised structural capabilities belong in the row menu. Property,
 // provider configuration and source-file settings stay in their own forms.
 function itemCommands(entry) {
-    const groups = [[entry.key, editor.alternateFields(entry.key)]];
+    const key = entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key);
+    if (entry.syntheticCollection) {
+        const fields = entry.collectionItem?.fields ?? entry.collectionActions ?? [];
+        return fields.filter(field => isStructuralField(field) && field.kind !== 'template')
+            .map(field => ({ key, field, label: actionLabel(field, entry), context: entry.node.label }));
+    }
+    const groups = [[key, ownEditorFields(entry, key)]];
     if (entry.node.kind === 'page') {
-        const key = 'dashboard.' + dashboard.value + '.' + entry.key;
-        groups.push([key, editor.alternateFields(key)]);
+        const membership = 'dashboard.' + dashboard.value + '.' + entry.key;
+        groups.push([membership, editor.alternateFields(membership)]);
     } else if (entry.node.kind === 'dashboard' && dashboard.value !== globalChoice) {
-        const key = 'dashboard-tools.' + dashboard.value;
-        groups.push([key, editor.alternateFields(key)]);
+        const dashboardKey = 'dashboard-tools.' + dashboard.value;
+        groups.push([dashboardKey, editor.alternateFields(dashboardKey)]);
     }
     const commands = [];
     const seen = new Set();
-    for (const [key, fields] of groups) {
+    for (const [ownerKey, fields] of groups) {
         for (const field of fields) {
-            if (!isStructuralField(field) || field.kind === 'template' || field.property.includes('.') ||
-                /^(rename-|change-page-route$)|-include$/.test(field.property) ||
-                ['move-to-column', 'move-widgets-to', 'duplicate-widget', 'duplicate-widget-to'].includes(field.property) ||
-                seen.has(field.handle)) continue;
+            if (!isStructuralField(field) || field.kind === 'template' || seen.has(field.handle)) continue;
+            // Global Layout tools already own Add column; dashboard membership owns its own tools.
+            if (['add-column', 'change-column-sizes'].includes(field.property) ||
+                entry.node.kind === 'dashboard' && ['create-page', 'add-existing-page'].includes(field.property)) continue;
+            // Collection actions appear with the collection or member, not its parent.
+            if (/\[\d+\]/.test(field.property) || /\.(append|reset)-collection$/.test(field.property)) continue;
             seen.add(field.handle);
             const label = field.property === 'append-widget' && ['group', 'stack', 'split-column'].includes(entry.node.type)
                 ? 'Add member' : actionLabel(field, entry);
-            commands.push({ key, field, label, context: entry.node.label });
+            commands.push({ key: ownerKey, field, label, context: entry.node.label });
         }
     }
     return commands;
 }
 
 function collectionItemAction(field, item) {
-    return ['move-up', 'move-down', 'duplicate-item', 'remove-item'].some(action =>
+    return ['move-up', 'move-down', 'remove-item'].some(action =>
         field.kind === 'action' && field.property === item.path + '.' + action);
 }
 
@@ -1345,10 +1341,6 @@ function actionTrigger(title, commands) {
         openItemActions(title, actions, commands());
     });
     return actions;
-}
-
-function contextButton(entry) {
-    return actionTrigger(isColumn(entry.node) ? entry.node.label : displayLabel(entry), () => itemCommands(entry));
 }
 
 function closeItemActions(restoreFocus = false) {
@@ -1430,7 +1422,6 @@ function layoutRow(entry) {
     if (layoutDraftVisible && layoutDraft || entry.draft) return card;
     const row = element('div', undefined, 'inspector-layout-row');
     row.append(card);
-    if (editing && itemCommands(entry).length) row.append(contextButton(entry));
     return row;
 }
 
@@ -1475,20 +1466,6 @@ function projectDraftLayout() {
         alter(children);
         layoutDraftChildren.set(parent.key, children);
     };
-    if (['move-to-column', 'duplicate-widget-to', 'move-widgets-to'].includes(action)) {
-        const currentPage = entries.get(pageKey);
-        const [count, targetLabel] = action === 'move-widgets-to' ? value.split(' | ', 2) : [1, value];
-        const target = source || /^Page \d+ \/ /.test(targetLabel) ?
-            draftTargetKey(currentPage, targetLabel.replace(/ \/ Beginning$/, '')) : undefined;
-        const from = source ?? origin;
-        if (!from?.parent) return;
-        const offset = from.parent.children.indexOf(from);
-        const moved = from.parent.children.slice(offset, offset + Number(count));
-        if (source && action !== 'duplicate-widget-to') change(source.parent, children => children.splice(offset, moved.length));
-        if (target) change(target, children => children.splice(field.optionAtBeginning?.[value] ? 0 : children.length, 0,
-            ...moved.map((widget, index) => draftNode(widget.node, widget.children, key + '.draft.' + index))));
-        return;
-    }
     if (!source) return;
     if (action === 'append-widget' || action === 'add-widget-after') {
         const creation = Array.isArray(value) && value[0] === 'new-include' ? value[2] : value;
@@ -1508,7 +1485,6 @@ function projectDraftLayout() {
         change(source.parent, children => {
             const index = children.indexOf(source);
             if (['remove-column', 'remove-widget'].includes(action)) children.splice(index, 1);
-            if (action === 'duplicate-widget') children.splice(index + 1, 0, draftNode(source.node, source.children));
             if (action === 'ungroup') children.splice(index, 1, ...source.children);
             const offset = { 'move-up': -1, 'move-down': 1, 'move-column-left': -1, 'move-column-right': 1 }[action];
             if (offset) [children[index], children[index + offset]] = [children[index + offset], children[index]];
@@ -1532,13 +1508,19 @@ function layoutWidgets(entriesToRender, parent, containingType) {
     }
     for (const entry of entriesToRender) {
         const block = element('div', undefined, 'inspector-card-block');
+        if (entry.syntheticCollection) block.dataset.layoutCollection = entry.node.kind;
+        else if (entry.children.some(child => child.syntheticCollection) && !entry.children.some(child => !child.syntheticCollection)) {
+            block.dataset.layoutCollectionOwner = '';
+        }
         block.append(layoutRow(entry));
         const children = layoutChildren(entry);
         if (children.length) {
             const details = element('details', undefined, 'inspector-container');
             details.dataset.layoutGroup = entry.key;
             details.dataset.layoutKind = entry.node.type ?? entry.node.kind;
-            const label = {group: 'Group members', stack: 'Stack members', 'split-column': 'Split columns'}[entry.node.type] ?? 'Nested widgets';
+            const label = entry.node.kind === 'collection' ? 'Collection members' :
+                entry.node.kind === 'collection-item' ? 'Nested collections' :
+                {group: 'Group members', stack: 'Stack members', 'split-column': 'Split columns'}[entry.node.type] ?? 'Nested widgets';
             const summary = element('summary', label + ' (' + children.length + ')');
             if (!entry.draft && !(layoutDraftVisible && layoutDraft)) {
                 // Keep native disclosure and selection as separate keyboard targets.
@@ -1601,16 +1583,128 @@ function pageLayout() {
     }
     const columns = element('div', undefined, 'inspector-columns');
     const children = layoutChildren(entry);
+    const draftSizes = layoutDraftVisible && layoutDraft?.field.property === 'change-column-sizes'
+        ? layoutDraft.value.split(',') : [];
+    let index = 0;
     const head = children.find(child => child.node.label === 'Head widgets');
     const bottom = children.find(child => child.node.label === 'Bottom widgets');
     if (head) body.append(layoutRegion(head));
     for (const child of children) {
-        if (isColumn(child.node)) columns.append(layoutRegion(child));
+        if (!isColumn(child.node)) continue;
+        const size = draftSizes[index++];
+        const column = size ? { ...child, node: { ...child.node, label: child.node.label.split(' · ')[0] + ' · ' + size } } : child;
+        columns.append(layoutRegion(column));
     }
+    if (editing && columns.childElementCount > 1) buildEditorColumnDividers(columns);
     body.append(columns);
     if (bottom) body.append(layoutRegion(bottom));
     return body;
 }
+
+const editorColumnPreference = 'glance.config-editor.column-widths';
+const editorColumnMinimum = 160;
+const editorColumnWeights = {};
+try {
+    const stored = JSON.parse(localStorage.getItem(editorColumnPreference));
+    for (const count of [2, 3]) {
+        const weights = stored?.[count];
+        if (Array.isArray(weights) && weights.length === count &&
+            weights.every(weight => Number.isFinite(weight) && weight >= 0 && weight <= 1) &&
+            Math.abs(weights.reduce((total, weight) => total + weight, 0) - 1) < 0.001) {
+            editorColumnWeights[count] = weights;
+        }
+    }
+} catch {
+    // Column widths also work when browser storage is disabled.
+}
+
+function saveEditorColumnWidths() {
+    try {
+        localStorage.setItem(editorColumnPreference, JSON.stringify(editorColumnWeights));
+    } catch {
+        // Storage is optional.
+    }
+}
+
+function syncEditorColumnWidths(columns) {
+    const regions = Array.from(columns.children);
+    const horizontal = getComputedStyle(columns).flexDirection === 'row' && columns.clientWidth > 0;
+    columns.toggleAttribute('data-horizontal', horizontal);
+    const weights = editorColumnWeights[regions.length];
+    const reset = find('layout-tools').querySelector('[data-reset-column-widths]');
+    if (reset) reset.hidden = !horizontal;
+    regions.forEach((region, index) => {
+        region.style.setProperty('--editor-column-grow', weights?.[index] ?? 1);
+    });
+    if (!horizontal) return;
+    regions.slice(0, -1).forEach((region, index) => {
+        const divider = region.querySelector('[data-editor-column-divider]');
+        divider.setAttribute('aria-valuenow', region.offsetWidth);
+        divider.setAttribute('aria-valuemax', Math.max(editorColumnMinimum, region.offsetWidth + regions[index + 1].offsetWidth - editorColumnMinimum));
+    });
+}
+
+function buildEditorColumnDividers(columns) {
+    columns.dataset.editorColumns = '';
+    const regions = Array.from(columns.children);
+    regions.slice(0, -1).forEach((region, index) => {
+        const divider = element('div', undefined, 'inspector-column-divider');
+        divider.dataset.editorColumnDivider = '';
+        divider.tabIndex = 0;
+        divider.setAttribute('role', 'separator');
+        const title = 'Column ' + (index + 1);
+        region.id = 'inspector-editor-column-' + (index + 1);
+        divider.setAttribute('aria-label', 'Resize ' + title);
+        divider.setAttribute('aria-controls', region.id);
+        divider.setAttribute('aria-orientation', 'vertical');
+        divider.setAttribute('aria-valuemin', editorColumnMinimum);
+        let drag;
+        const widths = () => regions.map(item => item.getBoundingClientRect().width);
+        const resize = (before, target) => {
+            const pair = before[index] + before[index + 1];
+            const width = Math.max(editorColumnMinimum, Math.min(pair - editorColumnMinimum, target));
+            before = before.slice();
+            before[index] = width;
+            before[index + 1] = pair - width;
+            const excess = before.map(value => Math.max(0, value - editorColumnMinimum));
+            const total = excess.reduce((sum, value) => sum + value, 0);
+            if (!total) return;
+            editorColumnWeights[regions.length] = excess.map(value => value / total);
+            syncEditorColumnWidths(columns);
+        };
+        const direction = () => getComputedStyle(columns).direction === 'rtl' ? -1 : 1;
+        divider.addEventListener('pointerdown', event => {
+            if (event.button !== 0) return;
+            drag = { x: event.clientX, widths: widths() };
+            divider.setPointerCapture(event.pointerId);
+            divider.focus({ preventScroll: true });
+            event.preventDefault();
+        });
+        divider.addEventListener('pointermove', event => {
+            if (drag) resize(drag.widths, drag.widths[index] + (event.clientX - drag.x) * direction());
+        });
+        divider.addEventListener('lostpointercapture', () => {
+            if (drag) saveEditorColumnWidths();
+            drag = undefined;
+        });
+        divider.addEventListener('keydown', event => {
+            const before = widths();
+            const current = before[index];
+            const targets = { ArrowLeft: current - 16 * direction(), ArrowRight: current + 16 * direction(),
+                Home: editorColumnMinimum, End: before[index] + before[index + 1] - editorColumnMinimum };
+            if (!Object.hasOwn(targets, event.key)) return;
+            event.preventDefault();
+            resize(before, targets[event.key]);
+            saveEditorColumnWidths();
+        });
+        region.append(divider);
+    });
+}
+
+if (editing) new ResizeObserver(() => {
+    const columns = layout.querySelector('[data-editor-columns]');
+    if (columns) syncEditorColumnWidths(columns);
+}).observe(layout);
 
 function footerLayout(entry) {
     const body = element('div', undefined, 'inspector-footer-map');
@@ -1726,17 +1820,20 @@ function schemaReference() {
 function globalLayout(entry) {
     const { node, children } = entry;
     switch (node.kind) {
-        case 'sources': return sourceList();
+        case 'sources': return fileBrowser();
         case 'diagnostics': {
             const list = element('ul', undefined, 'inspector-reference-list');
             for (const text of view.diagnostics ?? []) list.append(element('li', text));
             return list.childElementCount ? list : element('p', 'No configuration diagnostics.', 'inspector-muted');
         }
         case 'schema': return schemaReference();
-        default:
-            if (node.label === 'Footer left' || node.label === 'Footer right') return footerLayout(entry);
-            if (children.length) return layoutWidgets(children, entry);
-            return element('p', [locationLabel(node.source), node.reason].filter(Boolean).join(' · '), 'inspector-muted');
+        default: {
+            const section = element('section', undefined, 'inspector-global-layout');
+            section.append(layoutRow(entry));
+            if (node.scope === 'footer-left' || node.scope === 'footer-right') section.append(footerLayout(entry));
+            else if (children.length) section.append(layoutWidgets(children, entry));
+            return section;
+        }
     }
 }
 
@@ -1745,7 +1842,7 @@ function ensureLayout(entry, reveal = false) {
     const globalEntry = entry?.key.startsWith('global.') ? entry : null;
     let globalRoot = globalEntry;
     while (globalRoot?.parent && !globalRoot.node.scope?.startsWith('footer-')) globalRoot = globalRoot.parent;
-    const unavailable = Boolean(globalRoot) && !globalRoot.node.scope?.startsWith('footer');
+    const unavailable = false;
     const availabilityChanged = unavailable !== workspace.hasAttribute('data-layout-unavailable');
     workspace.toggleAttribute('data-layout-unavailable', unavailable);
     layoutSwitch.hidden = unavailable;
@@ -1818,9 +1915,22 @@ function ensureLayout(entry, reveal = false) {
                 }
             }
             const pageEntry = entries.get(pageKey);
+            const columns = layout.querySelector('[data-editor-columns]');
+            if (columns) {
+                const reset = navigationButton('Reset column widths', () => {
+                    delete editorColumnWeights[columns.childElementCount];
+                    saveEditorColumnWidths();
+                    syncEditorColumnWidths(columns);
+                    reset.focus({ preventScroll: true });
+                });
+                reset.dataset.resetColumnWidths = '';
+                reset.title = 'Restore equal editor column widths';
+                tools.append(reset);
+            }
             const add = pageEntry && editor.control(pageKey, 'Add column', 'add-column', element, pageEntry.node.label);
             if (add && !(layoutDraftVisible && layoutDraft)) tools.append(add);
             tools.hidden = false;
+            if (columns) syncEditorColumnWidths(columns);
         }
     }
     // When the tree selects a nested widget, open just its layout ancestors.
@@ -1918,9 +2028,11 @@ function renderSelection() {
         find('property-search').value = '';
     }
     renderProperties(entry);
+    find('property-search').closest('.inspector-property-search').hidden = !properties.querySelector('.inspector-property');
     filterProperties();
-    renderManagement();
     ensureLayout(entry);
+    renderManagement();
+    renderNavigationActions();
     editor.update?.();
 }
 
@@ -2232,12 +2344,10 @@ function rememberedPage() {
 
 dashboard.addEventListener('change', () => {
     selection = undefined;
-    if (editing) dashboardMenu.open = pageMenu.open = false;
     showDashboard(rememberedPage());
     showContextPanel();
 });
 page.addEventListener('change', () => {
-    if (editing) pageMenu.open = false;
     rememberPage();
     selection = undefined;
     rebuildPage();
@@ -2248,7 +2358,7 @@ function showSnapshot(result, preserveRevision) {
     const sameRevision = Boolean(revision) && revision === result.revision;
     const applied = Boolean(revision) && preserveRevision === result.revision;
     const preserve = sameRevision || applied;
-    const keepSelection = applied && editing ? entryIdentity(entries.get(selection)) : undefined;
+    const keepSelection = preserve && editing ? entryIdentity(entries.get(selection)) : undefined;
     const previousDashboard = preserve ? dashboard.value : initialLocation.get('dashboard') ?? '0';
     const previousPage = preserve ? page.value : initialLocation.get('page') ?? '';
     const previousDashboardLabel = view?.dashboards[Number(previousDashboard)]?.label;
@@ -2286,6 +2396,7 @@ function showSnapshot(result, preserveRevision) {
     showDashboard(preferred, keepSelection);
     rememberPage();
     content.hidden = false;
+    return keepSelection;
 }
 
 function clearSnapshot() {
@@ -2332,7 +2443,7 @@ function snapshotFailureMessage(diagnostic) {
     return message;
 }
 
-async function loadSnapshot({ preserveRevision, message } = {}) {
+async function loadSnapshot({ preserveRevision, preserveCollectionCoordinates, message } = {}) {
     const sequence = ++requestSequence;
     editor.reset();
     refresh.disabled = true;
@@ -2354,11 +2465,26 @@ async function loadSnapshot({ preserveRevision, message } = {}) {
             status.textContent = snapshotFailureMessage(result.snapshotDiagnostic);
             return;
         }
-        showSnapshot(result, preserveRevision);
+        const keepSelection = showSnapshot(result, preserveRevision);
+        const fallbackSelection = selection;
+        const scope = [dashboard.value, page.value];
         status.textContent = message || (result.rejected
             ? 'The latest reload was rejected. Showing the last accepted configuration.'
             : root.dataset.configEditor ? '' : 'Read-only snapshot of the accepted configuration.');
         await editor.snapshot(result);
+        // Collection entries are synthesized from scoped capabilities, which
+        // are not available during the initial snapshot rebuild. Recover the
+        // full identity only after those entries have been reconstructed.
+        if (sequence === requestSequence && keepSelection?.some(entry => entry.syntheticCollection) &&
+            editor.contextVerified() && selection === fallbackSelection &&
+            dashboard.value === scope[0] && page.value === scope[1]) {
+            selection = recoverSelection(keepSelection, preserveCollectionCoordinates === true &&
+                preserveRevision === result.revision) ?? selection;
+            treeFocus = selection;
+            for (let ancestor = entries.get(selection)?.parent; ancestor; ancestor = ancestor.parent) expanded.add(ancestor.key);
+            renderTree();
+            renderSelection();
+        }
     } catch {
         if (sequence !== requestSequence) return;
         clearSnapshot();

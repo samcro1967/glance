@@ -122,6 +122,8 @@ type configEditorField struct {
 	Value               any                         `json:"value"`
 	Options             []string                    `json:"options,omitempty"`
 	Catalog             string                      `json:"catalog,omitempty"`
+	InitialPages        []string                    `json:"initialPages,omitempty"`
+	InitialLayouts      []string                    `json:"initialLayouts,omitempty"`
 	CreationFields      []configEditorCreationField `json:"creationFields,omitempty"`
 	Handle              string                      `json:"handle"`
 	File                string                      `json:"file"`

@@ -172,40 +172,30 @@ async function draftRecovery(page, directory, helpers) {
 }
 
 async function managementRestrictions(page, helpers) {
-    const open = async kind => {
-        const menu = ui(page, kind + '-menu');
-        if (!await menu.evaluate(node => node.open)) await menu.locator('summary').click();
-        return menu;
+    const management = async (dashboard, target, parents = []) => {
+        await choose(page, dashboard, target === dashboard ? undefined : target);
+        await helpers.selectItem(page, target, parents);
+        const trigger = page.locator('[data-navigation-actions="dashboard"]');
+        await trigger.waitFor();
+        await trigger.click();
+        return page.locator('[data-inspector-item-actions]:popover-open');
     };
-    const close = async menu => {
-        if (await menu.evaluate(node => node.open)) await menu.locator('summary').click();
-    };
-    await choose(page, 'Default', 'Hearth review');
-    let menu = await open('dashboard');
-    assert.equal(await button(menu, 'Remove dashboard').count(), 0);
-    assert.equal(await button(menu, 'Duplicate dashboard').count(), 0);
-    await close(menu);
-    menu = await open('page');
-    assert.equal(await menu.getByRole('combobox', { name: 'Reference existing page', exact: true }).count(), 0);
-    await close(menu);
-    await helpers.selectItem(page, 'Default');
-    assert.equal(await ui(page, 'properties').getByRole('combobox', { name: 'Reference existing page', exact: true, includeHidden: true }).count(), 0);
-    await choose(page, 'Protected', 'Second fixture');
-    menu = await open('dashboard');
-    const unavailable = button(menu, 'Remove dashboard');
-    await unavailable.waitFor();
-    assert.equal(await unavailable.isDisabled(), true);
-    assert.equal(await unavailable.getAttribute('data-editor-handle'), null);
-    assert.match(await menu.innerText(), /referenced by access or guest rules/);
-    await close(menu);
-    await choose(page, 'Workbench', 'Second fixture');
-    menu = await open('dashboard');
-    assert.equal(await button(menu, 'Remove dashboard').isEnabled(), true);
-    assert.equal(await button(menu, 'Duplicate dashboard').count(), 0);
-    await close(menu);
-    menu = await open('page');
-    await menu.getByRole('combobox', { name: 'Reference existing page', exact: true }).waitFor();
-    await close(menu);
+    let actions = await management('Default', 'Default');
+    assert.equal(await button(actions, 'Remove dashboard').count(), 0);
+    assert.equal(await button(actions, 'Duplicate dashboard').count(), 0);
+    actions = await management('Protected', 'Protected');
+    const unavailable = button(actions, 'Remove dashboard');
+    if (await unavailable.count()) {
+        assert.equal(await unavailable.isDisabled(), true);
+        assert.equal(await unavailable.getAttribute('data-editor-handle'), null);
+    }
+    actions = await management('Workbench', 'Workbench');
+    assert.equal(await button(actions, 'Remove dashboard').isEnabled(), true);
+    assert.equal(await button(actions, 'Duplicate dashboard').count(), 0);
+    await page.locator('[data-navigation-actions=page]').click();
+    await page.locator('[data-inspector-item-actions]:popover-open').getByRole('combobox', { name: 'Reference existing page', exact: true }).waitFor();
+    assert.equal(await ui(page, 'properties').locator('[data-editor-action]').count(), 0);
+    assert.equal(await page.locator('#inspector-structure-panel .inspector-context-trigger').count(), 0);
     await choose(page, 'Default', 'Hearth review');
 }
 
@@ -275,26 +265,17 @@ async function workspaceInteractions(page, helpers, mobile) {
     assert.equal(await tree.getByRole('treeitem', { name: 'Morning clock, clock', exact: true }).getAttribute('aria-selected'), 'true');
     if (mobile) await pane('layout').click();
 
-    const trigger = group.locator('..').getByRole('button', { name: 'Actions for Recipes and routines', exact: true });
-    await trigger.press('Space');
-    const menu = page.getByRole('group', { name: 'Recipes and routines', exact: true });
-    await menu.waitFor();
-    assert.equal(await menu.getByRole('combobox', { name: 'Group consecutive widgets', exact: true }).count(), 0);
-    const bounds = await menu.boundingBox();
-    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= page.viewportSize().width &&
-        bounds.y + bounds.height <= page.viewportSize().height, JSON.stringify(bounds));
-    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
-    assert.equal(await group.locator('..').locator(':scope > .inspector-context-trigger').count(), 1);
-    assert.equal(await group.locator('..').getByRole('button', { name: 'Add member', exact: true }).count(), 0);
+    await group.click();
+    if (mobile) await button(page, 'Back to Layout').click();
+    const management = page.locator('[data-layout-management]');
+    await button(management, 'Add member').waitFor();
     for (const removed of ['Show settings', 'Focus in layout', 'Close', 'Move widget to',
         'Move consecutive widgets', 'Duplicate widget', 'Duplicate widget to']) {
-        assert.equal(await button(menu, removed).count(), 0);
+        assert.equal(await button(management, removed).count(), 0);
     }
-    await button(menu, 'Add member').waitFor();
-    assert.equal(await button(menu, 'Add member').evaluate(node => getComputedStyle(node).borderTopColor), 'rgba(0, 0, 0, 0)');
+    assert.equal(await page.locator('#inspector-structure-panel .inspector-context-trigger').count(), 0);
+    assert.equal(await ui(page, 'properties').locator('[data-editor-action]').count(), 0);
     await capture(page, mobile ? 'phone-row-actions' : 'desktop-row-actions');
-    await page.keyboard.press('Escape');
-    assert.equal(await trigger.evaluate(node => document.activeElement === node), true);
     if (mobile) return;
 
     await button(page, 'Focus Column 2 · medium').click();
@@ -308,14 +289,10 @@ async function workspaceInteractions(page, helpers, mobile) {
     await button(page, 'All columns').click();
 
     const groupRow = tree.getByRole('treeitem', { name: 'Recipes and routines, group', exact: true });
-    const treeTrigger = groupRow.locator(':scope > .inspector-tree-line > .inspector-context-trigger');
-    assert.equal(await treeTrigger.count(), 1);
-    await trigger.click();
-    const layoutActions = await menu.locator('[data-editor-action]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
-    await page.keyboard.press('Escape');
-    await treeTrigger.click();
-    assert.deepEqual(await menu.locator('[data-editor-action]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), layoutActions);
-    await page.keyboard.press('Escape');
+    assert.equal(await groupRow.locator(':scope > .inspector-tree-line .inspector-context-trigger').count(), 0);
+    await group.click();
+    await button(management, 'Add member').waitFor();
+    assert.equal(await ui(page, 'properties').locator('[data-editor-action]').count(), 0);
     await groupRow.locator(':scope > .inspector-tree-line .inspector-tree-label').click();
     assert.equal(await groupRow.getAttribute('aria-selected'), 'true');
     assert.equal(await group.getAttribute('aria-pressed'), 'true');
@@ -364,14 +341,19 @@ async function workspaceInteractions(page, helpers, mobile) {
     await toggle('properties').click();
     await assertVisible(names);
 
-    // A layout-only preference must not hide global configuration settings.
+    // Global entries now have a Layout view, too. Preserve the desktop
+    // preference while keeping both navigation and scalar Settings reachable.
     await toggle('structure').click();
     await toggle('properties').click();
     await choose(page, 'Global');
-    await page.locator('[data-inspector-workspace][data-layout-unavailable]').waitFor();
-    assert.equal(await toggle('layout').isDisabled(), true);
-    assert.equal(await panel('properties').isVisible(), true);
-    assert.equal(await panel('structure').isVisible(), true);
+    await assertVisible(['layout']);
+    await toggle('structure').click();
+    await toggle('properties').click();
+    await assertVisible(names);
+    await helpers.selectItem(page, 'Global theme');
+    assert.equal(await ui(page, 'layout').getByRole('button', { name: 'Global theme', exact: true }).isVisible(), true);
+    await toggle('structure').click();
+    await toggle('properties').click();
     await choose(page, 'Default', 'Hearth review');
     await assertVisible(['layout']);
     await toggle('structure').click();
@@ -379,7 +361,7 @@ async function workspaceInteractions(page, helpers, mobile) {
     await assertVisible(names);
 
     await helpers.selectItem(page, 'Head widgets', ['Hearth review']);
-    await button(ui(page, 'properties'), 'Add widget').click();
+    await button(page.locator('[data-layout-management]'), 'Add widget').click();
     const library = page.getByRole('dialog', { name: 'Widget library' });
     const search = library.getByRole('searchbox');
     await search.fill('timezones');
@@ -392,9 +374,7 @@ async function workspaceInteractions(page, helpers, mobile) {
     await button(library, 'Cancel').click();
     await helpers.selectItem(page, 'Afternoon clock, clock', ['Hearth review', 'Column 1 · medium']);
     const clock = layout.getByRole('button', { name: 'Afternoon clock, clock', exact: true });
-    await clock.locator('..').getByRole('button', { name: 'Actions for Afternoon clock', exact: true }).click();
-    const clockMenu = page.getByRole('group', { name: 'Afternoon clock', exact: true });
-    assert.equal(await clockMenu.getByRole('combobox', { name: 'Group consecutive widgets', exact: true }).count(), 0);
+    const clockMenu = page.locator('[data-layout-management]');
     for (const removed of ['Move widget to', 'Move consecutive widgets', 'Duplicate widget', 'Duplicate widget to']) {
         assert.equal(await button(clockMenu, removed).count(), 0);
     }
@@ -412,37 +392,17 @@ async function workspaceInteractions(page, helpers, mobile) {
     assert.equal(await ui(page, 'property-search').inputValue(), '');
 }
 
-async function crossPageCopy(page, directory, helpers) {
-    const config = path.join(directory, 'config');
-    const files = ['glance.yml', 'hearth.yml', 'editor-refinement.yml'].map(file => path.join(config, file));
-    const read = () => Promise.all(files.map(file => fs.readFile(file, 'utf8')));
-    const original = await read();
+async function retiredTransferAvailability(page, directory, helpers) {
+    const files = ['glance.yml', 'hearth.yml', 'editor-refinement.yml']
+        .map(file => path.join(directory, 'config', file));
+    const original = await Promise.all(files.map(file => fs.readFile(file, 'utf8')));
     await choose(page, 'Default', 'Hearth review');
     await helpers.selectItem(page, 'Afternoon clock, clock', ['Hearth review', 'Column 1 · medium']);
-    await button(ui(page, 'properties'), 'Duplicate widget to').click();
-    const destination = ui(page, 'destination');
-    await destination.getByRole('searchbox').fill('Review transfer target');
-    await button(destination, 'Review transfer target / Bottom widgets').click();
-    await button(destination, 'Stage copy').click();
-    await button(page, 'Review & apply').click();
-    const review = ui(page, 'review');
-    assert.match(await review.innerText(), /Copy Afternoon clock from Default \/ Hearth review \/ Column 1 to the end of Default \/ Review transfer target \/ Bottom widgets/);
-    assert.match(await review.innerText(), /original widgets stay in place/);
-    assert.deepEqual(await read(), original);
-    await capture(page, 'review-cross-page-copy');
-    await button(review, 'Apply changes').click();
-    await page.getByText('Changes applied.', { exact: true }).waitFor();
-    await editable(page);
-    const copied = original[2].replace('      title: Original target clock\n',
-        '      title: Original target clock\n    - type: clock\n      title: Afternoon clock\n');
-    assert.deepEqual(await read(), [...original.slice(0, 2), copied]);
-    await choose(page, 'Default', 'Review transfer target');
-    await helpers.selectItem(page, 'Afternoon clock, clock', ['Review transfer target', 'Bottom widgets']);
-    await button(ui(page, 'properties'), 'Remove widget').click();
-    await helpers.submitReview(page, button(page, 'Review & apply'));
-    await page.getByText('Changes applied.', { exact: true }).waitFor();
-    await editable(page);
-    assert.deepEqual(await read(), original);
+    const actions = page.locator('[data-layout-management]');
+    for (const removed of ['Duplicate widget', 'Duplicate widget to', 'Move widget to',
+        'Move consecutive widgets']) assert.equal(await button(actions, removed).count(), 0);
+    assert.equal(await ui(page, 'properties').locator('[data-editor-action]').count(), 0);
+    assert.deepEqual(await Promise.all(files.map(file => fs.readFile(file, 'utf8'))), original);
 }
 
 async function structuralOrder(page, directory, helpers) {
@@ -459,31 +419,33 @@ async function structuralOrder(page, directory, helpers) {
         await page.getByText('Changes applied.', { exact: true }).waitFor();
         await editable(page);
     };
-    const menuAction = async (scope, name, action) => {
-        await scope.getByRole('button', { name: 'Actions for ' + name, exact: true }).click();
-        await page.locator('[data-inspector-item-actions]:popover-open').getByRole('button', { name: action, exact: true }).click();
+    const menuAction = async (name, action) => {
+        await helpers.selectItem(page, name);
+        await page.locator('[data-layout-management]').getByRole('button', { name: action, exact: true }).click();
         await apply();
     };
-    await choose(page, 'Scale', 'Scale page 1');
-    await helpers.selectItem(page, 'Scale');
-    const members = page.getByRole('region', { name: 'Pages in this dashboard' });
-    await members.getByRole('button', { name: 'Add page', exact: true }).waitFor();
-    await menuAction(members, 'Scale page 2', 'Move page up');
+    const pageMenu = async label => {
+        await choose(page, 'Scale', label);
+        const trigger = page.locator('[data-navigation-actions=page]');
+        await trigger.click();
+        return page.locator('[data-inspector-item-actions]:popover-open');
+    };
+    await (await pageMenu('Scale page 2')).getByRole('button', { name: 'Move page up', exact: true }).click();
+    await apply();
     assert.equal(await fs.readFile(root, 'utf8'), baseline.replace('[scale-page-1, scale-page-2,', '[scale-page-2, scale-page-1,'));
-    await helpers.selectItem(page, 'Scale');
-    await menuAction(members, 'Scale page 2', 'Move page down');
+    await (await pageMenu('Scale page 2')).getByRole('button', { name: 'Move page down', exact: true }).click();
+    await apply();
     assert.equal(await fs.readFile(root, 'utf8'), baseline);
-    await helpers.selectItem(page, 'Scale');
-    await members.getByRole('combobox', { name: 'Reference existing page', exact: true }).selectOption({ label: 'Review transfer target' });
+    await (await pageMenu('Scale page 2')).getByRole('combobox', { name: 'Reference existing page', exact: true }).selectOption({ label: 'Review transfer target' });
     await apply();
     assert.equal(await fs.readFile(root, 'utf8'), baseline.replace('large-collections, reorder-sources]', 'large-collections, reorder-sources, "review-transfer-target"]'));
-    await helpers.selectItem(page, 'Scale');
-    await menuAction(members, 'Review transfer target', 'Remove from dashboard');
+    await (await pageMenu('Review transfer target')).getByRole('button', { name: 'Remove from dashboard', exact: true }).click();
+    await apply();
     assert.equal(await fs.readFile(root, 'utf8'), baseline);
     await choose(page, 'Scale', 'Reorder sources');
-    await menuAction(ui(page, 'layout'), 'Reorder first', 'Move down');
+    await menuAction('Reorder first, clock', 'Move down');
     assert.equal(await fs.readFile(included, 'utf8'), parent.replace('$include: reorder-first.yml\n\n        $include: reorder-second.yml', '$include: reorder-second.yml\n\n        $include: reorder-first.yml'));
-    await menuAction(ui(page, 'layout'), 'Reorder first', 'Move up');
+    await menuAction('Reorder first, clock', 'Move up');
     assert.equal(await fs.readFile(included, 'utf8'), parent);
     assert.deepEqual(await Promise.all([first, second].map(file => fs.readFile(file, 'utf8'))), leaves);
     assert.equal(await fs.readFile(root, 'utf8'), baseline);
@@ -494,82 +456,53 @@ async function collectionInteractions(page, directory, helpers) {
     await choose(page, 'Scale', 'Large collections');
     const targetFile = path.join(directory, 'config/editor-refinement.yml');
     const original = await fs.readFile(targetFile, 'utf8');
-    const applyAction = async (choice, expected, wording) => {
-        await choice.click();
-        await button(page, 'Review & apply').click();
-        const review = ui(page, 'review');
-        assert.match(await review.innerText(), wording);
-        const confirmation = review.getByRole('checkbox');
-        if (await confirmation.count()) await confirmation.check();
-        await button(review, 'Apply changes').click();
+    const apply = async expected => {
+        await helpers.submitReview(page, button(page, 'Review & apply'));
         await page.getByText('Changes applied.', { exact: true }).waitFor();
         await editable(page);
         assert.equal(await fs.readFile(targetFile, 'utf8'), expected);
     };
-    const showActions = async row => {
-        const trigger = row.locator(':scope > summary > .inspector-context-trigger');
-        const wasOpen = await row.evaluate(node => node.open);
-        await trigger.click();
-        assert.equal(await row.evaluate(node => node.open), wasOpen, 'Action trigger changed collection disclosure');
-        const menu = ui(page, 'item-actions');
-        await menu.waitFor();
-        return menu;
-    };
-    for (const [name, kind, collection, target] of [
-        ['Collection bookmarks', 'bookmarks', 'links', 'Reference 32'],
-        ['Collection monitor', 'monitor', 'sites', 'Service 16'],
+    for (const [widget, kind, group, target, ancestors] of [
+        ['Collection bookmarks', 'bookmarks', 'Links', 'Reference 32', ['Groups', 'Documentation']],
+        ['Collection monitor', 'monitor', 'Sites', 'Service 16', []],
     ]) {
-        await helpers.selectItem(page, name + ', ' + kind, ['Large collections', 'Column 1 · full']);
-        const filter = page.getByRole('searchbox', { name: 'Find ' + collection, exact: true });
-        const section = filter.locator('..');
-        assert.equal(await section.locator('[data-editor-handle]:not([data-editor-action])').count(), 0);
-        await filter.fill(target);
-        assert.equal(await section.locator(':scope > details:visible').count(), 1);
-        const item = section.locator(':scope > details:visible');
-        await item.locator('summary').click();
-        const title = item.getByRole('textbox', { name: 'Title', exact: true });
-        await title.fill(target + ' updated');
-        await title.press('Tab');
-        assert.equal(await ui(page, 'pending-count').textContent(), '1 pending');
-        await capture(page, 'collection-filter-' + kind);
-        await discard(page);
-        await title.waitFor();
+        const parents = ['Large collections', 'Column 1 · full', widget + ', ' + kind,
+            ...ancestors, group];
+        await helpers.selectItem(page, target, parents);
+        const settings = ui(page, 'properties');
+        const title = settings.getByRole('textbox', { name: 'Title', exact: true });
         assert.equal(await title.inputValue(), target);
-        assert.equal(await filter.inputValue(), target);
-        assert.equal(await fs.readFile(targetFile, 'utf8'), original);
+        assert.equal(await settings.locator('[data-editor-action]').count(), 0);
         for (const value of [target + ' updated', target]) {
             await title.fill(value);
             await title.press('Tab');
-            await helpers.submitReview(page, button(page, 'Review & apply'));
-            await page.getByText('Changes applied.', { exact: true }).waitFor();
-            await editable(page);
-            await title.waitFor();
-            assert.equal(await fs.readFile(targetFile, 'utf8'),
-                original.replace('title: "' + target + '"\n', 'title: "' + value + '"\n'));
+            await apply(original.replace('title: "' + target + '"\n', 'title: "' + value + '"\n'));
+            assert.equal(await title.inputValue(), value);
+            assert.equal(await page.getByRole('treeitem', { name: value, exact: true }).getAttribute('aria-selected'), 'true');
         }
+        await capture(page, 'collection-member-' + kind);
         if (kind === 'bookmarks') {
             const source = index => '                - title: "Reference ' + index + '"\n' +
                 '                  url: https://example.test/reference/' + index + '\n';
-            await applyAction(button(await showActions(item), 'Move up · Reference 32'),
-                original.replace(source(31) + source(32), source(32) + source(31)), /Place Reference 32 before Reference 31/);
-            await applyAction(button(await showActions(item), 'Move down · Reference 32'), original, /Place Reference 32 after Reference 31/);
-            const actions = await showActions(item);
-            // Reordering can preserve an opaque URL verbatim. Duplicating
-            // would create a new value and is unavailable for that source.
-            assert.equal(await button(actions, 'Duplicate item · Reference 32').count(), 0);
-            await page.keyboard.press('Escape');
+            let actions = page.locator('[data-layout-management]');
+            await button(actions, 'Move up').click();
+            await apply(original.replace(source(31) + source(32), source(32) + source(31)));
+            await helpers.selectItem(page, target, parents);
+            actions = page.locator('[data-layout-management]');
+            await button(actions, 'Move down').click();
+            await apply(original);
+            for (const retired of ['Duplicate item', 'Duplicate widget to', 'Move widget to']) {
+                assert.equal(await actions.getByRole('button', { name: retired, exact: true }).count(), 0);
+            }
         }
     }
     await helpers.selectItem(page, 'Collection clock, clock', ['Large collections', 'Column 1 · full']);
-    const timezones = page.getByRole('region', { name: 'Timezones', exact: true });
-    const entries = timezones.locator(':scope > details').filter({ hasText: 'Primary clock' });
-    assert.equal(await entries.first().evaluate(node => node.open), false);
-    const primary = '            - timezone: UTC\n              label: Primary clock\n';
-    await applyAction(button(await showActions(entries.first()), 'Duplicate item · Primary clock'),
-        original.replace(primary, primary + primary), /Copy Primary clock directly after the original/);
-    const actions = await showActions(entries.last());
-    await capture(page, 'collection-duplicate-timezone');
-    await applyAction(button(actions, 'Remove item · Primary clock'), original, /Remove Primary clock/);
+    await helpers.selectItem(page, 'Primary clock',
+        ['Large collections', 'Column 1 · full', 'Collection clock, clock', 'Timezones']);
+    const actions = page.locator('[data-layout-management]');
+    assert.equal(await button(actions, 'Duplicate item').count(), 0);
+    assert.equal(await ui(page, 'properties').getByRole('textbox', { name: 'Timezone', exact: true }).inputValue(), 'UTC');
+    assert.equal(await fs.readFile(targetFile, 'utf8'), original);
 }
 
 async function timeAction(action, page) {
@@ -644,23 +577,21 @@ async function measure(page, mobile, helpers) {
         await branch.locator('summary').click();
     }
     await choose(page, 'Scale', 'Large collections');
-    for (const [name, kind, collection, target] of [
-        ['Collection bookmarks', 'bookmarks', 'links', 'Reference 32'],
-        ['Collection monitor', 'monitor', 'sites', 'Service 16'],
+    for (const [name, kind, collection, target, ancestors] of [
+        ['Collection bookmarks', 'bookmarks', 'Links', 'Reference 32', ['Groups', 'Documentation']],
+        ['Collection monitor', 'monitor', 'Sites', 'Service 16', []],
     ]) {
-        for (let index = 0; index < 5; index++) {
-            await helpers.selectItem(page, 'Large collections');
-            rows.push({ operation: 'Select large ' + kind, total: await timeAction(() =>
-                helpers.selectItem(page, name + ', ' + kind, ['Large collections', 'Column 1 · full']), page) });
-            const scope = ui(page, 'properties').getByRole('region', { name: collection[0].toUpperCase() + collection.slice(1), exact: true });
-            const filter = page.getByRole('searchbox', { name: 'Find ' + collection, exact: true });
-            const mounted = await scope.locator('[data-editor-handle]').count();
-            rows.push({ operation: 'Mounted ' + kind + ' controls', count: mounted });
-            if (await filter.isVisible()) {
-                rows.push({ operation: 'Filter ' + kind, total: await timeAction(() => filter.fill(target), page) });
-                await filter.clear();
-            }
-        }
+        await choose(page, 'Scale', 'Large collections');
+        const parents = ['Large collections', 'Column 1 · full', name + ', ' + kind,
+            ...ancestors, collection];
+        await helpers.selectItem(page, target, parents);
+        const mounted = await ui(page, 'properties').locator('[data-editor-handle]').count();
+        rows.push({ operation: 'Mounted ' + kind + ' member controls', count: mounted });
+        const search = ui(page, 'tree-search');
+        if (mobile) await pane('structure').click();
+        rows.push({ operation: 'Search ' + kind + ' members',
+            total: await timeAction(() => search.fill(target), page) });
+        await search.clear();
     }
     await choose(page, 'Default', 'Editor fixture');
     await helpers.selectItem(page, 'Editor fixture');
@@ -695,7 +626,7 @@ async function run({ browser, directory, base, workspace, signIn, ...helpers }) 
                 await managementRestrictions(page, helpers);
                 await workspaceInteractions(page, helpers, mobile);
                 if (!mobile) {
-                    await crossPageCopy(page, directory, helpers);
+                    await retiredTransferAvailability(page, directory, helpers);
                     await collectionInteractions(page, directory, helpers);
                     await structuralOrder(page, directory, helpers);
                 }

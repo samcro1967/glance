@@ -36,20 +36,19 @@ var errConfigEditOperations = errors.New("configuration edit operations are inva
 // A selector is server-owned. Browser submissions will resolve opaque handles
 // to these positions in the accepted configuration.
 type configEditSelector struct {
-	page, column          int
-	region                string
-	widgets               []int
-	property              string
-	parts                 []configEditStep
-	scope                 string
-	allowShared           bool
-	structure             string
-	collection            bool
-	dashboard             string
-	dashboardID           int
-	widgetTransferOptions []string
-	privilege             configEditorPrivilege
-	profileOptions        []string
+	page, column   int
+	region         string
+	widgets        []int
+	property       string
+	parts          []configEditStep
+	scope          string
+	allowShared    bool
+	structure      string
+	collection     bool
+	dashboard      string
+	dashboardID    int
+	privilege      configEditorPrivilege
+	profileOptions []string
 }
 
 type configEditOperation struct {
@@ -81,7 +80,7 @@ func (selector configEditSelector) propertyName() string {
 			}
 		}
 	}
-	if name.Len() > 0 {
+	if name.Len() > 0 && selector.property != "" {
 		name.WriteByte('.')
 	}
 	name.WriteString(selector.property)
@@ -145,6 +144,15 @@ func (selector configEditSelector) resolve(c *config) ([]configEditStep, string,
 	path, item, forcedHeader := selector.widgetLocation(c)
 	if item == nil {
 		return nil, "", configEditorScalar{}, false
+	}
+	if astronomy, ok := item.(*astronomyWidget); ok && selector.collection && selector.property == "" &&
+		len(selector.parts) == 2 && selector.parts[0].key == "sections" && selector.parts[1].key == "" {
+		index := selector.parts[1].index
+		if index < 0 || index >= len(astronomy.Sections) {
+			return nil, "", configEditorScalar{}, false
+		}
+		return append(path, selector.parts...), "", configEditorScalar{kind: "text",
+			value: astronomy.Sections[index], options: astronomySectionNames, required: true}, true
 	}
 	key := selector.property
 	if key == "" {
@@ -380,6 +388,29 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 	}
 	owner := configEditOwner(document.root, path)
 	expandedOwner := configEditOwner(beforeTree, path)
+	if field == "" && selector.collection {
+		if !configEditScalarNode(owner, scalar.value) || !configEditScalarNode(expandedOwner, scalar.value) ||
+			!sameInspectorYAMLNode(owner, expandedOwner) {
+			return configEditProperty{}, errConfigEditSource
+		}
+		listPath := path[:len(path)-1]
+		list, expandedList := configEditOwner(document.root, listPath), configEditOwner(beforeTree, listPath)
+		if list == nil || expandedList == nil || list.Kind != yaml.SequenceNode || list.Anchor != "" ||
+			!sameInspectorYAMLNode(list, expandedList) {
+			return configEditProperty{}, errConfigEditSource
+		}
+		token, err := document.token(owner)
+		if err != nil {
+			return configEditProperty{}, err
+		}
+		left, leftOK := document.parsed.sourceLocation(owner.Line)
+		right, rightOK := baseline.expanded.sourceLocation(expandedOwner.Line)
+		if !leftOK || !rightOK || left != right {
+			return configEditProperty{}, errConfigEditSource
+		}
+		return configEditProperty{token: token, owner: expandedList, node: expandedOwner,
+			field: selector.propertyName(), scalar: scalar}, nil
+	}
 	if !configEditScalarContextProven(document, baseline, owner, expandedOwner, scalar.semantic) {
 		return configEditProperty{}, errConfigEditSource
 	}

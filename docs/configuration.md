@@ -918,36 +918,48 @@ most space to Layout by default. Use the **Structure**, **Layout** and
 **Settings** buttons next to **Panel widths** to show or hide each panel
 independently. At least one available panel must remain visible. Resize the
 visible panels using the splitters or their arrow keys when a splitter is
-available. When Layout is unavailable in a global settings view, the other
-panels remain accessible without losing the saved page-layout preference.
+available. Layout also shows global settings, themes, widget defaults, footer, files
+and includes.
 Desktop panel visibility and sizing preferences apply only to this browser.
 The editor uses the active Glance theme, compact navigation actions,
 and subtle surfaces to distinguish columns and nested widget groups.
 On touch screens, controls retain larger hit targets; keyboard focus
 and system reduced-motion preferences are respected.
 
-The layout shows configuration structure, including empty columns and the
-head and bottom widget areas. When the pane is too narrow to show the
-configured widths legibly, columns stack in their configured order. Use the
-**Column 1**, **Column 2**, and other column controls to focus a column, then
-choose **All columns** to show the page. Staging a structural operation
-shows the entire page so its effects and destination can be seen together.
+Layout shows the configured order and size labels, including empty columns
+and the head and bottom widget areas. In the editor, side-by-side canvas
+columns start at equal widths. Drag a column divider or use its arrow keys
+to adjust adjacent columns. **Reset column widths** restores equal widths
+for that column count. The browser remembers these canvas widths locally.
+When there is too little space, the columns stack in configuration order.
+
+To change the dashboard itself, select the page or one of its columns and
+use **Dashboard column sizes** in Layout. The choices follow the page’s
+supported column combinations. Review and apply the change to update YAML
+and keep existing widgets in their columns. Use **Column 1**, **Column 2**,
+and the other column controls to focus a column, then choose **All columns**
+to show the page. Staging a structural operation shows the entire page so
+its effects and destination can be seen together.
 Groups list their members vertically. Split columns stay side by side where
 there is room. Use the disclosure beside a container heading to expand it;
 the number beside its name shows the member count. Selection and expansion
 are separate controls. Empty regions offer **Add widget** when the source
 permits creation.
 
-The settings form shows configured properties and contextual actions for the
-selected item. Use the parent links to return to an enclosing item or
-**Find properties** to search the current item. **Show all settings** reveals additional eligible defaults and
+The Settings form shows the selected item’s own properties. Its context line
+identifies the enclosing configuration. Use Structure or Layout to select a
+different item. **Find properties** searches the current item when it has
+properties. **Show all settings** reveals additional eligible defaults and
 inherited settings. **Source** shows the verified relative filename, line when
 available, and shared usage as noninteractive text. Use Global **Files & includes**
 to manage eligible root include references.
 The dashboard link
 shows **Inspect config** when the session has read access and the editor
 cannot confirm writable fields. The workspace explains why editing is
-unavailable for an authorized writer. Controls follow the property type.
+unavailable for an authorized writer. When an edit session expires, the
+workspace shows its read-only state next to **Refresh**. Use **Refresh** to
+start a new session and stage any discarded changes again. Controls follow
+the property type.
 The reset control (with the accessible label **Use default** or
 **Use inherited value**) removes an eligible override when applied. Boolean
 controls keep their native checkbox behavior, with a mixed state for
@@ -970,26 +982,25 @@ use **Check apply status** to retrieve its outcome.
 
 #### Structural editing
 
-Use the ellipsis beside a tree or layout row to find compatible structural
-commands, including adding, moving, copying and removing items. The same
-commands are offered in both navigators. Settings shows the selected item's
-properties; its existing action controls also remain available when only the
-Settings pane is visible. The page menu retains its page and dashboard
-actions. Dismiss the item menu with Escape or by clicking outside. Column actions can insert a column before or after a verified
-neighbor, subject to the configured page width and grid. Move widgets out
-of a nonempty column before removing it.
+Structure is a read-only navigator in both Inspect and Edit. Select any
+page, column, region, widget or collection member there to synchronize its
+selection with Layout. All management controls are in **Layout**. Select a
+card to reveal its verified **Add**, **Remove**, **Move up**, **Move down**,
+include and other eligible same-container actions. Dismiss an item menu
+with Escape or by clicking outside. **Settings** shows only scalar and
+template properties of the selected item, with reset/default and inheritance
+information; child properties and management controls never appear there.
+Column insertion must satisfy the page width and grid constraints. Remove
+widgets from a nonempty column before removing the column.
 
-The Settings panel retains advanced transfer and duplication actions; these
-are not listed in the row ellipsis menu. **Move widget to** and
-**Duplicate widget to** open a searchable list of
-verified destinations. Choose the beginning or end of the destination list
-where both insertion points can be verified. Single-widget cross-page
-transfers require equivalent access audiences. **Move consecutive widgets**
-moves two to four adjacent siblings within one page. It checks every member
-before offering the destination and applies the whole range in order.
+**Duplicate**, **Duplicate to**, **Move to another location**, and
+multi-widget cross-container transfers are retired. Existing same-container
+item reordering stays available, including inside nested property collections.
+The editor never offers retired operations or accepts them through a forged
+or stale write selector.
 
-Create groups through the widget library, then move compatible widgets into
-those groups. **Ungroup** removes an eligible group wrapper and keeps its
+Create groups through the widget library and add compatible widgets
+inside them. **Ungroup** removes an eligible group wrapper and keeps its
 children in order. Ungrouping requires literal, contiguous entries in a
 verified source.
 Group wrappers with settings other than the title and member list remain
@@ -1023,7 +1034,7 @@ remove overrides on their own lines when the edit preserves comments. A shared
 page setting shows the affected dashboard count before Apply. Configuration
 with ambiguous ownership remains protected.
 
-The **＋** beside an eligible destination in the configuration tree opens its
+The **Add** control for an eligible destination in Layout opens its
 creation form. Destinations include page regions, columns, nested widget groups,
 footer regions, status bars, and supported collections. Add can append a widget
 to a proven block list, fill an explicit empty list, or
@@ -1055,7 +1066,7 @@ unproven values remain restricted. Omitted link and icon overrides do not
 reveal potentially derived effective values. Existing inspector redactions
 remain in place.
 
-Select a widget to see its available duplication, removal, ordering and movement
+Select a widget in Layout to see its available removal and same-container ordering
 actions. Reordering moves a verified nested block together with the source
 it owns. Sibling entries can also be reordered through a common writable
 include parent when each moved reference represents exactly one complete item.
@@ -1066,23 +1077,16 @@ widgets, eligible collection items, empty columns and page membership;
 existing last-child and protected-setting restrictions still apply. A
 uniquely owned multi-item include can still be edited at its proven inline
 entry. Partial includes, ambiguous source ranges,
-and substituted or shared source definitions remain restricted. The destination controls support compatible head, bottom, column,
-group, stack and split-column lists. An ordinary definition can also move or
-copy to another page when both page identities are unique and the editor can
-prove equivalent dashboard, named-user and guest audiences. Cross-page choices
-use the configuration page number. Transfers affecting multiple dashboards
-require confirmation for the selected destination.
-Transfers preserve the accepted YAML meaning and refuse ambiguous sources,
-invalid last-child removals and cycles. Protected settings are eligible for
-verified moves within the same page and physical source. Copying uses the
-narrower ordinary literal source policy.
+and substituted or shared source definitions remain restricted. Creation controls support compatible head, bottom, column, group, stack and split-column lists. New items are created in their chosen container; existing items can only
+be reordered inside that container. Cross-page movement and duplication are
+not writable operations. Protected settings retain their existing redaction
+and ownership policy during same-container reordering.
 An empty column can be
 removed when the remaining layout is valid. Stage one structural action per
 Apply.
 
-Use **⋯** beside **Configuration** to manage the selected dashboard. Use **⋯**
-beside **Page** to create, configure, rename, duplicate, or reorder pages where
-the source permits. A page rename preserves its route and dashboard references.
+Use the selected dashboard or page in **Layout** to create, rename,
+reorder or remove pages where the source permits. A page rename preserves its route and dashboard references.
 **Change page route** updates the page slug and its dashboard references in one
 transaction. Use lowercase letters, digits and single hyphens. Existing URLs may
 stop working after Apply. To migrate a page referenced by explicit access or
@@ -1094,7 +1098,7 @@ The writer must also retain ordinary editor access. The review lists the
 affected source files and asks for confirmation. Apply updates verified literal
 page references in those rules alongside the page definition and dashboard
 membership.
-Select a dashboard in Structure to manage its membership directly in Settings.
+Select a dashboard in Structure to manage its membership in Layout.
 Use **Add page** to create a definition. On named dashboards other than
 Default, **Reference existing page** adds an existing definition. Default
 can create pages but cannot attach an existing definition through the editor;
@@ -1142,8 +1146,8 @@ the entire candidate with the same rules as `config:validate`.
 
 #### Include management
 
-Select **Files & includes** under **Global** to see the root file and its direct
-includes in configuration order. Filenames are noninteractive; protected paths
+Select **Files & includes** under **Global**, then use Layout to see the root
+file and its direct includes in configuration order. Filenames are noninteractive; protected paths
 stay hidden. The file inventory and include relationships remain available to
 source verification internally.
 
@@ -1367,10 +1371,11 @@ the same restricted validation for replacements, and Glance enforces declared
 paths at render time. Existing operator-authored templates retain their
 normal capabilities. Status bar Custom API widgets use their fixed JSON format.
 
-Ordered collections inside widgets can offer the same remove, duplicate and
-reorder controls through the ellipsis beside an item in Settings, without
-expanding the item's properties. Use the collection's Add control to append
-an entry. The editor derives them from the collection's configuration
+Ordered collection members inside widgets are individually selectable in
+Layout, including bookmark groups and links, feeds, monitored sites, search
+shortcuts, and Custom API subrequests. Select a member to view only its
+properties in Settings. Use Layout to add an entry, remove it, or move it
+up or down within the existing collection. The editor derives them from the collection's configuration
 type and the verified item range. Structured lists offer generated creation
 forms on eligible destinations. The forms use the same reflected scalar fields,
 choices and required-field metadata as editing, including typed nested mappings

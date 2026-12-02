@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, localIconPreview, reviewScalar, settingsCollections, settingsGroups, stagedFormLabel, structuralPresentation } from '../../internal/glance/static/js/config-inspector-editor.js';
+import { columnLayoutLabel, collectionActionLabel, collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, isStructuralField, localIconPreview, reviewScalar, settingsCollections, settingsGroups, stagedFormLabel, structuralPresentation } from '../../internal/glance/static/js/config-inspector-editor.js';
 
 test('structural titles share display metadata without modifying authoritative labels', () => {
     const column = { kind: 'section', label: 'Column 3 · medium' };
@@ -34,9 +34,14 @@ test('icon previews can use same-origin assets and Unicode without loading remot
     }
 });
 
+test('initial dashboard column layouts have readable ordered labels', () => {
+    assert.equal(columnLayoutLabel('full'), 'Full');
+    assert.equal(columnLayoutLabel('small,full,small'), 'Small / Full / Small');
+});
+
 test('staged forms describe the requested operation without calling every change creation', () => {
     for (const [property, label] of Object.entries({
-        'rename-page': 'Stage rename', 'rename-dashboard': 'Stage rename',
+        'create-dashboard': 'Stage creation', 'rename-page': 'Stage rename', 'rename-dashboard': 'Stage rename',
         'change-page-route': 'Stage route change', 'add-page-include': 'Stage include',
         'retarget-page-include': 'Stage target change', 'replace-provider-profile': 'Stage replacement',
         'create-page-include': 'Stage creation', 'append-widget': 'Stage creation',
@@ -561,6 +566,27 @@ test('a lost apply response polls the same transaction and reselects only the ac
     assert.equal(find('check').hidden, true);
 });
 
+test('accepted scalar collection updates request coordinate-based selection recovery', async t => {
+    const title = { ...nestedField, property: 'groups[1].links[1].title', kind: 'display-title',
+        state: 'configured', value: 'Original', handle: 'collection-title' };
+    const { editor, find, input, reloads } = component(t, [
+        () => capability('snapshot', [title]),
+        (url, request) => {
+            assert.equal(url, '/editor/transactions');
+            assert.deepEqual(JSON.parse(request.body).operations, [{ handle: title.handle, value: 'Renamed' }]);
+            return new Response(JSON.stringify({ outcome: 'activated', revision: 'accepted' }));
+        },
+    ]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const control = input('page.0.1.1.2', title.property);
+    control.value = 'Renamed';
+    control.dispatch('change');
+    await find('apply').dispatch('click');
+    await find('review-submit').dispatch('click');
+    assert.deepEqual(reloads, [{ preserveRevision: 'accepted', preserveCollectionCoordinates: true,
+        message: 'Changes applied.' }]);
+});
+
 test('review requires confirmation before sending a change to a shared definition', async t => {
     let requests = 0;
     const { editor, find, input } = component(t, [
@@ -887,4 +913,31 @@ test('review names both sources and submits their changes in one transaction', a
     assert.equal(find('review-summary').textContent, '2 changes in 2 configuration files');
     await find('review-submit').dispatch('click');
     assert.deepEqual(reloads, [{ preserveRevision: 'accepted', message: 'Changes applied.' }]);
+});
+
+
+test('indexed scalar collection members retain their individual fields and actions', () => {
+    const fields = [
+        {property: 'timezones[0]', value: 'UTC'},
+        {property: 'timezones[0].remove-item', kind: 'action'},
+        {property: 'timezones[1]', value: 'Europe/London'},
+    ];
+    const model = settingsCollections(fields);
+    assert.equal(model.fields.length, 0);
+    const collection = model.collections.get('timezones');
+    assert.deepEqual(collection.items.get(0).fields, fields.slice(0, 2));
+    assert.deepEqual(collection.items.get(1).fields, fields.slice(2));
+});
+
+test('collection management names use the selected collection, not the property suffix', () => {
+    assert.equal(collectionActionLabel({ property: 'groups[0].links.append-collection' }, 'Links'), 'Add link');
+    assert.equal(collectionActionLabel({ property: 'shortcuts.append-collection' }, 'Shortcuts'), 'Add shortcut');
+    assert.equal(collectionActionLabel({ property: 'sites.reset-collection' }, 'Sites'), 'Reset sites');
+    assert.equal(collectionActionLabel({ property: 'title' }, 'Links'), undefined);
+});
+
+test('provider lifecycle selections are structural while scalar provider settings remain properties', () => {
+    assert.equal(isStructuralField({kind: 'profile-choice', property: 'append-provider-profile'}), true);
+    assert.equal(isStructuralField({kind: 'profile-choice', property: 'replace-provider-profile'}), true);
+    assert.equal(isStructuralField({kind: 'text', property: 'provider-url'}), false);
 });

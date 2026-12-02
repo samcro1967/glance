@@ -162,11 +162,14 @@ async function inspect(browser, viewport, light, output) {
         await page.getByLabel('Configuration', { exact: true }).selectOption('global');
         await tree.getByRole('treeitem', { name: 'Files & includes', exact: true }).click();
         const settings = page.locator('[data-inspector-properties]');
-        assert.match(await settings.innerText(), /config-inspector\.yml/);
-        assert.doesNotMatch(await settings.innerText(), /(?:^|\s)\/[^\s]/);
-        assert.equal(await settings.getByText('Add existing page file', { exact: true }).count(), 0);
-        await settings.getByText('All include relationships', { exact: true }).click();
-        assert.match(await settings.innerText(), /Included by/);
+        if (mobile) await page.getByRole('button', { name: 'Layout', exact: true }).tap();
+        const files = layout.locator('.inspector-file-browser');
+        assert.match(await files.innerText(), /config-inspector\.yml/);
+        assert.doesNotMatch(await files.innerText(), /(?:^|\s)\/[^\s]/);
+        assert.equal(await files.getByText('Add existing page file', { exact: true }).count(), 0);
+        assert.equal(await settings.locator('.inspector-file-browser').count(), 0);
+        await files.getByText('All include relationships', { exact: true }).click();
+        assert.match(await files.innerText(), /Included by/);
         for (const [name, content] of [
             ['Configuration diagnostics', /No configuration diagnostics\./],
             ['Widget types and properties', /Widget type/],

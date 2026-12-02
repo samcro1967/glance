@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"strings"
 	"time"
 )
+
+var astronomySectionNames = []string{"sun", "moon", "planets", "stars", "events"}
 
 var astronomyWidgetTemplate = mustParseTemplate("astronomy.html", "widget-base.html")
 var astronomyWidgetExpandedTemplate = mustParseTemplate("astronomy-expanded.html")
@@ -74,7 +77,7 @@ func (widget *astronomyWidget) initialize() error {
 		case "events":
 			widget.ShowEvents = true
 		default:
-			return fmt.Errorf("unknown astronomy section %q; valid sections are sun, moon, planets, stars, events", section)
+			return fmt.Errorf("unknown astronomy section %q; valid sections are %s", section, strings.Join(astronomySectionNames, ", "))
 		}
 	}
 

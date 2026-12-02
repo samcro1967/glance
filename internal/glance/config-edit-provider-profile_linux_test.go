@@ -239,8 +239,13 @@ func TestConfigEditProviderPolicyBlocksIndirectChanges(t *testing.T) {
 		{configEditSelector{page: 1, region: "head-widgets", widgets: []int{0}, structure: configEditRemoveItem,
 			collection: true, parts: []configEditStep{{key: "watches"}, {index: 0}}}, true},
 	} {
-		if _, err := buildConfigEditCandidate(document, []configEditOperation{operation}); !errors.Is(err, errConfigEditSource) {
-			t.Fatalf("protected definition was mutable through %s: %v", operation.selector.structure, err)
+		_, err := buildConfigEditCandidate(document, []configEditOperation{operation})
+		expected := errConfigEditSource
+		if operation.selector.structure == configEditCopyPage {
+			expected = errConfigEditOperations
+		}
+		if !errors.Is(err, expected) {
+			t.Fatalf("protected or retired operation %s returned %v", operation.selector.structure, err)
 		}
 	}
 }

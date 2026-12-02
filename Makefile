@@ -6,7 +6,7 @@ export GH_PAGER := cat
 export GIT_EDITOR := true
 export GIT_MERGE_AUTOEDIT := no
 
-.PHONY: parked export help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
+.PHONY: parked export export-dirty help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
 
 COUNT ?= 10
 FUZZTIME ?= 30s
@@ -109,6 +109,7 @@ help:
 	@echo "                                Complete guarded non-runtime workflow; no release or deployment"
 	@echo "  make workflow-status          Show repository, release, CI, image, and deployment state"
 	@echo "  make export [EXPORT_FILE=path] Export clean committed HEAD as a source ZIP"
+	@echo "  make export-dirty [EXPORT_FILE=path] Export current working tree as a source ZIP"
 	@echo
 	@echo "NORMAL ORDER:"
 	@echo "  1. make branch NEW_BRANCH=feature/name"
@@ -385,7 +386,7 @@ fmt-check:
 		git ls-files --others --exclude-standard -- '*.go')"; \
 	files="$$(printf '%s\n' "$$files" | sort -u | sed '/^$$/d')"; \
 	if [ -n "$$files" ]; then \
-		unformatted="$$(printf '%s\n' "$$files" | xargs gofmt -l)"; \
+		unformatted="$$(printf '%s\n' "$$files" | while IFS= read -r file; do if [ -f "$$file" ]; then gofmt -l "$$file" || exit 1; fi; done)"; \
 		if [ -n "$$unformatted" ]; then \
 			echo "The following changed Go files require gofmt:"; \
 			printf '%s\n' "$$unformatted"; \
@@ -482,6 +483,15 @@ export:
 	if [ -e "$$file" ]; then echo "Refusing to overwrite existing archive: $$file"; exit 1; fi; \
 	git archive --format=zip --prefix="$$name/" --output="$$file" HEAD; \
 	echo "Exported HEAD $$sha to $$file"
+
+export-dirty:
+	@set -euo pipefail; \
+	sha=$$(git rev-parse --short HEAD); \
+	stamp=$$(date +%Y%m%d-%H%M%S); \
+	name=glance-source-$$sha-dirty-$$stamp; \
+	file="$(EXPORT_FILE)"; \
+	if [ -z "$$file" ]; then file="$$name.zip"; fi; \
+	python3 scripts/export-dirty.py "$$file" "$$name"
 
 status:
 	@echo "=== BRANCH ==="
@@ -3140,9 +3150,12 @@ config-editor-gallery:
 config-editor-ux-check:
 	@bash testdata/visual/run.sh config-editor-ux
 
-.PHONY: config-editor-refinement-check
+.PHONY: config-editor-refinement-check config-editor-final-check
 config-editor-refinement-check:
 	@bash testdata/visual/run.sh config-editor-refinement
+
+config-editor-final-check:
+	@bash testdata/visual/run.sh config-editor-final
 
 config-editor-docker-check:
 	@bash testdata/visual/config-editor-docker.sh

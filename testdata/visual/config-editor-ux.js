@@ -97,8 +97,6 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
                         fields: samples('#inspector-tree-search, #inspector-property-search, #inspector-widget-search, #inspector-include-name',
                             controls.filter(key => key !== 'paddingLeft').concat('backgroundColor')),
                         searchPadding: samples('#inspector-tree-search, #inspector-property-search', ['paddingInlineStart']),
-                        rows: samples('button.inspector-context-trigger',
-                            controls.concat('backgroundColor', 'minWidth')),
                         surfaces,
                         headings: samples('.inspector-panel-title', ['fontSize', 'fontWeight', 'color', 'paddingTop', 'paddingLeft']),
                         touch: Number.parseFloat(getComputedStyle(document.querySelector('[data-inspector-refresh]')).minHeight),
@@ -158,7 +156,11 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             assert.equal(await longCard.getAttribute('title'), baseline ? null : longTitle);
             if (!baseline) {
                 assert.equal(await longCard.locator('.inspector-card-title').evaluate(element =>
-                    getComputedStyle(element).whiteSpace), previous ? 'nowrap' : 'normal');
+                    getComputedStyle(element).whiteSpace), 'nowrap');
+                if (!previous) {
+                    assert.equal(await longCard.locator('.inspector-card-title').evaluate(element =>
+                        getComputedStyle(element).textOverflow), 'ellipsis');
+                }
                 if (!previous) {
                     const contrast = await longCard.locator('small').evaluate(label => {
                         const card = label.closest('button');
@@ -181,12 +183,16 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
                 }
                 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
                 if (!previous && width >= 1100) {
-                    const treeTitle = page.getByRole('treeitem', { name: longTitle + ', clock', exact: true }).locator('.inspector-tree-text');
+                    const treeTitle = page.getByRole('treeitem', { name: longTitle + ', clock', exact: true }).locator('.inspector-tree-text').first();
                     const titleWidth = (await treeTitle.boundingBox()).width;
                     assert.ok(titleWidth >= 96, 'Nested title has only ' + titleWidth + ' px to wrap by words');
                 }
                 if (width < 740) assert.equal(await layout.locator('.inspector-columns').evaluate(element =>
                     getComputedStyle(element).flexDirection), 'column');
+            }
+            if (!baseline && !previous) {
+                assert.equal(await layout.locator('.inspector-layout-row > .inspector-context-trigger').count(), 0, 'Ordinary rows use the selected-item toolbar');
+                assert.equal(await page.locator('[data-inspector-outline] .inspector-tree-row[data-tree-container]').evaluateAll(rows => rows.every(row => getComputedStyle(row, '::before').content === 'none')), true, 'Structure must not repeat Layout container surfaces');
             }
             await capture('nested');
             const layoutMetrics = await layout.evaluate(pane => ({ height: pane.scrollHeight,
@@ -265,23 +271,24 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             assert.equal(await settingsDivider.getAttribute('aria-valuenow'), '250');
             await structureToggle.click();
             assert.equal((await structurePanel.boundingBox()).width, sizedStructure);
-            const groupRow = layout.getByRole('button', { name: 'Recipes and routines, group', exact: true }).locator('..');
-            await groupRow.getByRole('button', { name: 'Actions for Recipes and routines', exact: true }).click();
-            await page.getByRole('group', { name: 'Recipes and routines', exact: true }).getByRole('button', { name: 'Add member', exact: true }).click();
+            const groupCard = layout.getByRole('button', { name: 'Recipes and routines, group', exact: true });
+            const management = page.locator('[data-layout-management]');
+            await groupCard.click();
+            await management.getByRole('button', { name: 'Add member', exact: true }).click();
             await page.getByRole('dialog', { name: 'Widget library', exact: true }).getByRole('button', { name: 'Cancel' }).click();
             assert.equal(await fs.readFile(fixture, 'utf8'), original);
             await propertiesToggle.click();
             assert.equal(await settingsPanel.isVisible(), false);
-            await groupRow.getByRole('button', { name: 'Recipes and routines, group', exact: true }).click();
+            await groupCard.click();
             assert.equal(await settingsPanel.isVisible(), false);
             await propertiesToggle.click();
             assert.equal(await settingsPanel.isVisible(), true);
             assert.equal(await page.locator('#inspector-selection').textContent(), 'Recipes and routines');
-            for (const [label, id] of [['Recipes and routines', 'group-menu'], ['Column 1 · medium', 'column-menu']]) {
-                await layout.getByRole('button', { name: 'Actions for ' + label, exact: true }).click();
-                const menu = page.getByRole('group', { name: label, exact: true });
+            for (const [label, id] of [['Recipes and routines, group', 'group-menu'],
+                ['Column 1 · medium', 'column-menu']]) {
+                await layout.getByRole('button', { name: label, exact: true }).click();
+                await management.waitFor();
                 await capture(id);
-                await page.keyboard.press('Escape');
             }
             const focusColumn = page.getByRole('button', { name: 'Focus Column 1 · medium', exact: true });
             await focusColumn.click();
@@ -305,36 +312,37 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             assert.ok(splitMembers[0].x < splitMembers[1].x && splitMembers[0].y === splitMembers[1].y);
             await capture('split-members');
             await selectItem(page, 'Afternoon clock, clock', ['Hearth review', 'Column 1 · medium']);
-            await layout.getByRole('button', { name: 'Actions for Afternoon clock', exact: true }).click();
-            const actionMenu = page.getByRole('group', { name: 'Afternoon clock', exact: true });
-            await actionMenu.getByRole('button', { name: 'Add widget after', exact: true }).waitFor();
-            assert.equal(await actionMenu.getByRole('button', { name: 'Add to Timezones', exact: true }).count(), 0);
+            await layout.getByRole('button', { name: 'Afternoon clock, clock', exact: true }).click();
+            await management.getByRole('button', { name: 'Add widget after', exact: true }).waitFor();
+            assert.equal(await management.getByRole('button', { name: 'Add to Timezones', exact: true }).count(), 0);
             await capture('widget-menu');
-            await page.keyboard.press('Escape');
             await focusColumn.click();
             assert.equal(await settings.getByRole('combobox', { name: 'Group consecutive widgets', exact: true }).count(), 0);
-            const pickerStarted = performance.now();
-            await settings.getByRole('button', { name: 'Move consecutive widgets', exact: true }).click();
-            const picker = page.getByRole('dialog');
-            await picker.getByRole('searchbox').fill('Column 3');
-            samples.pickerMs = Math.round(performance.now() - pickerStarted);
-            await capture('move-picker');
-            await picker.getByRole('button', { name: '2 widgets · Column 3', exact: true }).click();
+            // Retired cross-container transfers must never reappear in either pane.
+            for (const removed of ['Move consecutive widgets', 'Move widget to',
+                'Duplicate widget', 'Duplicate widget to']) {
+                assert.equal(await settings.getByRole('button', { name: removed, exact: true }).count(), 0);
+                assert.equal(await management.getByRole('button', { name: removed, exact: true }).count(), 0);
+            }
+            await layout.getByRole('button', { name: 'Afternoon clock, clock', exact: true }).click();
             const draftStarted = performance.now();
-            await picker.getByRole('button', { name: 'Stage move', exact: true }).click();
+            await management.getByRole('button', { name: 'Add widget after', exact: true }).click();
+            const library = page.getByRole('dialog', { name: 'Widget library' });
+            await library.getByRole('button', { name: 'Clock', exact: true }).click();
+            await library.getByRole('button', { name: 'Stage creation', exact: true }).click();
             await layout.locator('[data-draft-widget]').first().waitFor();
-            assert.equal(await layout.locator('.inspector-columns > [data-width]').count(), 3);
             samples.draftMs = Math.round(performance.now() - draftStarted);
-            await capture('move-draft');
+            await capture('add-after-draft');
             await page.getByRole('button', { name: 'Undo', exact: true }).click();
             assert.equal(await layout.locator('[data-draft-widget]').count(), 0);
             await page.getByRole('button', { name: 'Redo', exact: true }).click();
             await layout.locator('[data-draft-widget]').first().waitFor();
             await capture('redo');
             assert.equal(await fs.readFile(fixture, 'utf8'), original);
-            await apply();
-            assert.match(await fs.readFile(fixture, 'utf8'), /size: medium\n      widgets:\s*\n        - type: clock\n          title: Afternoon clock\n        - type: clock\n          title: Evening clock\n  bottom-widgets:/);
-            assert.equal(await fs.readFile(sharedPath, 'utf8'), shared);
+            await page.getByRole('button', { name: 'Discard', exact: true }).click();
+            await page.getByRole('dialog', { name: 'Discard draft?' })
+                .getByRole('button', { name: 'Discard draft', exact: true }).click();
+            assert.equal(await fs.readFile(fixture, 'utf8'), original);
             // Ungrouping remains available independently of the retired bulk grouping action.
             const moved = await fs.readFile(fixture, 'utf8');
             const wrapper = '        - type: group\n          title: Household links and quiet evening tools\n          widgets:\n';
@@ -342,7 +350,7 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
             const ungrouped = moved.replace(wrapper + children, children.replace(/^ {4}/gm, ''));
             assert.notEqual(ungrouped, moved);
             await selectItem(page, 'Household links and quiet evening tools, group', ['Hearth review', 'Column 2 · medium']);
-            await settings.getByRole('button', { name: 'Ungroup', exact: true }).click();
+            await management.getByRole('button', { name: 'Ungroup', exact: true }).click();
             await capture('ungroup-draft');
             await apply();
             assert.equal(await fs.readFile(fixture, 'utf8'), ungrouped);
@@ -353,7 +361,7 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, sc
         }
     }
     console.log('Hearth layout qualified at twelve viewport/theme combinations.' +
-        (baseline || previous ? '' : ' Reversible previews, ungrouping and atomic range movement preserved source bytes.'));
+        (baseline || previous ? '' : ' Reversible previews and ungrouping preserved source bytes.'));
 }
 
 module.exports = { run };

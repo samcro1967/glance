@@ -87,7 +87,6 @@ func TestConfigEditWidgetStructurePreservesSource(t *testing.T) {
 	}
 	for _, tc := range []struct{ action, want string }{
 		{configEditMoveDown, second + first},
-		{configEditDuplicate, first + first + second},
 		{configEditRemove, second},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
@@ -160,61 +159,6 @@ func TestConfigEditInheritedOverrideAndResetOnSharedPage(t *testing.T) {
 	}
 }
 
-func TestConfigEditMoveWidgetAcrossColumns(t *testing.T) {
-	dir := t.TempDir()
-	requireEditRoot(t, dir)
-	root := writeEditSourceFixture(t, dir, "glance.yml", "pages:\n  $include: pages.yml\n")
-	start := "- name: Home\r\n  columns:\r\n"
-	left := "    - size: small\r\n      widgets:\r\n"
-	right := "    - size: full\r\n      widgets:\r\n"
-	clock := "        - type: clock\r\n          title: Left # stays with the clock\r\n"
-	other := "        - type: analog-clock\r\n"
-	target := "        - type: clock\r\n          title: Right\r\n"
-	for _, tc := range []struct {
-		name, source, want, destination string
-		column                          int
-	}{
-		{"forward", start + left + clock + other + right + target, start + left + other + right + target + clock, "Column 2", 0},
-		{"backward", start + left + target + right + clock + other, start + left + target + clock + right + other, "Column 1", 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := writeEditSourceFixture(t, dir, "pages.yml", tc.source)
-			document, err := readConfigEditDocument(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			selector := configEditSelector{region: "widgets", widgets: []int{0}, column: tc.column, structure: configEditMoveColumn}
-			candidate, err := buildConfigEditCandidate(document, []configEditOperation{{selector, tc.destination}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if candidate.target.path != path || string(candidate.post) != tc.want {
-				t.Fatal("move did not preserve the exact included YAML outside the moved widget")
-			}
-		})
-	}
-	writeEditSourceFixture(t, dir, "pages.yml", start+left+clock+other+right+"        $include: widgets.yml\r\n")
-	writeEditSourceFixture(t, dir, "widgets.yml", "- type: clock\r\n")
-	document, err := readConfigEditDocument(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	move := configEditSelector{region: "widgets", widgets: []int{0}, structure: configEditMoveColumn}
-	batch, err := buildConfigEditCandidate(document, []configEditOperation{{move, "Column 2"}})
-	if err != nil || len(batch.changes) != 2 {
-		t.Fatalf("cross-file move returned %v", err)
-	}
-	for _, change := range batch.changes {
-		want := start + left + other + right + "        $include: widgets.yml\r\n"
-		if strings.HasSuffix(change.source.path, "/widgets.yml") {
-			want = "- type: clock\r\n- type: clock\r\n  title: Left # stays with the clock\r\n"
-		}
-		if string(change.post) != want {
-			t.Fatal("cross-file movement did not preserve source bytes")
-		}
-	}
-}
-
 func TestConfigEditOrdinaryWidgetCollections(t *testing.T) {
 	dir := t.TempDir()
 	requireEditRoot(t, dir)
@@ -242,7 +186,6 @@ func TestConfigEditOrdinaryWidgetCollections(t *testing.T) {
 		value         any
 	}{
 		{"timezones[1].move-down", clock + second + first + lobsters, true},
-		{"timezones[1].duplicate-item", clock + first + first + second + lobsters, true},
 		{"timezones[1].remove-item", clock + second + lobsters, true},
 		{"tags[1].add-item-after", clock + first + second + "- type: lobsters\n  tags:\n    - go # keep\n    - \"rust\"\n    - python\n", "rust"},
 	} {
@@ -280,8 +223,8 @@ func TestConfigEditReordersBookmarksWithoutExposingTheirURLs(t *testing.T) {
 		t.Fatalf("bookmark reorder did not preserve opaque values and comments: %v", err)
 	}
 	selector.structure = configEditDuplicateItem
-	if _, err := buildConfigEditCandidate(document, []configEditOperation{{selector, true}}); !errors.Is(err, errConfigEditSource) {
-		t.Fatalf("duplicate of a protected property returned %v", err)
+	if _, err := buildConfigEditCandidate(document, []configEditOperation{{selector, true}}); !errors.Is(err, errConfigEditOperations) {
+		t.Fatalf("retired duplication returned %v", err)
 	}
 }
 
@@ -379,7 +322,7 @@ func TestConfigEditPageColumnAndMembershipSingleFile(t *testing.T) {
 			"pages:\n  - name: Home\n    columns:\n      - size: small\n      - size: full # preserve\n" + end},
 		{configEditSelector{structure: configEditInsertColumnAfter, scope: configEditorColumnScope}, "small",
 			prefix + "      - size: small\n" + end},
-		{addDashboard, "Operations", config + "  \"Operations\":\n    - \"home\"\n"},
+		{addDashboard, []any{"item", "name", "Operations", "initial-page", "existing", "page", "0"}, config + "  \"Operations\":\n    - \"home\"\n"},
 	} {
 		t.Run(scenario.selector.structure, func(t *testing.T) {
 			root := writeEditSourceFixture(t, dir, "glance.yml", config)
@@ -436,18 +379,7 @@ func TestConfigEditPageColumnAndMembershipSingleFile(t *testing.T) {
 	if err != nil || string(candidate.post) != want {
 		t.Fatalf("creating a page alongside an included widget list changed unrelated YAML: %v", err)
 	}
-	populated := prefix + "        widgets:\n          - type: clock\n"
-	root = writeEditSourceFixture(t, dir, "glance.yml", populated)
-	document, err = readConfigEditDocument(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	copyPage := configEditSelector{structure: configEditCopyPage}
-	candidate, err = buildConfigEditCandidate(document, []configEditOperation{{copyPage, "Copy"}})
-	want = populated + strings.Replace(populated[len("pages:\n"):], "name: Home", "name: \"Copy\"", 1)
-	if err != nil || string(candidate.post) != want {
-		t.Fatalf("duplicating a source-owned populated page changed unrelated YAML: %v", err)
-	}
+
 }
 
 func TestConfigEditDashboardManagementAndPageRename(t *testing.T) {
@@ -513,6 +445,57 @@ func TestConfigEditDashboardManagementAndPageRename(t *testing.T) {
 		if _, err := planConfigEditDashboard(document, compiled.config, tree, selector, nil); !errors.Is(err, errConfigEditOperations) {
 			t.Fatalf("management operation %s on a guest-granted dashboard returned %v", action, err)
 		}
+	}
+}
+
+func TestConfigEditDashboardMovementPreservesMembershipComments(t *testing.T) {
+	dir := t.TempDir()
+	requireEditRoot(t, dir)
+	prefix := "pages:\n  - name: Home\n    columns:\n      - size: full\n  - name: News\n    columns:\n      - size: full\ndashboards:\n"
+	defaultBlock := "  Default:\n    - home\n"
+	testBlock := "  \"Test\":\n    - \"home\"\n"
+	adminBlock := "  Admin:\n    - news\n    # - reddit\n    - home # keep\n"
+	original := prefix + defaultBlock + testBlock + "\n" + adminBlock
+	swapped := prefix + defaultBlock + adminBlock + "\n" + testBlock
+	for _, action := range []struct {
+		name, dashboard, direction, reverse, before, after string
+	}{
+		{"Test down", "Test", configEditDashboardDown, configEditDashboardUp, original, swapped},
+		{"Admin up", "Admin", configEditDashboardUp, configEditDashboardDown, original, swapped},
+		{"Test up", "Test", configEditDashboardUp, configEditDashboardDown, original, prefix + testBlock + defaultBlock + "\n" + adminBlock},
+		{"Default down", "Default", configEditDashboardDown, configEditDashboardUp, original, prefix + testBlock + defaultBlock + "\n" + adminBlock},
+	} {
+		t.Run(action.name, func(t *testing.T) {
+			root := writeEditSourceFixture(t, dir, "glance.yml", action.before)
+			apply := func(direction, want string) {
+				t.Helper()
+				document, err := readConfigEditDocument(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				selector := configEditSelector{scope: configEditDashboardScope, dashboard: action.dashboard, structure: direction}
+				candidate, err := buildConfigEditCandidate(document, []configEditOperation{{selector, true}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(candidate.post) != want {
+					t.Fatalf("dashboard move changed unrelated bytes: %q", candidate.post)
+				}
+				writeEditSourceFixture(t, dir, "glance.yml", string(candidate.post))
+			}
+			apply(action.direction, action.after)
+			apply(action.reverse, action.before)
+		})
+	}
+	// Comments at the mapping boundary have ambiguous ownership and must not
+	// become movable just because comments inside a membership are supported.
+	root := writeEditSourceFixture(t, dir, "glance.yml", prefix+defaultBlock+testBlock+"  # dashboard boundary\n"+adminBlock)
+	document, err := readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildConfigEditCandidate(document, []configEditOperation{{configEditSelector{scope: configEditDashboardScope, dashboard: "Test", structure: configEditDashboardDown}, true}}); !errors.Is(err, errConfigEditSource) {
+		t.Fatalf("ambiguous boundary movement returned %v", err)
 	}
 }
 

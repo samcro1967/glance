@@ -23,6 +23,7 @@ const (
 	configEditAddNamedEntry    = "add-named-entry"
 	configEditRemoveNamedEntry = "remove-named-entry"
 	configEditRemovePageTheme  = "remove-page-theme"
+	configEditMoveWidgetRange  = "move-widgets-to"
 	configEditMoveColumn       = "move-to-column"
 	configEditDuplicateTo      = "duplicate-widget-to"
 	configEditRemoveItem       = "remove-item"
@@ -31,6 +32,17 @@ const (
 	configEditPageUp           = "move-page-up"
 	configEditPageDown         = "move-page-down"
 )
+
+// Retired structural operations are rejected even when supplied through an
+// obsolete or forged handle. Retained same-container reordering is unaffected.
+func configEditRetiredStructure(action string) bool {
+	switch action {
+	case configEditDuplicate, configEditDuplicateItem, configEditCopyPage,
+		configEditMoveColumn, configEditDuplicateTo, configEditMoveWidgetRange:
+		return true
+	}
+	return false
+}
 
 type configEditSequencePlan struct {
 	token                 configEditToken
@@ -165,6 +177,9 @@ func (d *configEditDocument) scalarCollectionEntry(node *yaml.Node, item reflect
 }
 
 func planConfigEditSequence(document *configEditDocument, config *config, before *yaml.Node, selector configEditSelector, value any) (configEditSequencePlan, error) {
+	if configEditRetiredStructure(selector.structure) {
+		return configEditSequencePlan{}, errConfigEditOperations
+	}
 	if selector.structure == configEditRemovePageTheme {
 		if selector.page < 0 || selector.page >= len(config.Pages) || value != nil && value != true {
 			return configEditSequencePlan{}, errConfigEditOperations
@@ -176,7 +191,7 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 		return document.planConfigEditNamedSettingsRemoval(before, path, len(path))
 	}
 	if selector.region != "" && !configEditProviderProfileAction(selector.structure) &&
-		!configEditWidgetTransferAction(selector.structure) && !configEditMountpointAction(selector.structure) {
+		!configEditMountpointAction(selector.structure) {
 		_, item, _ := selector.widgetLocation(config)
 		reorder := len(selector.parts) == 0 && !selector.collection &&
 			(selector.structure == configEditMoveUp || selector.structure == configEditMoveDown)
@@ -208,21 +223,7 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 	if configEditProviderProfileAction(selector.structure) {
 		return planConfigEditProviderProfile(document, config, before, selector, value)
 	}
-	if configEditWidgetTransferAction(selector.structure) {
-		label, ok := value.(string)
-		if ok && (selector.widgetTransferOptions == nil || slices.Contains(selector.widgetTransferOptions, label)) {
-			count, targetName, beginning, valid := configEditWidgetRangeChoice(selector.structure, label)
-			if !valid {
-				return configEditSequencePlan{}, errConfigEditOperations
-			}
-			for _, target := range configEditScopedWidgetTransferTargets(config, selector.page) {
-				if target.label == targetName {
-					return planConfigEditWidgetRangeTransfer(document, config, before, selector, target, count, beginning)
-				}
-			}
-		}
-		return configEditSequencePlan{}, errConfigEditOperations
-	}
+
 	if !selector.collection && (selector.structure == configEditMoveUp || selector.structure == configEditMoveDown) {
 		if selector.scope == configEditorFooterScope {
 			return planConfigEditFooterOrder(document, config, before, selector, value)
@@ -319,7 +320,7 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 					document.removalLiteral(node, true, configEditAllRemovalKeys, false, 0)
 			}
 		}
-		if (selector.structure == configEditRemove || selector.structure == configEditDuplicate) && !selector.collection {
+		if selector.structure == configEditRemove && !selector.collection {
 			original := entryFor
 			entryFor = func(node *yaml.Node) (configEditToken, bool) {
 				if token, ok := original(node); ok {
@@ -442,35 +443,6 @@ func planConfigEditSequence(document *configEditDocument, config *config, before
 				return configEditSequencePlan{}, errConfigEditOperations
 			}
 			plan.items = slices.Insert(plan.items, tail+1, node.Content[0])
-		}
-	case configEditDuplicate, configEditDuplicateItem:
-		if selector.structure == configEditDuplicate && selector.scope == configEditorFooterScope {
-			_, items := selector.widgetRegion(config)
-			position := configEditFooterPosition(config, items)
-			if position == "" {
-				return configEditSequencePlan{}, errConfigEditOperations
-			}
-			_, rawPosition := configEditMappingValue(raw.Content[tail], "position")
-			token, err := document.token(rawPosition)
-			if err != nil || token.occurrence != entry.occurrence || token.start < entry.start || token.end > entry.end ||
-				rawPosition.Style != 0 || rawPosition.ShortTag() != "!!int" {
-				return configEditSequencePlan{}, errConfigEditSource
-			}
-			block := append(bytes.Clone(source[entry.start:token.start]), position...)
-			block = append(block, source[token.end:entry.end]...)
-			var errAppend error
-			plan, errAppend = appendConfigEditSequenceEntry(entry, expanded, block)
-			if errAppend == nil {
-				last := len(plan.items) - 1
-				plan.items = slices.Insert(plan.items[:last], tail+1, plan.items[last])
-			}
-			return plan, errAppend
-		}
-		plan.post = source[entry.start:entry.end]
-		plan.token.start = entry.end
-		if value != nil {
-			plan.items = append(plan.items, nil)
-			copy(plan.items[tail+1:], plan.items[tail:])
 		}
 
 	default:
@@ -719,6 +691,9 @@ func configEditCreationIncludeValue(value any) (filename string, creation any, e
 
 func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *frozenConfigEditInputs, baseline *compiledConfigEdit, before *yaml.Node, operation configEditOperation) (*configEditCandidate, error) {
 	selector := operation.selector
+	if configEditRetiredStructure(selector.structure) {
+		return nil, errConfigEditOperations
+	}
 	filename, value, err := configEditCreationIncludeValue(operation.value)
 	if err != nil || filename != "" && !configEditCreationIncludeAction(selector.structure) {
 		return nil, errConfigEditOperations
@@ -726,7 +701,7 @@ func buildConfigEditSequenceCandidate(document *configEditDocument, inputs *froz
 	operation.value = value
 	if operation.value == nil || !configEditLayoutAction(selector.structure) && selector.structure != configEditAdd && selector.structure != configEditAppendWidget &&
 		selector.structure != configEditAddItem && selector.structure != configEditAppendCollection && selector.structure != configEditAddNamedEntry &&
-		!configEditProviderProfileAction(selector.structure) && !configEditWidgetTransferAction(selector.structure) &&
+		!configEditProviderProfileAction(selector.structure) &&
 		!configEditMountpointAction(selector.structure) && operation.value != true {
 		return nil, errConfigEditOperations
 	}

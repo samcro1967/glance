@@ -220,7 +220,7 @@ async function runBatch({ browser, directory, base, workspace, signIn, selectIte
                     }
                     const before = await directItems.count();
                     assert.ok(before > 0, 'Expected a registry anchor');
-                    const profile = properties.getByRole('combobox', { name: profileAction, exact: true });
+                    const profile = page.locator('[data-layout-management]').getByRole('combobox', { name: profileAction, exact: true });
                     if (row.Profile) {
                         assertCredentialsHidden(JSON.stringify(await capability));
                         await profile.selectOption(row.Profile);
@@ -272,13 +272,13 @@ async function runBatch({ browser, directory, base, workspace, signIn, selectIte
                     await added.locator(':scope > .inspector-tree-line .inspector-tree-label').click();
                     const removeLabel = row.Profile ? 'Remove profiled widget' : 'Remove widget';
                     if (captureSettings) {
-                        await properties.getByRole('button', { name: removeLabel, exact: true }).waitFor();
+                        await page.locator('[data-layout-management]').getByRole('button', { name: removeLabel, exact: true }).waitFor();
                         const more = properties.locator('.inspector-more-settings > summary');
                         if (await more.isVisible()) await more.click();
                         assertCredentialsHidden(await properties.innerText());
                         await captureSettings(page, row);
                     }
-                    await properties.getByRole('button', { name: removeLabel, exact: true }).click();
+                    await page.locator('[data-layout-management]').getByRole('button', { name: removeLabel, exact: true }).click();
                     await apply();
                     assert.deepEqual(await snapshotFiles(sourceDir), original, 'Removal did not restore every source byte');
                     report.push({ case: caseName, outcome: row.Profile ? 'profile-created-activated-removed' : 'created-activated-removed' });

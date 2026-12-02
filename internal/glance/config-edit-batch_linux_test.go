@@ -204,13 +204,24 @@ func TestConfigEditImplicitDefaultDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := buildConfigEditCandidate(d, []configEditOperation{{configEditSelector{page: 1, dashboard: "Default", structure: configEditCreateDashboard}, "Operations"}})
+	candidate, err := buildConfigEditCandidate(d, []configEditOperation{{configEditSelector{page: 1, dashboard: "Default", structure: configEditCreateDashboard}, []any{"item", "name", "Operations", "initial-page", "existing", "page", "1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := "dashboards:\n  Default:\n    - \"home\"\n    - \"other-route\"\n  \"Operations\":\n    - \"other-route\"\n" + source
 	if string(candidate.post) != want {
 		t.Fatal("implicit transition changed page bytes or order")
+	}
+	action := configEditSelector{page: 1, dashboard: "Default", structure: configEditCreateDashboard}
+	candidate, err = buildConfigEditCandidate(d, []configEditOperation{{action, dashboardCreationNew("Operations", "New Notes", "medium,full")}})
+	independentPage := "  - name: \"New Notes\"\n    columns:\n      - size: medium\n      - size: full\n"
+	independent := "dashboards:\n  Default:\n    - \"home\"\n    - \"other-route\"\n  \"Operations\":\n    - \"new-notes\"\n" +
+		strings.Replace(source, "  - name: Other", independentPage+"  - name: Other", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(candidate.post) != independent {
+		t.Fatalf("independent page changed implicit Default membership:\n%s", candidate.post)
 	}
 }
 

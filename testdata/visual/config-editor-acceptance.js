@@ -399,9 +399,8 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
         const key = keyOf(field);
         await reveal(key);
         const target = own(key);
-        const menu = target.locator('summary');
-        if (await menu.count()) await menu.click();
-        await control(field, target).click();
+        await target.locator('.inspector-tree-label').click();
+        await control(field, await openManagement(page, 'widget')).click();
         const dialog = page.getByRole('dialog', { name: micro ? 'Micro-widget library' : 'Widget library' });
         await dialog.waitFor({ state: 'visible' });
         await dialog.getByRole('button', { name: 'Clock', exact: true }).waitFor();
@@ -485,7 +484,7 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
     for (const name of ['dashboard', 'page']) {
         report.begin(name + ' management menu');
         const menu = await openManagement(page, name);
-        await menu.getByRole('button', { name: 'Configure ' + name, exact: true }).waitFor();
+        await menu.waitFor();
         const inputs = menu.locator('[data-editor-handle]');
         const actual = await inputs.evaluateAll(items => items.map(item => item.dataset.editorHandle));
         for (const input of await inputs.all()) {
@@ -514,7 +513,7 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
             [/cannot be renamed here/, 'rename restricted by dashboard policy'],
             [/No structural actions/, 'no verified structural actions'],
         ].filter(([pattern]) => guidance.some(line => pattern.test(line))).map(([, reason]) => reason);
-        await menu.locator('summary').click();
+        await page.keyboard.press('Escape');
         report.pass({ mappedActions: actual.length, unavailable });
     }
 
@@ -608,10 +607,7 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
         };
         await selectClock();
         report.begin("New include: open extraction controls");
-        const extract = page.getByRole("button", { name: "Extract to new include", exact: true });
-        if (!await extract.isVisible()) {
-            await page.getByText("Include options", { exact: true }).click();
-        }
+        const extract = (await openManagement(page, "widget")).getByRole("button", { name: "Extract to new include", exact: true });
         await extract.click();
         report.begin("New include: configure extraction");
         const fileDialog = page.getByRole('dialog', { name: 'Extract to new include', exact: true });
@@ -640,10 +636,7 @@ async function acceptance({ chromium, signIn, openManagement, submitReview }, re
             microItems(newsBar().bar).some(item => item.label === title), 'Extraction changed unrelated bytes or lost the runtime item.');
         await selectClock();
         report.begin("New include: open detachment controls");
-        const inline = page.getByRole("button", { name: "Inline and keep include file", exact: true });
-        if (!await inline.isVisible()) {
-            await page.getByText("Include options", { exact: true }).click();
-        }
+        const inline = (await openManagement(page, "widget")).getByRole("button", { name: "Inline and keep include file", exact: true });
         await inline.click();
         report.begin("New include: Apply detachment");
         await apply(state.revision);

@@ -7,7 +7,7 @@ MODE="${1:-qa}"
 shift || true
 
 case "$MODE" in
-    config-editor|config-editor-gallery|config-editor-registry|config-editor-ux|config-editor-refinement)
+    config-editor|config-editor-gallery|config-editor-registry|config-editor-ux|config-editor-refinement|config-editor-final)
         RUNNER="testdata/visual/config-editor-browser.js"
         RUNNER_ARGS=()
         ACTIVITY="Configuration editor browser check"
@@ -54,7 +54,7 @@ case "$MODE" in
         ;;
     *)
         echo "ERROR: unknown visual runner mode: $MODE" >&2
-        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-gallery, config-editor-registry, config-editor-ux, config-editor-refinement, qa, docs, or all" >&2
+        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-gallery, config-editor-registry, config-editor-ux, config-editor-refinement, config-editor-final, qa, docs, or all" >&2
         exit 2
         ;;
 esac
@@ -139,7 +139,7 @@ elif [[ "$MODE" == config-editor* ]]; then
             make test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditor(RegistryCreation|ProviderProfileRegistry)Audit$'
         node testdata/visual/config-editor-registry.js "$fixture_dir"
         RUNNER_ARGS+=(--registry)
-    elif [ "$MODE" = "config-editor-ux" ] || [ "$MODE" = "config-editor-refinement" ]; then
+    elif [ "$MODE" = "config-editor-ux" ] || [ "$MODE" = "config-editor-refinement" ] || [ "$MODE" = "config-editor-final" ]; then
         cp -- testdata/config-editor-hearth.yml "$fixture_dir/config/hearth.yml"
         printf '%s\n' '- type: clock' '  title: Shared clock fixture' > "$fixture_dir/config/hearth-shared.yml"
         chmod 0600 "$fixture_dir/config/hearth.yml" "$fixture_dir/config/hearth-shared.yml"
@@ -148,6 +148,9 @@ elif [[ "$MODE" == config-editor* ]]; then
         if [ "$MODE" = "config-editor-refinement" ]; then
             node testdata/visual/config-editor-refinement.js "$fixture_dir"
             RUNNER_ARGS+=(--refinement)
+        elif [ "$MODE" = "config-editor-final" ]; then
+            node testdata/visual/config-editor-final.js "$fixture_dir"
+            RUNNER_ARGS+=(--final)
         else
             RUNNER_ARGS+=(--ux)
         fi

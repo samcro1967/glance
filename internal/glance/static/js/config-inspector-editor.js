@@ -52,13 +52,18 @@ export function structuralPresentation(node, children = []) {
     const inheritedTitle = widget && node.fields?.find(field => field.name === 'title' && field.state === 'inherited' && field.value)?.value;
     const unnamed = widget && node.type && node.label === node.type && !inheritedTitle &&
         !node.fields?.some(field => field.name === 'title' && field.state === 'configured' && field.value === node.label);
-    const container = widget && children.length > 0;
-    const memberNames = unnamed && ['group', 'stack'].includes(node.type) ? children.slice(0, 2).map(child => structuralPresentation(child.node).title) : [];
+    const widgetChildren = children.filter(child => ['widget', 'micro'].includes(child.node?.kind));
+    const container = widget && widgetChildren.length > 0;
+    const memberNames = unnamed && ['group', 'stack'].includes(node.type) ? widgetChildren.slice(0, 2).map(child => structuralPresentation(child.node).title) : [];
     return {
-        title: memberNames.length ? memberNames.join(', ') + (children.length > memberNames.length ? ' +' + (children.length - memberNames.length) : '') : inheritedTitle || (unnamed ? humanize(node.type) : node.label),
-        count: container ? children.length : undefined,
+        title: memberNames.length ? memberNames.join(', ') + (widgetChildren.length > memberNames.length ? ' +' + (widgetChildren.length - memberNames.length) : '') : inheritedTitle || (unnamed ? humanize(node.type) : node.label),
+        count: container ? widgetChildren.length : node.kind === 'collection' ? children.length : undefined,
         type: widget && node.type && !container && !unnamed ? humanize(node.type) : undefined,
     };
+}
+
+export function columnLayoutLabel(layout) {
+    return layout.split(',').map(size => size[0].toUpperCase() + size.slice(1)).join(' / ');
 }
 
 export function reviewScalar(value) {
@@ -82,8 +87,18 @@ export function localIconPreview(value, endpoint) {
     }
 }
 
+// The capability owns the operation; its path supplies the collection name.
+// Keep the same labels in Layout for empty and populated collections.
+export function collectionActionLabel(field, collectionLabel) {
+    if (!field?.property?.endsWith('.append-collection') && !field?.property?.endsWith('.reset-collection')) return undefined;
+    const label = collectionLabel.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('-', ' ');
+    const singular = label.replace(/ies$/i, 'y').replace(/s$/i, '').toLowerCase();
+    return field.property.endsWith('.append-collection') ? 'Add ' + singular : 'Reset ' + label.toLowerCase();
+}
+
 export function isStructuralField(field) {
-    return ['action', 'add-widget', 'add-item', 'move-column', 'template'].includes(field?.kind);
+    return ['action', 'add-widget', 'add-item', 'move-column', 'template'].includes(field?.kind) ||
+        (field?.kind === 'profile-choice' && ['append-provider-profile', 'replace-provider-profile'].includes(field.property));
 }
 
 export function settingsGroups(fields, parentPath = '') {
@@ -130,6 +145,17 @@ export function settingsCollections(fields) {
             }
             parent = collection.items.get(Number(index));
         }
+        // Scalar collection entries are indexed terminal paths, not object
+        // members with a further dot segment.
+        const scalarItem = /^(.+)\[(\d+)\]$/.exec(name);
+        if (scalarItem) {
+            const [, collectionName, index] = scalarItem;
+            const collection = collectionAt(parent, path ? path + '.' + collectionName : collectionName, collectionName);
+            const itemPath = (path ? path + '.' : '') + name;
+            if (!collection.items.has(Number(index))) collection.items.set(Number(index), { path: itemPath, fields: [], collections: new Map() });
+            collection.items.get(Number(index)).fields.push(field);
+            continue;
+        }
         if (segments.length && isStructuralField(field) && ['append-collection', 'reset-collection'].includes(name)) {
             collectionAt(parent, path, segments.at(-1)).actions.push(field);
         } else {
@@ -152,17 +178,24 @@ export function collectionItemName(item) {
         const end = value('end');
         if (theme && start && end) return theme.charAt(0).toUpperCase() + theme.slice(1) + ' · ' + start + '–' + end;
     }
-    for (const key of ['title', 'name', 'label', 'alias', 'shortcut', 'timezone', 'value']) {
+    for (const key of ['title', 'name', 'label', 'alias', 'shortcut', 'timezone', 'symbol', 'value']) {
         const field = item.fields.find(field => field.property === item.path + '.' + key);
+        if (field?.state === 'redacted' || field?.state === 'source ambiguous' || field?.state === 'default') continue;
         if (typeof field?.value === 'string' && field.value.trim()) return field.value.trim();
     }
+    // Only use already exposed, non-secret scalar values with a known display
+    // shape. In particular, never promote URLs, paths or arbitrary text.
+    const scalar = item.fields.find(field => field.property === item.path && field.state === 'configured');
+    if (['integer', 'decimal'].includes(scalar?.kind) && Number.isFinite(scalar.value)) return String(scalar.value);
+    if (scalar?.kind === 'color' && typeof scalar.value === 'string' && /^#[0-9a-f]{3,8}$/i.test(scalar.value)) return scalar.value;
 }
 
 // The inspector projection retains all page/column/widget indexes and flattens
 // only the synthetic "Child widgets" section around nested widgets.
 export function editorFieldKey(field, snapshot) {
     if (!/^[a-z][a-z0-9-]*(?:\[\d+\])?(?:\.[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\[\d+\])?)*$/.test(field.property) || !fieldKind(field)) return undefined;
-    if (['group-siblings', 'duplicate-dashboard'].includes(field.property) ||
+    if (['group-siblings', 'duplicate-dashboard', 'duplicate-widget', 'duplicate-item',
+        'duplicate-page', 'duplicate-widget-to', 'move-to-column', 'move-widgets-to'].includes(field.property) ||
         (snapshot.dashboards?.[field.dashboard]?.label === 'Default' &&
             ['add-existing-page', 'remove-dashboard'].includes(field.property))) return undefined;
     if (field.scope === 'root-page-file') {
@@ -249,7 +282,7 @@ function fieldKind(field) {
 }
 
 export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel, contextScope, describeSource, sharedDashboardLabels,
-    draftChanged, markDraftChanges, describeSelection, describeDestination }) {
+    draftChanged, markDraftChanges, describeSelection }) {
     if (!endpoint) return {
         snapshot() {}, navigate() {}, reset() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
         dashboardRemovalBlockedByAccess() { return false; },
@@ -281,6 +314,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     let snapshotResult, loadedScope, desiredScope, scopeLoad;
     let loading = false;
     let paused = false;
+    let expired = false;
     let structuralChange;
     const fields = new Map();
     const fieldsByNode = new Map();
@@ -290,11 +324,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     let libraryChoice, includeChoice;
     const includeDialog = find('include-dialog');
     const includeInput = find('include-name');
-    const destination = find('destination');
-    const destinationSearch = find('destination-search');
-    const destinationList = find('destination-list');
-    const destinationStage = find('destination-stage');
-    let destinationChoice;
+
 
     function changeDraft(handle, next) {
         const previous = draft.get(handle);
@@ -339,8 +369,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
 
     function update() {
         const editable = capability && (fields.size || draft.size) && !paused && !blocked && !pending;
-        mode.textContent = loading ? 'Loading' : paused ? 'Editing paused' : editable ? 'Editable' : 'Read only';
-        mode.dataset.display = editable && !loading ? 'editable' : 'status';
+        mode.textContent = loading ? 'Loading' : paused ? 'Editing paused' : editable ? 'Editable' : expired ? 'Read only · Session expired' : 'Read only';
+        mode.dataset.display = editable && !loading ? 'editable' : expired ? 'expired' : 'status';
         mode.dataset.editorScope = loading ? '' : loadedScope ?? '';
         pendingCount.hidden = !draft.size;
         pendingCount.textContent = draft.size ? draft.size + ' pending' : '';
@@ -396,7 +426,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (discardDialog.open) discardDialog.close();
         if (library.open) library.close();
         if (includeDialog.open) includeDialog.close();
-        if (destination.open) destination.close();
         libraryChoice = undefined;
         paused = false;
         capability = loadedScope = undefined;
@@ -410,7 +439,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     function reset(accessLost = false) {
         epoch++;
         snapshotResult = desiredScope = scopeLoad = undefined;
-        loading = false;
+        loading = expired = false;
         clearCapability();
         if (accessLost) {
             pending = blocked = message = undefined;
@@ -553,6 +582,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 if (current !== epoch || pending) return;
                 const hadDraft = draft.size > 0;
                 reset();
+                expired = true;
                 message = 'The edit session expired. Refresh to start a new session.';
                 if (hadDraft) message += ' Staged changes were discarded. Review and stage them again after refreshing.';
                 render();
@@ -578,58 +608,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             capability.dashboardRemovalBlockedByAccess === true;
     }
 
-    function destinationBreadcrumb(option) {
-        const range = /^(\d+) \| (.*)$/.exec(option);
-        const coordinate = range?.[2] ?? option;
-        const trail = coordinate.replace(/^Page (\d+)(?= \/ )/, (placeholder, index) =>
-            snapshotResult?.snapshot?.pages[Number(index) - 1]?.label ?? placeholder);
-        return range ? range[1] + ' widgets · ' + trail : trail;
-    }
-
-    function renderDestinations() {
-        if (!destinationChoice) return;
-        const { field } = destinationChoice;
-        const query = destinationSearch.value.trim().toLowerCase();
-        const matching = field.options.filter(option => destinationBreadcrumb(option).toLowerCase().includes(query));
-        const groups = new Map();
-        destinationList.replaceChildren();
-        for (const option of matching.slice(0, 60)) {
-            const trail = destinationBreadcrumb(option);
-            const prefix = /^(?:\d+ \| )?Page \d+ \/ /.test(option) ? trail.split(' · ').at(-1).split(' / ')[0] :
-                snapshotResult?.snapshot?.pages[field.page]?.label ?? 'Current page';
-            if (!groups.has(prefix)) {
-                const section = create('section', undefined, 'inspector-destination-group');
-                section.append(create('h3', prefix));
-                groups.set(prefix, section);
-                destinationList.append(section);
-            }
-            const choice = create('button', trail);
-            choice.type = 'button';
-            choice.setAttribute('aria-pressed', String(option === destinationChoice.value));
-            choice.addEventListener('click', () => {
-                destinationChoice.value = option;
-                for (const item of destinationList.querySelectorAll('[aria-pressed]')) {
-                    item.setAttribute('aria-pressed', String(item === choice));
-                }
-                describeDestinationSelection(option);
-                destinationStage.disabled = false;
-            });
-            groups.get(prefix).append(choice);
-        }
-        if (!matching.length) destinationList.append(create('p', 'No eligible destinations match this search.'));
-        if (matching.length > 60) destinationList.append(create('p', 'Showing the first 60 destinations. Search to narrow the list.'));
-    }
-
-    function describeDestinationSelection(option) {
-        const { field, key } = destinationChoice;
-        const count = Number(/^(\d+) \| /.exec(option)?.[1]);
-        const info = describeSelection?.(key);
-        const members = count && info?.index >= 0 ? info.siblings.slice(info.index, info.index + count) : [];
-        find('destination-selection').textContent = [
-            members.join(', '), destinationBreadcrumb(option), field.optionAtBeginning?.[option] ? 'Beginning' : 'End',
-        ].filter(Boolean).join(' · ');
-    }
-
     function control(key, label, property, create, context, compact = false, dashboardLabel) {
         const field = fields.get(key + ':' + property);
         if (!capability || loading || paused || blocked || pending || !field) return undefined;
@@ -647,28 +625,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             const selection = isStructuralField(field) ? describeSelection?.(key, field) : undefined;
             changeDraft(field.handle, { field: stagedField, key, label, context: context ?? selectionLabel?.(field), dashboardLabel, selection, ...change });
         };
-        if (field.kind === 'move-column' && ['move-to-column', 'duplicate-widget-to', 'move-widgets-to'].includes(property)) {
-            const copy = property === 'duplicate-widget-to';
-            const trigger = create('button', label);
-            trigger.type = 'button';
-            trigger.dataset.editorHandle = field.handle;
-            trigger.dataset.editorFile = field.file;
-            trigger.dataset.editorAction = 'true';
-            trigger.setAttribute('aria-haspopup', 'dialog');
-            trigger.addEventListener('click', () => {
-                destinationChoice = { field, key, value: proposed?.value, stage };
-                find('destination-heading').textContent = (copy ? 'Copy ' : 'Move ') + (context ?? 'widget');
-                destinationSearch.value = '';
-                if (proposed?.value) describeDestinationSelection(proposed.value);
-                else find('destination-selection').textContent = 'Choose a verified destination and insertion position.';
-                destinationStage.textContent = copy ? 'Stage copy' : 'Stage move';
-                destinationStage.disabled = !destinationChoice.value;
-                renderDestinations();
-                destination.showModal();
-                destinationSearch.focus();
-            });
-            return trigger;
-        }
         if (includeFile) {
             const trigger = create('button', proposed ? label + ' · ' + proposed.value : label);
             trigger.type = 'button';
@@ -726,8 +682,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 librarySearch.value = '';
                 configureCategories(field);
                 searchLabel.hidden = librarySearch.hidden = field.options.length === 1;
-                find('library-context').textContent = context ?? '';
-                find('library-context').hidden = !context;
+                const formContext = field.property === 'create-dashboard' ? '' : context;
+                find('library-context').textContent = formContext ?? '';
+                find('library-context').hidden = !formContext;
                 showLibraryForm(false);
                 populateLibrary();
                 if (field.options.length === 1) configureCreation(field.options[0]);
@@ -789,7 +746,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 input.append(placeholder);
             }
             for (const optionValue of field.options) {
-                const caption = field.optionLabels?.[optionValue] ?? optionValue[0].toUpperCase() + optionValue.slice(1);
+                const label = field.property === 'change-column-sizes' ? optionValue.replaceAll(',', ' / ') : optionValue;
+                const caption = field.optionLabels?.[optionValue] ?? label[0].toUpperCase() + label.slice(1);
                 const option = create('option', caption);
                 option.value = optionValue;
                 input.append(option);
@@ -904,16 +862,23 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     async function finish(result) {
         switch (result.outcome) {
         case 'activated':
-        case 'no-change':
+        case 'no-change': {
+            // Scalar updates to existing indexed members can change their
+            // display labels without changing their collection coordinates.
+            // Never use this shortcut for insertion, removal, or reordering.
+            const preserveCollectionCoordinates = draft.size > 0 && [...draft.values()].every(({ field, reset }) =>
+                !isStructuralField(field) && !reset && /\[\d+\]/.test(field.property));
             pending = undefined;
             clearCapability();
             message = '';
             await reload({
                 preserveRevision: result.revision,
+                ...(preserveCollectionCoordinates ? { preserveCollectionCoordinates: true } : {}),
                 message: result.outcome === 'activated' ? 'Changes applied.' : 'No configuration changes were needed.',
             });
             focusSelection();
             return;
+        }
         case 'busy':
             pending = undefined;
             clearCapability();
@@ -1063,6 +1028,46 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         return input;
     }
 
+    function renderDashboardInitialPage(field, form) {
+        const pageLabels = snapshotResult?.snapshot?.pages?.map(page => page.label) ?? [];
+        const options = {};
+        if (field.initialPages?.length) options.existing = 'Use existing page';
+        if (field.initialLayouts?.length) options.new = 'Create new page';
+        const mode = renderCreationFields([{
+            name: 'initial-page', label: 'Initial page', kind: 'text', required: true,
+            options: Object.keys(options), optionLabels: options, placeholder: 'Choose an initial page',
+        }], form);
+        const details = create('div', undefined, 'inspector-creation-nested');
+        form.append(details);
+        let selection;
+        mode.firstRequired.addEventListener('change', () => {
+            details.replaceChildren();
+            selection = undefined;
+            if (mode.firstRequired.value === 'existing') {
+                const optionLabels = Object.fromEntries(field.initialPages.map(index => {
+                    const label = pageLabels[index];
+                    return [index, pageLabels.filter(title => title === label).length > 1 ?
+                        label + ' · Page ' + (Number(index) + 1) : label];
+                }));
+                details.append(create('p', 'The new dashboard will share this page. Changes to the page appear on every dashboard that uses it.', 'inspector-muted'));
+                selection = renderCreationFields([{
+                    name: 'page', label: 'Existing page', kind: 'text', required: true,
+                    options: field.initialPages, optionLabels, placeholder: 'Select an existing page',
+                }], details);
+            } else if (mode.firstRequired.value === 'new') {
+                const optionLabels = Object.fromEntries(field.initialLayouts.map(layout => [layout, columnLayoutLabel(layout)]));
+                selection = renderCreationFields([
+                    { name: 'page-name', label: 'New page name', kind: 'text', required: true },
+                    { name: 'columns', label: 'Initial column layout', kind: 'text', required: true, options: field.initialLayouts, optionLabels, placeholder: 'Select a column layout' },
+                ], details);
+            }
+        });
+        return () => {
+            const values = selection?.collect();
+            return values ? [...mode.collect(), ...values] : null;
+        };
+    }
+
     function configureCreation(kind) {
         const choice = libraryChoice;
         if (!choice.field.catalog && !choice.field.creationFields) {
@@ -1090,6 +1095,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             if (collection) mainFields.add(collection.name);
         }
         const fields = renderCreationFields(metadata, form, 0, mainFields);
+        const initialPage = choice.field.property === 'create-dashboard' && renderDashboardInitialPage(choice.field, form);
         let include;
         if (choice.field.createInclude) {
             const storage = create('details', undefined, 'inspector-creation-storage');
@@ -1103,8 +1109,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         form.addEventListener('submit', event => {
             event.preventDefault();
             const values = fields.collect();
-            if (values !== null && (choice.field.catalog !== 'widget-defaults' || values.length)) {
-                const creation = [kind, ...values];
+            const page = initialPage ? initialPage() : [];
+            if (values !== null && page !== null && (choice.field.catalog !== 'widget-defaults' || values.length)) {
+                const creation = [kind, ...values, ...page];
                 choice.choose(include?.value ? ['new-include', include.value, creation] : creation);
             }
         });
@@ -1128,7 +1135,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         let firstRequired;
         let unavailable = false;
         for (const field of metadata) {
-            const labelText = field.name.replaceAll('-', ' ') + (field.required ? ' (required)' : '');
+            const labelText = (field.label ?? field.name.replaceAll('-', ' ')) + (field.required ? ' (required)' : '');
             const featured = !field.required && mainFields?.has(field.name);
             const optionalSection = featured ? container : optional;
             if (field.kind === 'unavailable') {
@@ -1258,9 +1265,13 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                     input.append(option);
                 }
             } else if (field.options?.length) {
-                if (!field.options.includes(field.default)) input.append(create('option'));
+                if (!field.options.includes(field.default)) {
+                    const placeholder = create('option', field.placeholder);
+                    placeholder.value = '';
+                    input.append(placeholder);
+                }
                 for (const value of field.options) {
-                    const option = create('option', value);
+                    const option = create('option', field.optionLabels?.[value] ?? value);
                     option.value = value;
                     input.append(option);
                 }
@@ -1372,24 +1383,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const subject = trail.at(-1);
         const location = trail.slice(0, -1).join(' / ');
         const inLocation = location ? ' in ' + location : '';
-        if (['move-to-column', 'move-widgets-to', 'duplicate-widget-to'].includes(action)) {
-            const range = /^(\d+) \| (.*)$/.exec(value);
-            const count = range ? Number(range[1]) : 1;
-            const coordinate = (range?.[2] ?? value).replace(/ \/ Beginning$/, '');
-            const target = describeDestination?.(coordinate, field.page) ?? coordinate.replace(/^Page (\d+)(?= \/ )/, (placeholder, i) =>
-                snapshotResult?.snapshot?.pages[Number(i) - 1]?.label ?? placeholder);
-            const copied = action === 'duplicate-widget-to';
-            const selected = index < 0 ? [] : siblings.slice(index, index + count);
-            const remaining = siblings.filter((name, i) => copied || i < index || i >= index + count);
-            const subjectText = selected.length ? selected.join(', ') : count === 1 ? 'the selected widget' : count + ' consecutive widgets';
-            return [
-                (copied ? 'Copy ' : 'Move ') + subjectText + (location ? ' from ' + location : '') + ' to the ' +
-                    (field.optionAtBeginning?.[value] ? 'beginning' : 'end') + ' of ' + target + '.',
-                copied ? 'The original widgets stay in place.' : index >= 0 ?
-                    (remaining.length ? 'Remaining in the source, in order: ' + remaining.join(', ') + '.' : 'The source list will be empty.') : '',
-                /^Page \d+ \/ /.test(coordinate) ? 'The Layout preview shows one page at a time. Review both locations above.' : '',
-            ].filter(Boolean).join(' ');
-        }
         if (action === 'ungroup' && members.length) {
             return 'Replace the group wrapper' + inLocation + ' with its members, in order: ' + members.join(', ') + '.';
         }
@@ -1399,7 +1392,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 (members.length ? ' Its members are also removed: ' + members.join(', ') + '.' : '') +
                 (index >= 0 && remaining.length ? ' Remaining, in order: ' + remaining.join(', ') + '.' : '');
         }
-        if (['duplicate-widget', 'duplicate-item'].includes(action) && subject) return 'Copy ' + subject + ' directly after the original' + inLocation + '.';
         if (['move-up', 'move-down', 'move-column-left', 'move-column-right', 'move-page-up', 'move-page-down'].includes(action) && index >= 0) {
             const earlier = action.endsWith('-up') || action.endsWith('-left');
             const neighbor = siblings[index + (earlier ? -1 : 1)];
@@ -1408,6 +1400,17 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (['append-widget', 'add-widget-after'].includes(action) && subject) {
             return 'Add ' + reviewValue(value) + (action === 'add-widget-after' ?
                 ' directly after ' + subject + inLocation : ' at the end of ' + trail.join(' / ')) + '.';
+        }
+        if (action === 'create-dashboard') {
+            const dashboard = value[2];
+            if (value[4] === 'existing') {
+                const page = snapshotResult?.snapshot?.pages?.[value[6]]?.label ?? 'the selected page';
+                return 'Create ' + dashboard + ' with the shared page ' + page + '. Changes to that page appear on every dashboard that uses it.';
+            }
+            return 'Create ' + dashboard + ' with the independent page ' + value[6] + ' (' + columnLayoutLabel(value[8]) + ').';
+        }
+        if (action === 'change-column-sizes') {
+            return 'Set column sizes in order to ' + value.replaceAll(',', ' / ') + '. Widgets stay in their existing columns.';
         }
         if (['insert-column-before', 'insert-column-after', 'add-column'].includes(action) && subject) {
             return 'Insert a ' + value + ' column ' + (action === 'add-column' ? 'after the existing columns on ' + subject :
@@ -1430,8 +1433,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const files = new Set();
         for (const [handle, { field, label, context, dashboardLabel, selection, value, reset }] of draft) {
             const row = create('li');
-            const summaryLabel = field.property === 'duplicate-widget-to' ? 'Copy widget' : label;
-            row.append(create('strong', [context, summaryLabel].filter(Boolean).join(' · ')));
+            const summaryLabel = label;
+            row.append(create('strong', [field.property === 'create-dashboard' ? '' : context, summaryLabel].filter(Boolean).join(' · ')));
             const previous = field.state !== 'default' ? reviewValue(field.value)
                 : field.value == null || field.value === '' ? 'Not set' : 'Default (' + reviewValue(field.value) + ')';
             const description = reset ? (field.scope !== 'global' && field.property.startsWith('theme.') ? 'Use inherited value' : 'Use default')
@@ -1451,7 +1454,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 else focusSelection();
             });
             row.append(remove);
-            const sources = field.optionSources?.[value] ?? field.sources;
+            const sources = field.optionSources?.[field.property === 'create-dashboard' ? value[4] : value] ?? field.sources;
             const action = field.property.split('.').at(-1);
             if (['add-page-include', 'create-page-include', 'retarget-page-include'].includes(action)) {
                 const filename = value[value.indexOf('filename', 1) + 1];
@@ -1586,16 +1589,6 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     includeDialog.addEventListener('close', () => { includeChoice = undefined; });
     library.addEventListener('close', () => { libraryChoice = undefined; });
     check.addEventListener('click', checkStatus);
-    destinationSearch.addEventListener('input', renderDestinations);
-    find('destination-cancel').addEventListener('click', () => destination.close());
-    destinationStage.addEventListener('click', () => {
-        if (!destinationChoice?.field.options.includes(destinationChoice.value)) return;
-        destinationChoice.stage({ value: destinationChoice.value });
-        destination.close();
-        message = '';
-        update();
-    });
-    destination.addEventListener('close', () => { destinationChoice = undefined; });
     undo.addEventListener('click', () => restoreDraft(past, future));
     redo.addEventListener('click', () => restoreDraft(future, past));
     discard.addEventListener('click', () => {
@@ -1613,6 +1606,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         focusSelection();
     });
     return { snapshot, navigate, reset, control, alternateFields, blocksRefresh, enumerationIncomplete, dashboardRemovalBlockedByAccess, update,
+        transactionPending: () => Boolean(pending),
         contextVerified: () => Boolean(capability && !loading && !paused && !blocked && !pending),
         contextStatus: () => loading ? 'loading' : paused ? 'paused' : '',
         isStaged: handle => draft.has(handle) };

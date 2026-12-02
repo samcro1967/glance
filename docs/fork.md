@@ -372,7 +372,9 @@ make deploy
 make deploy-finish
 ```
 
-`make export` creates a source ZIP of committed HEAD and requires a clean working tree. It refuses to overwrite an existing archive and does not include Git history or untracked runtime configuration. `make test-focused` selects tests through `TEST_RUN` and an optional `TEST_PACKAGE` before broader validation.
+`make export` creates a source ZIP of committed HEAD and requires a clean working tree. It refuses to overwrite an existing archive and does not include Git history or untracked runtime configuration. `make export-dirty` creates a source ZIP from the current working tree, including staged, unstaged and non-ignored untracked files. Deleted files and ignored untracked files are excluded. It supports `EXPORT_FILE`, refuses to overwrite existing archives, rejects symlinks, and leaves Git state unchanged.
+
+`make test-focused` selects tests through `TEST_RUN` and an optional `TEST_PACKAGE` before broader validation.
 
 `make branch` creates normal development branches from a clean `dev` branch. When local `dev` exactly matches `origin/dev`, branch creation proceeds normally. When local `dev` is strictly ahead and `origin/dev` is its ancestor, the target reports the committed parked work and intentionally carries those commits into the new feature branch. Branch creation refuses local `dev` histories that are behind or have diverged from `origin/dev`. `make pr-create` creates the normal feature-to-`dev` pull request and intentionally refuses to operate from either long-lived branch. `make promote-create` is the explicit path for creating a `dev`-to-`main` promotion pull request.
 

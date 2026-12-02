@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -334,16 +335,10 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 		selectors = append(configEditRootPageSelectors(rootRefs), selectors...)
 	}
 	scan.SelectorLimit = len(selectors) > configEditorMaxSelectors
-	type transferOption struct {
-		configEditWidgetTransferTarget
-		token     configEditToken
-		beginning bool
-		start     bool
-	}
-	transferTargets := make(map[int][]transferOption)
-	transferProbes := 0
-	rangeTransferProbes := 0
 	profileProbes := 0
+	dashboardPages := sync.OnceValue(func() []string {
+		return configEditDashboardPageChoices(document, baseline.config, tree)
+	})
 	for _, selector := range selectors[:min(len(selectors), configEditorMaxSelectors)] {
 		scan.SelectorsChecked++
 		if selector.structure == configEditChangePageRoute && scope.accessRoute &&
@@ -395,6 +390,43 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 				}
 				selector.profileOptions = slices.Clone(field.Options)
 				field.Kind, field.Value = "move-column", ""
+			} else if selector.structure == configEditCreateDashboard {
+				field.OptionSources = make(map[string][]int)
+				proven := false
+				if pages := dashboardPages(); len(pages) > 0 {
+					index, _ := strconv.Atoi(pages[0])
+					plan, err := planConfigEditDashboard(document, baseline.config, tree, selector,
+						configEditDashboardInitialPage{"New dashboard", baseline.config.Pages[index].Slug})
+					if err == nil {
+						sources := planSources(plan)
+						proven = proven || len(sources) != 0
+						if sourcesEligible(sources) {
+							token, field.InitialPages = plan.token, pages
+							field.OptionSources["existing"] = sources
+						}
+					}
+				}
+				plan, err := planConfigEditDashboardWithNewPage(document, baseline.config, tree, selector,
+					"New dashboard", "New page", []string{"full"})
+				if err == nil {
+					sources := planSources(plan)
+					proven = proven || len(sources) != 0
+					if sourcesEligible(sources) {
+						token = plan.token
+						field.OptionSources["new"] = sources
+						for count := 1; count <= 3; count++ {
+							field.InitialLayouts = append(field.InitialLayouts, configEditColumnLayouts("default", count)...)
+						}
+					}
+				}
+				if len(field.OptionSources) == 0 {
+					if proven {
+						scan.sourceProven++
+					}
+					continue
+				}
+				field.Kind, field.Value, field.Options = "add-widget", "", []string{"item"}
+				field.CreationFields = []configEditorCreationField{{Name: "name", Kind: "text", Required: true}}
 			} else if selector.structure == configEditTemplate {
 				plan, err := describeConfigEditTemplate(document, baseline.config, tree, selector)
 				if err != nil {
@@ -419,106 +451,6 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 					field.Kind, field.Value = "action", false
 					field.Reference = plan.reference
 				}
-			} else if configEditWidgetTransferAction(selector.structure) {
-				source, err := describeConfigEditWidgetTransferSource(document, baseline.config, tree, selector)
-				if err != nil {
-					continue
-				}
-				field.OptionSources = make(map[string][]int)
-				field.OptionShared = make(map[string]int)
-				field.OptionStart = make(map[string]bool)
-				proven := false
-				targets, cached := transferTargets[selector.page]
-				if !cached {
-					options := configEditWidgetTransferTargets(baseline.config, selector.page)
-					if scope.kind == "page" {
-						options = configEditScopedWidgetTransferTargets(baseline.config, selector.page)
-					}
-					for _, target := range options {
-						// The aggregate availability probe retains column-only
-						// discovery. The page scope owns the full menu.
-						if scope.kind == "" && !target.column {
-							continue
-						}
-						anchor, err := target.insertionPlan(document, tree, [][]string{{"type: clock"}}, false, false)
-						if err == nil {
-							targets = append(targets, transferOption{target, anchor.token, false, anchor.listIndex == 0})
-							if scope.kind != "" && anchor.listIndex > 0 {
-								first, err := target.insertionPlan(document, tree, [][]string{{"type: clock"}}, false, true)
-								if err == nil {
-									targets = append(targets, transferOption{target, first.token, true, true})
-								}
-							}
-						}
-					}
-					transferTargets[selector.page] = targets
-				}
-				for _, target := range targets {
-					if selector.structure == configEditMoveWidgetRange && target.page != selector.page {
-						continue
-					}
-					if transferProbes == configEditorMaxSelectors {
-						scan.SelectorLimit = true
-						break
-					}
-					transferProbes++
-					if target.verifyInsert(source, target.token) != nil {
-						continue
-					}
-					sources := []int{target.token.occurrence}
-					if !source.duplicate && source.token.occurrence != target.token.occurrence {
-						sources = append(sources, source.token.occurrence)
-						slices.Sort(sources)
-					}
-					proven = true
-					if !sourcesEligible(sources) {
-						continue
-					}
-					token = source.token
-					if source.duplicate {
-						token = target.token
-					}
-					shared := configEditWidgetTransferDashboards(baseline.config, selector.page, target.page)
-					option := target.label
-					if target.beginning {
-						option += configEditTransferBeginning
-					}
-					if selector.structure != configEditMoveWidgetRange {
-						field.Options = append(field.Options, option)
-						field.OptionSources[option], field.OptionShared[option] = sources, shared
-						if target.start {
-							field.OptionStart[option] = true
-						}
-						continue
-					}
-					probe := selector
-					probe.allowShared = true // Apply still requires explicit confirmation.
-					remaining := len(source.sequence.Content) - source.location[len(source.location)-1].index
-					for count := 2; count <= min(configEditWidgetRangeLimit, remaining); count++ {
-						if rangeTransferProbes == configEditorMaxSelectors/8 {
-							scan.SelectorLimit = true
-							break
-						}
-						rangeTransferProbes++
-						if _, err := planConfigEditWidgetRangeTransfer(document, baseline.config, tree, probe, target.configEditWidgetTransferTarget, count, target.beginning); err != nil {
-							break
-						}
-						label := strconv.Itoa(count) + " | " + option
-						field.Options = append(field.Options, label)
-						field.OptionSources[label], field.OptionShared[label] = sources, shared
-						if target.start {
-							field.OptionStart[label] = true
-						}
-					}
-				}
-				if len(field.Options) == 0 {
-					if proven {
-						scan.sourceProven++
-					}
-					continue
-				}
-				field.Kind, field.Value = "move-column", ""
-				selector.widgetTransferOptions = slices.Clone(field.Options)
 			} else {
 				plan, err := planConfigEditSequence(document, baseline.config, tree, selector, nil)
 				if err != nil {
@@ -582,10 +514,13 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 					field.Kind, field.Value, field.Options = "add-widget", "", []string{"item"}
 					field.CreationFields = []configEditorCreationField{{Name: "slug", Kind: "page-route", Required: true}}
 					field.AccessRuleMigration = selector.privilege == configEditorAccessRoutePrivilege
-				case configEditCreatePage, configEditCopyPage, configEditCreateDashboard, configEditRenamePage,
+				case configEditCreatePage, configEditRenamePage,
 					configEditRenameDashboard:
 					field.Kind, field.Value, field.Options = "add-widget", "", []string{"item"}
 					field.CreationFields = []configEditorCreationField{{Name: "name", Kind: "text", Required: true}}
+				case configEditColumnSizesAction:
+					field.Kind, field.Value = "move-column", ""
+					field.Options = configEditColumnSizeOptions(&baseline.config.Pages[selector.page])
 				case configEditAddColumn, configEditInsertColumnBefore, configEditInsertColumnAfter:
 					field.Kind, field.Value = "move-column", ""
 					field.Options = configEditColumnChoices(&baseline.config.Pages[selector.page])
@@ -691,7 +626,7 @@ func configEditorDashboardOrderSelectors(active *application, limit int, scope c
 			// not their properties, widgets or page-definition operations.
 			actions := []string{configEditPageUp, configEditPageDown, configEditDetachPage}
 			if scope.includesPage(id) {
-				actions = append(actions, configEditCreatePage, configEditCopyPage, configEditCreateDashboard)
+				actions = append(actions, configEditCreatePage, configEditCreateDashboard)
 			}
 			for _, action := range actions {
 				result = append(result, configEditSelector{page: id, dashboard: dashboard.Name,
@@ -718,7 +653,16 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 			if !collectionScope {
 				return true
 			}
-			actions := []string{configEditMoveUp, configEditMoveDown, configEditDuplicateItem, configEditRemoveItem}
+			if len(parts) == 2 && parts[0].key == "sections" && itemType == reflect.TypeFor[string]() &&
+				len(selectors) < configEditorSelectorProbeLimit {
+				_, widget, _ := selector.widgetLocation(configuration)
+				if _, astro := widget.(*astronomyWidget); astro {
+					item := selector
+					item.parts, item.collection, item.property = parts, true, ""
+					selectors = append(selectors, item)
+				}
+			}
+			actions := []string{configEditMoveUp, configEditMoveDown, configEditRemoveItem}
 			if _, scalar := configEditScalarItemField(itemType); !scalar && configEditorValueType(itemType).Kind() != reflect.Struct {
 				return true
 			}
@@ -810,7 +754,7 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 				profiles := configuration.Server.ConfigInspector.Editor.MountpointProfiles
 				selectors = append(selectors, configEditMountpointSelectors(profiles, child, widget, configEditorSelectorProbeLimit-len(selectors))...)
 			}
-			actions := []string{configEditMoveUp, configEditMoveDown, configEditDuplicate, configEditRemove, configEditAdd}
+			actions := []string{configEditMoveUp, configEditMoveDown, configEditRemove, configEditAdd}
 			if scope.kind != "" {
 				actions = append(actions, configEditExtractInclude, configEditAttachInclude, configEditInlineInclude)
 				if child.scope == "" && widget.GetType() == "group" {
@@ -844,26 +788,6 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 					structure.property, structure.structure = action, action
 					structure.parts = []configEditStep{{key: template}}
 					selectors = append(selectors, structure)
-				}
-			}
-			if _, micro := widget.(microWidget); child.scope == "" && !micro {
-				actions := []string{configEditMoveColumn, configEditDuplicateTo}
-				if i+1 < len(list) {
-					actions = append(actions, configEditMoveWidgetRange)
-				}
-				if scope.kind == "" {
-					actions = nil
-					if child.region == "widgets" && len(child.widgets) == 1 && len(configuration.Pages[child.page].Columns) > 1 {
-						actions = []string{configEditMoveColumn}
-					}
-				}
-				for _, action := range actions {
-					if len(selectors) >= configEditorSelectorProbeLimit {
-						break
-					}
-					transfer := child
-					transfer.property, transfer.structure = action, action
-					selectors = append(selectors, transfer)
 				}
 			}
 			if container, ok := widget.(widgetContainer); ok {
@@ -919,19 +843,19 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 			break
 		}
 		page := &configuration.Pages[pageIndex]
-		actions := []string{configEditRemovePage, configEditRenamePage, configEditChangePageRoute, configEditAddColumn}
+		actions := []string{configEditRemovePage, configEditRenamePage, configEditChangePageRoute, configEditAddColumn, configEditColumnSizesAction}
 		if scope.kind != "" {
 			actions = append(actions, configEditExtractInclude, configEditAttachInclude, configEditInlineInclude)
 		}
 		if len(configuration.Dashboards.keys) == 0 {
-			actions = append(actions, configEditCreatePage, configEditCopyPage, configEditPageUp, configEditPageDown)
+			actions = append(actions, configEditCreatePage, configEditPageUp, configEditPageDown)
 		}
 		for _, action := range actions {
 			if len(selectors) == configEditorSelectorProbeLimit {
 				break
 			}
 			scope := configEditDefinition
-			if action == configEditAddColumn {
+			if action == configEditAddColumn || action == configEditColumnSizesAction {
 				scope = ""
 			}
 			selectors = append(selectors, configEditSelector{page: pageIndex, scope: scope, property: action, structure: action})

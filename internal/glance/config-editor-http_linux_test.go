@@ -215,7 +215,7 @@ func TestConfigEditorSharedWorkspacePermissions(t *testing.T) {
 			!strings.Contains(html, "data-inspector-divider") || !strings.Contains(html, "data-inspector-side") {
 			t.Fatalf("shared workspace presentation unavailable: %d", rec.Code)
 		}
-		for _, marker := range []string{"data-config-editor=", "data-inspector-edit-bar", "data-inspector-review-submit", "data-inspector-dashboard-menu"} {
+		for _, marker := range []string{"data-config-editor=", "data-inspector-edit-bar", "data-inspector-review-submit"} {
 			if strings.Contains(html, marker) != tc.writable {
 				t.Errorf("unexpected writable marker %s for writable=%v", marker, tc.writable)
 			}
@@ -664,7 +664,7 @@ func TestConfigEditorMultiFileScopedActivation(t *testing.T) {
 	}
 }
 
-func TestConfigEditorReadOnlyMoveDestination(t *testing.T) {
+func TestConfigEditorRetiredWidgetDestinationCapabilities(t *testing.T) {
 	content := "pages:\n  - name: Home\n    columns:\n      - size: small\n        widgets:\n          - type: clock\n      - size: full\n        widgets:\n          $include: widgets.yml\n"
 	editor, root, _ := configEditorHTTPFixtureWithContent(t, content, map[string]string{"widgets.yml": "- type: clock\n"})
 	active := editor.generation.runtime.app
@@ -674,19 +674,15 @@ func TestConfigEditorReadOnlyMoveDestination(t *testing.T) {
 	if code != http.StatusOK || before.FieldLimit || before.SelectorLimit {
 		t.Fatalf("unexpected writable fixture enumeration: %d %+v", code, before)
 	}
-	findMove := func(fields []describedConfigEditorField) *configEditorField {
+	verifyRetired := func(fields []describedConfigEditorField) {
+		t.Helper()
 		for _, described := range fields {
-			field := described.field
-			if field.Column == 0 && len(field.Widgets) == 1 && field.Widgets[0] == 0 && field.Property == configEditMoveColumn {
-				return &field
+			if configEditRetiredStructure(described.field.Property) {
+				t.Fatalf("retired operation %s was advertised", described.field.Property)
 			}
 		}
-		return nil
 	}
-	move := findMove(fields)
-	if move == nil || len(move.OptionSources["Column 2"]) != 2 {
-		t.Fatal("expected verified two-source move before the destination became read-only")
-	}
+	verifyRetired(fields)
 	if err := os.Chmod(filepath.Join(filepath.Dir(root), "widgets.yml"), 0o444); err != nil {
 		t.Fatal(err)
 	}
@@ -694,9 +690,7 @@ func TestConfigEditorReadOnlyMoveDestination(t *testing.T) {
 	if code != http.StatusOK || len(fields) == 0 || after.sourceProven != before.sourceProven || after.SelectorsChecked != before.SelectorsChecked {
 		t.Fatalf("filesystem eligibility changed source proof: %d %+v -> %+v", code, before, after)
 	}
-	if move := findMove(fields); move != nil && slices.Contains(move.Options, "Column 2") {
-		t.Fatal("move capability issued despite an ineligible destination")
-	}
+	verifyRetired(fields)
 	for _, described := range fields {
 		if described.field.Column == 0 && described.field.Property == "hide-header" && len(described.field.Widgets) == 1 {
 			return

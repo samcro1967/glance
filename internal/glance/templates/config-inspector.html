@@ -92,39 +92,18 @@
                     <button type="button" data-inspector-discard-confirm class="inspector-destructive">Discard draft</button>
                 </div>
             </dialog>
-            <dialog class="inspector-dialog" aria-labelledby="inspector-destination-heading" data-inspector-destination>
-                <header class="inspector-dialog-heading">
-                    <h2 id="inspector-destination-heading" data-inspector-destination-heading></h2>
-                    <label for="inspector-destination-search">Find a destination</label>
-                    <input type="search" id="inspector-destination-search" data-inspector-destination-search autofocus>
-                </header>
-                <div class="inspector-dialog-body inspector-destination-list" data-inspector-destination-list></div>
-                <p class="inspector-dialog-body inspector-muted" data-inspector-destination-selection aria-live="polite"></p>
-                <div class="inspector-actions inspector-dialog-footer">
-                    <button type="button" data-inspector-destination-cancel>Cancel</button>
-                    <button type="button" data-inspector-destination-stage disabled>Stage move</button>
-                </div>
-            </dialog>
             {{ end }}
             <nav class="inspector-controls" aria-label="Configuration navigation">
                 <div class="inspector-control" data-inspector-dashboard-control>
                     <label for="inspector-dashboard">Configuration</label>
                     <div class="inspector-picker">
                         <select id="inspector-dashboard" data-inspector-dashboard></select>
-                        {{ if .Editor }}<details class="inspector-management" data-inspector-dashboard-menu hidden>
-                            <summary aria-label="Manage dashboard" title="Manage dashboard">⋯</summary>
-                            <div class="inspector-management-actions" role="group" aria-label="Dashboard management"></div>
-                        </details>{{ end }}
                     </div>
                 </div>
                 <div class="inspector-control" data-inspector-page-control>
                     <label for="inspector-page">Page</label>
                     <div class="inspector-picker">
                         <select id="inspector-page" data-inspector-page></select>
-                        {{ if .Editor }}<details class="inspector-management" data-inspector-page-menu hidden>
-                            <summary aria-label="Manage page" title="Manage page">⋯</summary>
-                            <div class="inspector-management-actions" role="group" aria-label="Page management"></div>
-                        </details>{{ end }}
                     </div>
                 </div>
                 <div class="inspector-control inspector-sizing">
