@@ -145,6 +145,34 @@ def github(*args, payload=None):
     return json.loads(run("gh", "api", *args, input_bytes=data, timeout=60).stdout)
 
 
+
+def decode_paginated_json(data):
+    """Decode combined arrays or consecutive JSON response pages."""
+    decoder = json.JSONDecoder()
+    text = data.decode("utf-8")
+    pages = []
+    position = 0
+    while position < len(text):
+        while position < len(text) and text[position].isspace():
+            position += 1
+        if position == len(text):
+            break
+        page, position = decoder.raw_decode(text, position)
+        if not isinstance(page, (list, dict)):
+            raise ValueError("invalid paginated GitHub response")
+        if pages and type(page) is not type(pages[0]):
+            raise ValueError("inconsistent paginated GitHub response")
+        pages.append(page)
+    if not pages:
+        raise ValueError("empty paginated GitHub response")
+    return pages
+
+
+def github_pages(endpoint):
+    result = run("gh", "api", "--paginate", endpoint, timeout=60)
+    return decode_paginated_json(result.stdout)
+
+
 def verify_ref(repo, tag):
     tag_object = git("rev-parse", "--verify", f"refs/tags/{tag}").strip().decode()
     ref = github(f"repos/{repo}/git/ref/tags/{tag}")
@@ -163,7 +191,7 @@ def require_body(release, tag, notes, draft):
 
 
 def prepare_draft(repo, tag, notes):
-    pages = github("--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
+    pages = github_pages(f"repos/{repo}/releases?per_page=100")
     matches = []
     for page in pages:
         for release in page:
@@ -191,7 +219,7 @@ def require_prior_publisher(repo, tag, revision, run_id, attempt):
     # A run can fail after publishing, including inside GoReleaser. Only a
     # completed publisher step proves its asset and image stages finished.
     for prior in range(attempt - 1, 0, -1):
-        pages = github("--paginate", "--slurp",
+        pages = github_pages(
                        f"repos/{repo}/actions/runs/{run_id}/attempts/{prior}/jobs?per_page=100")
         for page in pages:
             for job in page["jobs"]:
@@ -209,7 +237,7 @@ def require_successful_workflow(repo, workflow, tag, revision):
     if not workflow or workflow in (".", ".."):
         raise ValueError("missing release workflow ID or filename")
     workflow = quote(workflow, safe="")
-    pages = github("--paginate", "--slurp",
+    pages = github_pages(
                    f"repos/{repo}/actions/workflows/{workflow}/runs?event=push&head_sha={revision}&per_page=100")
     if any(run.get("head_sha") == revision and run.get("head_branch") == tag
            and run.get("event") == "push" and run.get("status") == "completed" and run.get("conclusion") == "success"
@@ -225,7 +253,7 @@ def next_report(stable, dev, fork, repo):
     tags = git("tag", "--merged", stable_ref, "--list", f"v*-{fork}.r*").decode().splitlines()
     published = {
         release["tag_name"]
-        for page in github("--paginate", "--slurp", f"repos/{repo}/releases?per_page=100")
+        for page in github_pages(f"repos/{repo}/releases?per_page=100")
         for release in page
         if release.get("draft") is False and release.get("prerelease") is False
         and release.get("published_at") and isinstance(release.get("tag_name"), str)

@@ -18,6 +18,48 @@ NEW = f"v0.8.8-{FORK}.r004"
 NOTES = "## What's new\r\n\r\n- **Éditeur** and `settings`  \r\n\r\n```yaml\r\na: β\r\n```".encode()
 
 
+
+class GitHubPaginationTest(unittest.TestCase):
+    def test_combined_release_array(self):
+        data = b'[{"id":1},{"id":2}]'
+        self.assertEqual(
+            release_notes.decode_paginated_json(data),
+            [[{"id": 1}, {"id": 2}]],
+        )
+
+    def test_consecutive_release_arrays(self):
+        data = b'[{"id":1}][{"id":2}]'
+        self.assertEqual(
+            release_notes.decode_paginated_json(data),
+            [[{"id": 1}], [{"id": 2}]],
+        )
+
+    def test_consecutive_workflow_objects(self):
+        data = b'{"workflow_runs":[{"id":1}]}{"workflow_runs":[{"id":2}]}'
+        self.assertEqual(
+            release_notes.decode_paginated_json(data),
+            [{"workflow_runs": [{"id": 1}]},
+             {"workflow_runs": [{"id": 2}]}],
+        )
+
+    def test_empty_release_array(self):
+        self.assertEqual(release_notes.decode_paginated_json(b"[]"), [[]])
+
+    def test_malformed_responses_fail_closed(self):
+        for data in (b"", b"null", b"[]{}", b"[]broken", b"{} {", b"123"):
+            with self.subTest(data=data):
+                with self.assertRaises(ValueError):
+                    release_notes.decode_paginated_json(data)
+
+    def test_pagination_does_not_require_slurp(self):
+        with patch.object(release_notes, "run") as run:
+            run.return_value.stdout = b"[]"
+            self.assertEqual(release_notes.github_pages("repos/test/releases"), [[]])
+            run.assert_called_once_with(
+                "gh", "api", "--paginate", "repos/test/releases", timeout=60
+            )
+
+
 class ReleaseWorkflowTest(unittest.TestCase):
     def setUp(self):
         working_directory = os.getcwd()
@@ -123,10 +165,10 @@ fi
         (self.repo / "dist/release-metadata.json").write_text("{}")
         (self.repo / ".glance-editor-browser.interrupted").mkdir()
         (self.repo / ".glance-editor-browser.interrupted/glance.yml").write_text("generated fixture")
-        self.shim("gh", f"""printf '%s\n' '{json.dumps([[
+        self.shim("gh", f"""printf '%s\n' '{json.dumps([
             dict(tag_name=OLD, draft=False, prerelease=False, published_at="2026-11-22T12:00:00Z"),
             dict(tag_name=f"v0.9.0-{FORK}.r001", draft=True, prerelease=False, published_at=None),
-        ]])}'
+        ])}'
 """)
         result = self.make("release-notes-next")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -211,13 +253,13 @@ esac
         workflow = dict(head_sha=self.revision, head_branch=NEW, event="push", status="completed", conclusion="failure")
         workflows = self.boundaries / "workflows.json"
         for incomplete in ([], [workflow], [dict(workflow, conclusion="success", head_sha=self.base)]):
-            workflows.write_text(json.dumps([{"workflow_runs": incomplete}]))
+            workflows.write_text(json.dumps({"workflow_runs": incomplete}))
             for target in ("release-finish", "deploy", "deploy-finish"):
                 result = self.make(target, "REPO=test/glance", "CI_RUN_RETRIES=1", f"DEPLOY_DIR={self.repo}")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("no successful formal release workflow", result.stderr)
                 self.assertNotIn("docker", self.trace.read_text())
-        workflows.write_text(json.dumps([{"workflow_runs": [dict(workflow, conclusion="success")]}]))
+        workflows.write_text(json.dumps({"workflow_runs": [dict(workflow, conclusion="success")]}))
         result = self.make("deploy", "REPO=test/glance", f"DEPLOY_DIR={self.repo}")
         self.assertIn("Verified published release notes", result.stdout)
         self.assertIn("docker", self.trace.read_text())
@@ -253,14 +295,14 @@ printf '%s\n' 'edited during validation' > '.git/approved notes.md'
 
     def test_existing_draft_and_published_notes_must_match_exactly(self):
         payload = dict(name=NEW, tag_name=NEW, draft=True, prerelease=False, body=NOTES.decode())
-        with patch.object(release_notes, "github", side_effect=([[]], payload)) as api:
+        with patch.object(release_notes, "github_pages", return_value=[[]]), patch.object(release_notes, "github", return_value=payload) as api:
             self.assertEqual(release_notes.prepare_draft("test/glance", NEW, NOTES), "draft")
             self.assertEqual(api.call_args.kwargs["payload"]["body"].encode(), NOTES)
-        with patch.object(release_notes, "github", return_value=[[payload]]) as api:
+        with patch.object(release_notes, "github_pages", return_value=[[payload]]) as api:
             self.assertEqual(release_notes.prepare_draft("test/glance", NEW, NOTES), "draft")
             api.assert_called_once()
         payload.update(draft=False, published_at="2026-12-03T12:00:00Z")
-        with patch.object(release_notes, "github", return_value=[[payload]]):
+        with patch.object(release_notes, "github_pages", return_value=[[payload]]):
             self.assertEqual(release_notes.prepare_draft("test/glance", NEW, NOTES), "published")
             payload["body"] += "\n"
             with self.assertRaisesRegex(ValueError, "differ"):
@@ -282,7 +324,7 @@ case "$*" in
   *) exit 99 ;;
 esac
 """)
-        (self.boundaries / "releases.json").write_text(json.dumps([[payload]]))
+        (self.boundaries / "releases.json").write_text(json.dumps([payload]))
         (self.boundaries / "tag.json").write_text(json.dumps({
             "ref": f"refs/tags/{NEW}", "object": {"sha": self.git("rev-parse", NEW), "type": "tag"},
         }))
@@ -301,11 +343,11 @@ esac
             ("missing jobs", "2", []),
         ):
             with self.subTest(name=name):
-                (self.boundaries / "jobs.json").write_text(json.dumps([{"jobs": jobs}]))
+                (self.boundaries / "jobs.json").write_text(json.dumps({"jobs": jobs}))
                 result = subprocess.run([*command, attempt], env=env, capture_output=True, text=True, timeout=10)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
-        (self.boundaries / "jobs.json").write_text(json.dumps([{"jobs": [job]}]))
+        (self.boundaries / "jobs.json").write_text(json.dumps({"jobs": [job]}))
         result = subprocess.run([*command, "2"], env=env, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "published\n")
