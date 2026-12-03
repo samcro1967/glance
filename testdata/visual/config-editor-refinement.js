@@ -121,7 +121,7 @@ async function draftRecovery(page, directory, helpers) {
     }
     await retry.waitFor();
     assert.equal(await ui(page, 'mode').textContent(), 'Editing paused');
-    assert.equal(await ui(page, 'pending-count').textContent(), '1 pending');
+    assert.equal(await ui(page, 'pending-count').textContent(), '1 pending change');
     assert.equal(await review.isVisible(), false);
     await dashboard.selectOption({ label: 'Default' });
     await dashboard.selectOption({ label: 'Global' });
@@ -601,7 +601,7 @@ async function measure(page, mobile, helpers) {
             await button(page, 'Review & apply').click();
             await ui(page, 'review').waitFor();
         }, page) });
-        await button(ui(page, 'review'), 'Back to settings').click();
+        await button(ui(page, 'review'), 'Continue editing').click();
         await discard(page);
     }
     console.log('Editable scale samples', JSON.stringify({ viewport: page.viewportSize(), samples: rows }));

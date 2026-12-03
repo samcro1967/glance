@@ -2,6 +2,18 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
+const footerFixture = [
+    "  left: # keep the region comment",
+    "    - type: link",
+    "      title: Weather",
+    "      url: https://weather.example.test/",
+    "      position: 3 # weather placement",
+    "    - type: link",
+    "      title: GlanceApp",
+    "      url: https://glance.example.test/",
+    "      position: 1 # glance placement",
+].join("\n");
+
 async function prepare(directory) {
     const config = path.join(directory, "config");
     const root = path.join(config, "glance.yml");
@@ -17,7 +29,8 @@ async function prepare(directory) {
         "          timezone: America/Chicago", "          at: 2026-12-02T21:00:00-06:00", "          sections: [sun, moon] # keep");
     await fs.writeFile(path.join(config, "final-bookmarks.yml"), bookmarks.join("\n") + "\n", { mode: 0o600 });
     const source = await fs.readFile(root, "utf8");
-    await fs.writeFile(root, source.replace(/^dashboards:/m, "  $include: final-bookmarks.yml\ndashboards:")
+    await fs.writeFile(root, source.replace("  left: [] # keep the region comment", footerFixture)
+        .replace(/^dashboards:/m, "  $include: final-bookmarks.yml\ndashboards:")
         .replace(/^  Default:/m, "  Default:\n    - bookmarks-review")
         .replace("  Workbench: [second-fixture]\n  Included: [included-news]\n",
             '  "Test":\n    - "second-fixture"\n\n  Admin:\n    - included-news\n    # - disabled-page\n    - second-fixture # keep\n'));
@@ -25,6 +38,142 @@ async function prepare(directory) {
 
 const ui = (page, name) => page.locator("[data-inspector-" + name + "]");
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+
+async function verifyFooterPreview({ page, base, root, capture, selectItem, submitReview }) {
+    const before = await fs.readFile(root, "utf8");
+    const editable = () => ui(page, "mode").filter({ hasText: /^Editable$/ }).waitFor();
+    const lanes = () => ui(page, "layout").locator(".inspector-footer-map > section").allTextContents();
+    const dashboard = await page.context().newPage();
+    const dashboardOrder = async () => {
+        await dashboard.goto(base + "/editor-fixture");
+        return (await dashboard.locator(".footer-micro-group-left a").allTextContents()).map(text => text.trim());
+    };
+    const item = () => selectItem(page, "GlanceApp, link", ["Footer", "Footer left"]);
+    const position = page.locator(".inspector-property").filter({ has: page.locator("dt", { hasText: /^Position$/ }) });
+    const stage = async direction => {
+        await item();
+        await button(page.locator("[data-layout-management]"), "Move " + direction).click();
+    };
+    const apply = async () => {
+        const [result] = await Promise.all([
+            page.waitForResponse(reply => new URL(reply.url()).pathname.endsWith("/editor/transactions") && reply.request().method() === "POST"),
+            submitReview(page, button(page, "Review & apply")),
+        ]);
+        assert.equal((await result.json()).outcome, "activated");
+        await editable();
+    };
+    try {
+        await ui(page, "dashboard").selectOption("global");
+        await editable();
+        await item();
+        assert.deepEqual(await dashboardOrder(), ["GlanceApp", "Weather"]);
+        const accepted = await lanes();
+        assert.match(accepted[0], /Position 1.*GlanceApp/);
+        assert.equal(await position.getByRole("spinbutton", { name: "Position", exact: true }).inputValue(), "1");
+        await stage("down");
+        const preview = await lanes();
+        assert.match(preview[0], /Position 1.*Weather/);
+        assert.match(preview[1], /Position 3.*GlanceApp/);
+        assert.match(await position.innerText(), /3\s+Staged position/);
+        await capture("footer-draft");
+        await selectItem(page, "Weather, link", ["Footer", "Footer left"]);
+        assert.match(await position.innerText(), /1\s+Staged position/);
+        await item();
+        assert.equal(await fs.readFile(root, "utf8"), before);
+        await button(page, "Show accepted layout").click();
+        assert.deepEqual(await lanes(), accepted);
+        assert.equal(await position.getByRole("spinbutton", { name: "Position", exact: true }).inputValue(), "1");
+        await button(page, "Preview draft").click();
+        assert.deepEqual(await lanes(), preview);
+        await button(page, "Undo").click();
+        assert.deepEqual(await lanes(), accepted);
+        await button(page, "Redo").click();
+        assert.deepEqual(await lanes(), preview);
+        await button(page, "Discard").click();
+        await button(page, "Discard draft").click();
+        assert.deepEqual(await lanes(), accepted);
+        await stage("down");
+        await button(page, "Review & apply").click();
+        assert.match(await ui(page, "review").innerText(), /Place GlanceApp after Weather/);
+        await capture("footer-review");
+        await page.keyboard.press("Escape");
+        await apply();
+        assert.equal(await fs.readFile(root, "utf8"),
+            before.replace("position: 3 # weather", "position: 1 # weather").replace("position: 1 # glance", "position: 3 # glance"));
+        assert.deepEqual(await dashboardOrder(), ["Weather", "GlanceApp"]);
+        await stage("up");
+        assert.deepEqual(await lanes(), accepted);
+        await apply();
+        assert.equal(await fs.readFile(root, "utf8"), before);
+        assert.deepEqual(await dashboardOrder(), ["GlanceApp", "Weather"]);
+        await ui(page, "dashboard").selectOption({ label: "Default" });
+        await editable();
+        console.log("Footer draft, selected positions, review, exact YAML and runtime matched in both directions.");
+    } finally {
+        await dashboard.close();
+    }
+}
+
+async function verifyRefreshGating(page, selectItem, capture) {
+    const editable = () => ui(page, "mode").filter({ hasText: /^Editable$/ }).waitFor();
+    await ui(page, "dashboard").selectOption("global");
+    await editable();
+    await selectItem(page, "Footer left", ["Footer"]);
+    const add = button(page, "Add micro-widget");
+    await add.click();
+    const library = ui(page, "library");
+    await library.waitFor();
+    const oldAction = await add.elementHandle();
+    const oldChoice = await button(library, "Clock").elementHandle();
+    const snapshot = Promise.withResolvers();
+    const capability = Promise.withResolvers();
+    const snapshotHeld = Promise.withResolvers();
+    const capabilityHeld = Promise.withResolvers();
+    await page.route("**/api/config-inspector/snapshot", async route => {
+        snapshotHeld.resolve();
+        await snapshot.promise;
+        await route.continue();
+    });
+    await page.route("**/api/config-inspector/editor?scope=**", async route => {
+        capabilityHeld.resolve();
+        await capability.promise;
+        await route.continue();
+    });
+    const check = async () => {
+        assert.equal(await ui(page, "mode").innerText(), "Refreshing");
+        assert.equal(await library.isVisible(), false);
+        assert.equal(await page.locator("[data-editor-handle]:enabled:visible").count(), 0);
+        await oldAction.evaluate(action => action.focus());
+        await page.keyboard.press("Enter");
+        await oldAction.dispatchEvent("click");
+        await oldChoice.dispatchEvent("click");
+        assert.equal(await page.locator("dialog[open]").count(), 0);
+        assert.equal(await ui(page, "pending-count").isVisible(), false);
+    };
+    try {
+        // A browser restore can refresh while its prior view has a modal open.
+        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+        await snapshotHeld.promise;
+        await check();
+        await capture("refresh-gated");
+        snapshot.resolve();
+        await capabilityHeld.promise;
+        await check();
+    } finally {
+        snapshot.resolve();
+        capability.resolve();
+        await page.unrouteAll({ behavior: "wait" });
+    }
+    await editable();
+    await add.focus();
+    await page.keyboard.press("Enter");
+    await library.waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await add.evaluate(action => document.activeElement === action), true);
+    await ui(page, "dashboard").selectOption({ label: "Default" });
+    await editable();
+    console.log("Snapshot and capability refresh blocked stale keyboard and dialog actions, then restored editing.");
+}
 
 async function run({ browser, directory, base, workspace, signIn, selectItem, submitReview }) {
     const baseline = process.env.GLANCE_EDITOR_FINAL_BASELINE === "1";
@@ -105,6 +254,8 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, su
                     await move("Admin", "down", before);
                     await chooseDashboard("Default");
                     console.log("Dashboard movement in both directions preserved commented memberships and restored exact YAML; menu headings passed.");
+                    await verifyFooterPreview({ page, base, root, capture, selectItem, submitReview });
+                    await verifyRefreshGating(page, selectItem, capture);
                 }
                 assert.equal(await page.locator("meta[name=color-scheme]").getAttribute("content"), light ? "light" : "dark");
                 await choose("Hearth review");
@@ -148,6 +299,14 @@ async function run({ browser, directory, base, workspace, signIn, selectItem, su
                 await button(page.getByRole("group", { name: "Layout disclosure" }), "Expand all").click();
                 const deep = button(layout, "The Weather Channel");
                 await deep.click();
+                if (!baseline && width >= 740) {
+                    const groups = layout.locator('[data-layout-group-boundary][data-layout-collection="collection-item"]');
+                    assert.deepEqual(await groups.evaluateAll(items => items.map(item => item.querySelector("button").title)),
+                        ["Reference", "Shopping", "Weather"]);
+                    assert.equal(await ui(page, "outline").locator("[data-layout-group-boundary]").count(), 0);
+                    assert.equal(await layout.locator('[data-layout-collection="collection"][data-layout-group-boundary]').count(), 0);
+                    await capture("bookmarks-named-boundaries");
+                }
                 if (width >= 740) {
                     assert.equal(await deep.getAttribute("aria-pressed"), "true");
                     const management = page.locator("[data-layout-management]");

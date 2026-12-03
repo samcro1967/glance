@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { columnLayoutLabel, collectionActionLabel, collectionItemName, createInspectorEditor, dashboardInitialPageLabels, editorFieldKey, globalSettingSection, isStructuralField, localIconPreview, reviewScalar, settingsCollections, settingsGroups, stagedFormLabel, structuralPresentation } from '../../internal/glance/static/js/config-inspector-editor.js';
+import { columnLayoutLabel, collectionActionLabel, collectionItemName, createInspectorEditor, dashboardInitialPageLabels, editorFieldKey, globalSettingSection, isStructuralField, localIconPreview, projectFooterPositions, reviewScalar, settingsCollections, settingsGroups, stagedFormLabel, structuralPresentation, widgetDisplayLabel } from '../../internal/glance/static/js/config-inspector-editor.js';
+
+test('widget catalogs and Layout share canonical acronyms and retain established titles', () => {
+    for (const [id, label] of [['rss', 'RSS'], ['custom-api', 'Custom API'], ['dns-stats', 'DNS Stats']]) {
+        assert.equal(widgetDisplayLabel(id), label);
+        assert.equal(widgetDisplayLabel(id, true), label);
+    }
+    assert.equal(widgetDisplayLabel('status-bar', true), 'Status Bar');
+    assert.equal(widgetDisplayLabel('status-bar'), 'Status bar');
+});
+
+test('footer preview swaps verified neighboring positions without changing accepted values', () => {
+    const positions = [1, 3, 5];
+    assert.deepEqual([...projectFooterPositions(positions, 0, 'move-down')], [[0, 3], [1, 1]]);
+    assert.deepEqual([...projectFooterPositions(positions, 2, 'move-up')], [[2, 3], [1, 5]]);
+    assert.deepEqual(positions, [1, 3, 5]);
+    assert.equal(projectFooterPositions(positions, 0, 'move-up'), undefined);
+    assert.equal(projectFooterPositions(positions, 2, 'move-down'), undefined);
+    assert.equal(projectFooterPositions(positions, 0, 'remove-widget'), undefined);
+    assert.equal(projectFooterPositions([1, undefined], 0, 'move-down'), undefined);
+    assert.equal(projectFooterPositions([1, 1], 0, 'move-down'), undefined);
+});
 
 test('structural titles share display metadata without modifying authoritative labels', () => {
     const column = { kind: 'section', label: 'Column 3 · medium' };
@@ -138,7 +159,7 @@ function component(t, requests, contextScope) {
             close() { this.open = false; },
             addEventListener(event, callback) { handlers.set(event, callback); },
             dispatch(event) { return handlers.get(event)?.({ preventDefault() {} }); },
-            querySelectorAll() { return inputs; },
+            querySelectorAll(selector) { return selector === '[data-editor-handle]' ? inputs : []; },
         };
     };
     function find(name) {
@@ -174,6 +195,27 @@ function capability(revision = 'snapshot', fields = [rootField, nestedField]) {
         expires: new Date(Date.now() + 60_000).toISOString(), fields,
     }));
 }
+
+test('a refresh closes existing dialogs and rejects old action handlers across capability replacement', async t => {
+    const { editor, find, input } = component(t, [() => capability(), () => capability()]);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    const old = input('page.0', 'center-vertically');
+    assert.equal(old.disabled, false);
+    for (const name of ['review', 'discard-dialog', 'library', 'include-dialog']) find(name).showModal();
+    editor.reset(false, true);
+    assert.equal(find('mode').textContent, 'Refreshing');
+    assert.equal(old.disabled, true);
+    for (const name of ['review', 'discard-dialog', 'library', 'include-dialog']) assert.equal(find(name).open, false);
+    old.checked = true;
+    old.dispatch('change');
+    assert.equal(find('pending-count').hidden, true);
+    await editor.snapshot({ revision: 'snapshot', snapshot: view });
+    assert.equal(input('page.0', 'center-vertically').disabled, true);
+    editor.finishRefresh();
+    old.dispatch('change');
+    assert.equal(find('pending-count').hidden, true);
+    assert.equal(input('page.0', 'center-vertically').disabled, false);
+});
 
 test('editor fields use stable page, region and nested widget coordinates', () => {
     assert.equal(editorFieldKey(rootField, view), 'page.0:center-vertically');
@@ -836,7 +878,7 @@ test('transport failures pause cross-context editing and retain the draft until 
     scope = 'global';
     await editor.navigate();
     assert.equal(find('mode').textContent, 'Editing paused');
-    assert.equal(find('pending-count').textContent, '1 pending');
+    assert.equal(find('pending-count').textContent, '1 pending change');
     assert.equal(find('apply').hidden, true);
     assert.equal(find('discard').hidden, false);
     assert.equal(editor.blocksRefresh(), true);

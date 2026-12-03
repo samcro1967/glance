@@ -133,10 +133,6 @@ async function fillFields(scope, fields, values, creation) {
     }
 }
 
-function libraryTitle(kind) {
-    return kind.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
-}
-
 function requiredBlockMessage(fields) {
     for (const field of fields) {
         if (!field.required) continue;
@@ -166,6 +162,7 @@ function assertRootInsertion(before, after) {
 }
 
 async function runBatch({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview, captureSettings }, actor, batch) {
+    const { widgetDisplayLabel } = await import('../../internal/glance/static/js/config-inspector-editor.js');
     const expected = new Set(batch.map(row => row.Catalog + '/' + row.Type));
     const report = [];
     const context = await browser.newContext({ ignoreHTTPSErrors: true,
@@ -228,7 +225,7 @@ async function runBatch({ browser, directory, base, workspace, signIn, selectIte
                         assert.equal(await profile.count(), 0, 'Ordinary writers can see the provider profile action');
                         await (await treeAdd(page, parent, add)).click();
                         const library = page.getByRole('dialog', { name: dialog, exact: true });
-                        await library.getByRole('button', { name: libraryTitle(row.Type), exact: true }).click();
+                        await library.getByRole('button', { name: widgetDisplayLabel(row.Type, true), exact: true }).click();
                         const create = library.getByRole('button', { name: 'Stage creation', exact: true });
                         await create.waitFor();
                         const live = await capability;
@@ -271,14 +268,19 @@ async function runBatch({ browser, directory, base, workspace, signIn, selectIte
                     assert.equal(await added.getAttribute('data-widget-type'), row.Type, 'Activated tree showed an unexpected widget type');
                     await added.locator(':scope > .inspector-tree-line .inspector-tree-label').click();
                     const removeLabel = row.Profile ? 'Remove profiled widget' : 'Remove widget';
+                    const management = page.locator('[data-layout-management]');
+                    const footerActions = management.getByRole('button', { name: /^More actions for / });
+                    const actionScope = catalog === 'footer' ? page.locator('[data-inspector-item-actions]:popover-open') : management;
+                    const remove = actionScope.getByRole('button', { name: removeLabel, exact: true });
                     if (captureSettings) {
-                        await page.locator('[data-layout-management]').getByRole('button', { name: removeLabel, exact: true }).waitFor();
+                        await (catalog === 'footer' ? footerActions : remove).waitFor();
                         const more = properties.locator('.inspector-more-settings > summary');
                         if (await more.isVisible()) await more.click();
                         assertCredentialsHidden(await properties.innerText());
                         await captureSettings(page, row);
                     }
-                    await page.locator('[data-layout-management]').getByRole('button', { name: removeLabel, exact: true }).click();
+                    if (catalog === 'footer') await footerActions.click();
+                    await remove.click();
                     await apply();
                     assert.deepEqual(await snapshotFiles(sourceDir), original, 'Removal did not restore every source byte');
                     report.push({ case: caseName, outcome: row.Profile ? 'profile-created-activated-removed' : 'created-activated-removed' });

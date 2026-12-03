@@ -43,12 +43,17 @@ export function stagedFormLabel(property) {
 }
 
 // Presentation only: never use these labels to resolve YAML ownership or keys.
+export function widgetDisplayLabel(type, catalog = false) {
+    if (type === 'dns-stats') return 'DNS Stats';
+    const words = type.replaceAll('-', ' ').replace(/\b(?:api|rss|html|css|url|ics|dns|http|https)\b/g, word => word.toUpperCase());
+    return words.replace(catalog ? /\b\w/g : /^./, char => char.toUpperCase());
+}
+
 export function structuralPresentation(node, children = []) {
     const column = node.kind === 'section' && /^(Column(?: \d+)?)(?: · (small|medium|full))?$/.exec(node.label);
     if (column) return { title: column[1], width: column[2] };
     if (node.scope === 'page-theme') return { title: 'Page theme' };
     const widget = ['widget', 'micro'].includes(node.kind);
-    const humanize = type => type.replaceAll('-', ' ').replace(/\b(?:api|rss|html|css|url|ics|dns|http|https)\b/g, word => word.toUpperCase()).replace(/^./, char => char.toUpperCase());
     const inheritedTitle = widget && node.fields?.find(field => field.name === 'title' && field.state === 'inherited' && field.value)?.value;
     const unnamed = widget && node.type && node.label === node.type && !inheritedTitle &&
         !node.fields?.some(field => field.name === 'title' && field.state === 'configured' && field.value === node.label);
@@ -56,14 +61,26 @@ export function structuralPresentation(node, children = []) {
     const container = widget && widgetChildren.length > 0;
     const memberNames = unnamed && ['group', 'stack'].includes(node.type) ? widgetChildren.slice(0, 2).map(child => structuralPresentation(child.node).title) : [];
     return {
-        title: memberNames.length ? memberNames.join(', ') + (widgetChildren.length > memberNames.length ? ' +' + (widgetChildren.length - memberNames.length) : '') : inheritedTitle || (unnamed ? humanize(node.type) : node.label),
+        title: memberNames.length ? memberNames.join(', ') + (widgetChildren.length > memberNames.length ? ' +' + (widgetChildren.length - memberNames.length) : '') : inheritedTitle || (unnamed ? widgetDisplayLabel(node.type) : node.label),
         count: container ? widgetChildren.length : node.kind === 'collection' ? children.length : undefined,
-        type: widget && node.type && !container && !unnamed ? humanize(node.type) : undefined,
+        type: widget && node.type && !container && !unnamed ? widgetDisplayLabel(node.type) : undefined,
     };
 }
 
 export function columnLayoutLabel(layout) {
     return layout.split(',').map(size => size[0].toUpperCase() + size.slice(1)).join(' / ');
+}
+
+// The footer compiler swaps the explicit positions of adjacent runtime entries.
+// Keep the accepted position values and source coordinates untouched.
+export function projectFooterPositions(positions, index, action) {
+    const step = action === 'move-up' ? -1 : action === 'move-down' ? 1 : 0;
+    const neighbor = index + step;
+    const here = positions[index];
+    const there = positions[neighbor];
+    if (!step || !Number.isInteger(here) || !Number.isInteger(there) ||
+        here < 1 || here > 5 || there < 1 || there > 5 || here === there) return;
+    return new Map([[index, there], [neighbor, here]]);
 }
 
 export function dashboardInitialPageLabels(pages) {
@@ -290,7 +307,7 @@ function fieldKind(field) {
 export function createInspectorEditor({ endpoint, find, render, reload, focusSelection, create, selectionLabel, contextScope, describeSource, sharedDashboardLabels,
     draftChanged, markDraftChanges, describeSelection }) {
     if (!endpoint) return {
-        snapshot() {}, navigate() {}, reset() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
+        snapshot() {}, navigate() {}, reset() {}, finishRefresh() {}, control() {}, alternateFields() { return []; }, enumerationIncomplete() { return false; }, blocksRefresh() { return false; },
         dashboardRemovalBlockedByAccess() { return false; },
     };
     const bar = find('edit-bar');
@@ -319,6 +336,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     let epoch = 0;
     let snapshotResult, loadedScope, desiredScope, scopeLoad;
     let loading = false;
+    let refreshing = false;
     let paused = false;
     let expired = false;
     let structuralChange;
@@ -333,6 +351,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
 
 
     function changeDraft(handle, next) {
+        if (!canMutate()) return;
         const previous = draft.get(handle);
         if (previous === next || previous && next && previous.reset === next.reset &&
             JSON.stringify(previous.value) === JSON.stringify(next.value)) return;
@@ -344,7 +363,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function restoreDraft(from, to) {
-        if (!from.length || busy || loading || blocked || pending) return;
+        if (!from.length || !canMutate()) return;
         to.push([...draft]);
         const restored = from.pop();
         draft.clear();
@@ -365,7 +384,12 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function blocksRefresh() {
-        return busy || draft.size > 0;
+        return refreshing || loading || busy || draft.size > 0;
+    }
+
+    function canMutate() {
+        return !refreshing && !loading && !busy && !paused && !blocked && !pending &&
+            Date.parse(capability?.expires) > Date.now();
     }
 
     function enumerationIncomplete() {
@@ -375,33 +399,39 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
 
     function update() {
         const editable = capability && (fields.size || draft.size) && !paused && !blocked && !pending;
-        mode.textContent = loading ? 'Loading' : paused ? 'Editing paused' : editable ? 'Editable' : expired ? 'Read only · Session expired' : 'Read only';
-        mode.dataset.display = editable && !loading ? 'editable' : expired ? 'expired' : 'status';
-        mode.dataset.editorScope = loading ? '' : loadedScope ?? '';
+        const verifying = refreshing || loading;
+        mode.textContent = refreshing ? 'Refreshing' : loading ? 'Loading' : paused ? 'Editing paused' : editable ? 'Editable' : expired ? 'Read only · Session expired' : 'Read only';
+        mode.dataset.display = verifying ? 'refreshing' : editable ? 'editable' : expired ? 'expired' : 'status';
+        mode.dataset.editorScope = verifying ? '' : loadedScope ?? '';
         pendingCount.hidden = !draft.size;
-        pendingCount.textContent = draft.size ? draft.size + ' pending' : '';
+        pendingCount.textContent = draft.size ? draft.size + (draft.size === 1 ? ' pending change' : ' pending changes') : '';
         limits.hidden = loading || !enumerationIncomplete();
         limits.textContent = limits.hidden ? '' :
             'Editing options are incomplete because this configuration context reached an editor enumeration limit. Shown controls are available. Other controls may not have been checked.';
         bar.hidden = !loading && !draft.size && !future.length && !pending && !blocked && !message;
-        undo.disabled = !past.length || busy || loading || paused || Boolean(blocked || pending);
-        redo.disabled = !future.length || busy || loading || paused || Boolean(blocked || pending);
+        const controlsAvailable = canMutate();
+        undo.disabled = !past.length || !controlsAvailable;
+        redo.disabled = !future.length || !controlsAvailable;
         if (draft.size) globalThis.addEventListener?.('beforeunload', protectDraft);
         else globalThis.removeEventListener?.('beforeunload', protectDraft);
         apply.hidden = !editable || !draft.size;
         discard.hidden = !(editable || paused) || !draft.size;
         retryControls.hidden = !paused;
-        retryControls.disabled = loading || busy;
+        retryControls.disabled = verifying || busy;
         check.hidden = !pending || Boolean(blocked);
-        apply.disabled = discard.disabled = loading || busy || !draft.size;
-        check.disabled = Boolean(busy);
-        refresh.disabled = loading || blocksRefresh();
+        apply.disabled = !controlsAvailable || !draft.size;
+        discard.disabled = verifying || busy || !draft.size;
+        check.disabled = verifying || Boolean(busy);
+        refresh.disabled = blocksRefresh();
+        for (const trigger of find('content').querySelectorAll('[data-editor-menu]')) {
+            trigger.disabled = !controlsAvailable;
+        }
         const stagedAction = isStructuralField(draft.values().next().value?.field);
         const files = draftFiles();
         const controls = [...find('content').querySelectorAll('[data-editor-handle]'),
             ...find('item-actions').querySelectorAll('[data-editor-handle]')];
         for (const input of controls) {
-            input.disabled = loading || busy || (files.size >= maxFiles && !files.has(input.dataset.editorFile)) ||
+            input.disabled = !controlsAvailable || (files.size >= maxFiles && !files.has(input.dataset.editorFile)) ||
                 ((stagedAction || input.dataset.editorAction === 'true' || draft.size === maxOperations) &&
                     draft.size > 0 && !draft.has(input.dataset.editorHandle));
             const row = input.closest?.('[data-setting-kind]');
@@ -427,12 +457,15 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         status.textContent = loading ? 'Loading editing controls…' : [message, editable && draftStatus].filter(Boolean).join(' ');
     }
 
+    function closeMutationDialogs() {
+        for (const dialog of [review, discardDialog, library, includeDialog]) {
+            if (dialog.open) dialog.close();
+        }
+        libraryChoice = includeChoice = undefined;
+    }
+
     function clearCapability() {
-        if (review.open) review.close();
-        if (discardDialog.open) discardDialog.close();
-        if (library.open) library.close();
-        if (includeDialog.open) includeDialog.close();
-        libraryChoice = undefined;
+        closeMutationDialogs();
         paused = false;
         capability = loadedScope = undefined;
         fields.clear();
@@ -442,16 +475,22 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         clearTimeout(timer);
     }
 
-    function reset(accessLost = false) {
+    function reset(accessLost = false, snapshotRefresh = false) {
         epoch++;
         snapshotResult = desiredScope = scopeLoad = undefined;
         loading = expired = false;
+        refreshing = snapshotRefresh;
         clearCapability();
         if (accessLost) {
             pending = blocked = message = undefined;
         } else if (!pending && !blocked) {
             message = '';
         }
+        update();
+    }
+
+    function finishRefresh() {
+        refreshing = false;
         update();
     }
 
@@ -470,6 +509,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         past.length = future.length = 0;
         const current = ++epoch;
         loading = true;
+        closeMutationDialogs();
         fields.clear();
         fieldsByNode.clear();
         render();
@@ -489,6 +529,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             if (current !== epoch) return;
             scopeLoad = undefined;
             loading = false;
+            refreshing = false;
             render();
             update();
         });
@@ -615,8 +656,10 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function control(key, label, property, create, context, compact = false, dashboardLabel) {
-        const field = fields.get(key + ':' + property);
+        const controlKey = key + ':' + property;
+        const field = fields.get(controlKey);
         if (!capability || loading || paused || blocked || pending || !field) return undefined;
+        const canUseControl = () => canMutate() && fields.get(controlKey) === field;
         const row = create(field.kind === 'template' ? 'div' : 'label', undefined, 'inspector-edit-field');
         const proposed = draft.get(field.handle);
         const value = proposed?.value ?? field.value;
@@ -639,6 +682,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             trigger.dataset.editorFile = field.file;
             trigger.dataset.editorAction = 'true';
             trigger.addEventListener('click', () => {
+                if (!canUseControl()) return;
                 find('include-heading').textContent = label;
                 find('include-help').textContent = field.property.endsWith('attach-include')
                     ? 'Enter a sibling YAML file that already contains the same definition.'
@@ -669,7 +713,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             trigger.dataset.editorHandle = field.handle;
             trigger.dataset.editorFile = field.file;
             trigger.addEventListener('click', () => {
+                if (!canUseControl()) return;
                 libraryChoice = { field, label, choose: choice => {
+                    if (!canUseControl()) return;
                     stage({ value: choice });
                     if (field.catalog === 'widget' || field.catalog === 'micro') {
                         const creation = Array.isArray(choice) && choice[0] === 'new-include' ? choice[2] : choice;
@@ -688,7 +734,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 librarySearch.value = '';
                 configureCategories(field);
                 searchLabel.hidden = librarySearch.hidden = field.options.length === 1;
-                const formContext = field.property === 'create-dashboard' ? '' : context;
+                const formContext = ['create-dashboard', 'add-page-include'].includes(field.property) ? '' : context;
                 find('library-context').textContent = formContext ?? '';
                 find('library-context').hidden = !formContext;
                 showLibraryForm(false);
@@ -721,6 +767,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             action.dataset.editorHandle = field.handle;
             action.dataset.editorFile = field.file;
             action.addEventListener('click', () => {
+                if (!canUseControl()) return;
                 if (draft.has(field.handle)) changeDraft(field.handle);
                 else if (!draft.size) stage({ value: true });
                 showAction(draft.has(field.handle));
@@ -811,6 +858,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             reset.dataset.resetStaged = String(Boolean(removing));
         };
         const stageInput = () => {
+            if (!canUseControl()) return;
             const numeric = kind === 'integer' || kind === 'decimal';
             const next = kind === 'boolean' ? input.checked : numeric ? input.valueAsNumber : input.value;
             if (numeric && (!Number.isFinite(next) || (kind === 'integer' && !Number.isSafeInteger(next)))) {
@@ -843,6 +891,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         reset.dataset.editorReset = '';
         labelReset();
         reset.addEventListener('click', () => {
+            if (!canUseControl()) return;
             const removing = draft.get(field.handle)?.reset;
             if (removing) changeDraft(field.handle);
             else stage({ reset: true });
@@ -937,7 +986,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     async function checkStatus() {
-        if (!pending || blocked || busy) return;
+        if (!pending || blocked || busy || refreshing || loading) return;
         busy = true;
         update();
         try {
@@ -995,7 +1044,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             if (category && widgetCategory(value) !== category) continue;
             const description = grouped && schema.get(value);
             if (![value.replaceAll('-', ' '), value, description].some(text => text && text.toLowerCase().includes(filter))) continue;
-            const title = value.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
+            const title = grouped || field.catalog === 'widget-defaults' ? widgetDisplayLabel(value, true) :
+                value.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
             const item = create('button', title, 'inspector-library-item');
             item.type = 'button';
             if (description) {
@@ -1072,6 +1122,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
 
     function configureCreation(kind) {
         const choice = libraryChoice;
+        if (!choice || !canMutate()) return;
         if (!choice.field.catalog && !choice.field.creationFields) {
             choice.choose(kind);
             return;
@@ -1081,7 +1132,8 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         find('library-search-label').hidden = librarySearch.hidden = true;
         showLibraryForm(true);
         const formHeading = find('library-form-heading');
-        formHeading.textContent = 'Configure ' + kind.replaceAll('-', ' ');
+        formHeading.textContent = 'Configure ' + (['rss', 'custom-api', 'dns-stats'].includes(kind) ?
+            widgetDisplayLabel(kind) : kind.replaceAll('-', ' '));
         const form = create('form', undefined, 'inspector-creation-form');
         form.id = 'inspector-create-form';
         if (choice.field.catalog === 'widget-defaults') {
@@ -1110,6 +1162,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         submit.textContent = stagedFormLabel(choice.field.property);
         form.addEventListener('submit', event => {
             event.preventDefault();
+            if (!library.open || libraryChoice !== choice || !canMutate()) return;
             const values = fields.collect();
             const page = initialPage ? initialPage() : [];
             if (values !== null && page !== null && (choice.field.catalog !== 'widget-defaults' || values.length)) {
@@ -1427,10 +1480,11 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function openReview() {
-        if (busy || loading || paused || !capability || Date.parse(capability.expires) <= Date.now() || !draft.size || pending || review.open) return;
+        if (!canMutate() || !draft.size || review.open) return;
         const list = find('review-list');
         list.replaceChildren();
         const impacts = [];
+        let affectsDashboards = false;
         const groups = new Map();
         const files = new Set();
         for (const [handle, { field, label, context, dashboardLabel, selection, value, reset }] of draft) {
@@ -1448,6 +1502,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             remove.type = 'button';
             remove.setAttribute('aria-label', 'Remove ' + label + ' from draft');
             remove.addEventListener('click', () => {
+                if (!review.open || !canMutate()) return;
                 changeDraft(handle);
                 review.close();
                 render();
@@ -1491,6 +1546,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             groups.get(groupKey).append(row);
             if (field.property === 'remove-page-include') {
                 const dashboards = field.affectedDashboards ?? [];
+                affectsDashboards ||= dashboards.length > 0;
                 impacts.push('Remove the page reference and keep its file.' + (dashboards.length ?
                     ' Remove membership from ' + dashboards.join(', ') + '.' : ''));
             } else if (field.property === 'remove-from-dashboard') {
@@ -1525,6 +1581,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
                 impacts.push('Detached include files will be kept unchanged.');
             }
             if (field.sharedDashboards > 1 && field.property !== 'remove-from-dashboard') {
+                affectsDashboards = true;
                 const names = sharedDashboardLabels?.(field) ?? [];
                 impacts.push((context || 'This selection') + ' affects ' + field.sharedDashboards + ' dashboards' +
                     (names.length === field.sharedDashboards ? ' (' + names.join(', ') + ').' : '.'));
@@ -1532,7 +1589,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         }
         find('review-summary').textContent = draft.size + (draft.size === 1 ? ' change' : ' changes') +
             ' in ' + files.size + (files.size === 1 ? ' configuration file' : ' configuration files');
-        find('review-text').textContent = [...new Set(impacts)].join(' ');
+        const impactText = [...new Set(impacts)].join(' ');
+        find('review-text').textContent = affectsDashboards
+            ? 'I acknowledge the impact of these changes on the affected dashboards. ' + impactText : impactText;
         reviewImpact.hidden = !impacts.length;
         reviewConfirm.checked = false;
         reviewSubmit.disabled = !reviewImpact.hidden;
@@ -1541,7 +1600,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     reviewSubmit.addEventListener('click', async () => {
-        if (busy || loading || paused || !capability || Date.parse(capability.expires) <= Date.now() || !draft.size || pending || !review.open || (!reviewImpact.hidden && !reviewConfirm.checked)) return;
+        if (!canMutate() || !draft.size || !review.open || (!reviewImpact.hidden && !reviewConfirm.checked)) return;
         const { revision, csrf } = capability;
         const changes = [...draft.values()];
         const shared = changes.some(({ field }) => field.sharedDashboards > 1 || field.affectedDashboards?.length || field.accessRuleMigration);
@@ -1584,7 +1643,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     find('include-cancel').addEventListener('click', () => includeDialog.close());
     find('include-form').addEventListener('submit', event => {
         event.preventDefault();
-        if (!includeChoice || !includeFilename.test(includeInput.value)) return;
+        if (!includeDialog.open || !canMutate() || !includeChoice || !includeFilename.test(includeInput.value)) return;
         includeChoice(includeInput.value);
         includeDialog.close();
     });
@@ -1594,11 +1653,11 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     undo.addEventListener('click', () => restoreDraft(past, future));
     redo.addEventListener('click', () => restoreDraft(future, past));
     discard.addEventListener('click', () => {
-        if (draft.size && !busy && !loading && !pending) discardDialog.showModal();
+        if (draft.size && !busy && !loading && !refreshing && !pending) discardDialog.showModal();
     });
     find('discard-cancel').addEventListener('click', () => discardDialog.close());
     find('discard-confirm').addEventListener('click', () => {
-        if (!discardDialog.open) return;
+        if (!discardDialog.open || refreshing || loading || busy || pending) return;
         discardDialog.close();
         draft.clear();
         past.length = future.length = 0;
@@ -1607,9 +1666,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         update();
         focusSelection();
     });
-    return { snapshot, navigate, reset, control, alternateFields, blocksRefresh, enumerationIncomplete, dashboardRemovalBlockedByAccess, update,
+    return { snapshot, navigate, reset, finishRefresh, control, alternateFields, blocksRefresh, enumerationIncomplete, dashboardRemovalBlockedByAccess, update,
         transactionPending: () => Boolean(pending),
         contextVerified: () => Boolean(capability && !loading && !paused && !blocked && !pending),
-        contextStatus: () => loading ? 'loading' : paused ? 'paused' : '',
+        contextStatus: () => refreshing || loading ? 'loading' : paused ? 'paused' : '',
         isStaged: handle => draft.has(handle) };
 }

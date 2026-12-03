@@ -379,7 +379,7 @@ async function writer(browser, directory, mobile) {
             return left > 0 && right < innerWidth && top >= 0 && bottom <= innerHeight &&
                 dialog.scrollWidth <= dialog.clientWidth;
         }), true);
-        await review.getByRole('button', { name: 'Back to settings' }).click();
+        await review.getByRole('button', { name: 'Continue editing' }).click();
         assert.match(await message.innerText(), /1 change staged/);
         await openProperties(page, mobile, true);
         assert.equal(await center.count(), 0);
@@ -705,7 +705,15 @@ async function microWidgetLifecycle(browser, directory) {
         assert.equal(await fs.readFile(root, 'utf8'), footer);
         await selectItem(page, 'Clock, clock', ['Footer left']);
         await page.getByRole("button", { name: "Layout", exact: true }).click();
-        await layout.getByRole('button', { name: 'Remove widget', exact: true }).tap();
+        const more = layout.getByRole('button', { name: 'More actions for Clock', exact: true });
+        const popup = page.locator('[data-inspector-item-actions]');
+        await more.tap();
+        assert.deepEqual(await popup.getByRole('button').evaluateAll(buttons => buttons.map(item => item.getAttribute('aria-label'))),
+            ['Extract to new include', 'Attach existing include', 'Remove widget']);
+        await page.keyboard.press('Escape');
+        assert.equal(await more.evaluate(element => document.activeElement === element), true);
+        await more.tap();
+        await popup.getByRole('button', { name: 'Remove widget', exact: true }).tap();
         await apply();
         assert.equal(await fs.readFile(root, 'utf8'), footer.replace('    - type: clock\n      position: 1\n', '    []\n'));
         await selectItem(page, 'Footer left');
@@ -810,7 +818,7 @@ async function configurationStructure(browser, directory) {
         await review.click();
         const linkReview = page.getByRole('dialog', { name: 'Review changes' });
         await linkReview.getByText('Example: Guide', { exact: true }).waitFor();
-        await linkReview.getByRole('button', { name: 'Back to settings', exact: true }).click();
+        await linkReview.getByRole('button', { name: 'Continue editing', exact: true }).click();
         await apply();
         const created = initial.replace('links: [] # keep while editing',
             'links:  # keep while editing\n                  - title: "Example: Guide"\n                    url: "https://example.org/guide"');
@@ -902,7 +910,7 @@ async function configurationStructure(browser, directory) {
         await review.click();
         const membershipReview = page.getByRole('dialog', { name: 'Review changes' });
         await membershipReview.getByText('Remove Editor fixture from Operations. The page definition will be kept.', { exact: true }).waitFor();
-        await membershipReview.getByRole('button', { name: 'Back to settings', exact: true }).click();
+        await membershipReview.getByRole('button', { name: 'Continue editing', exact: true }).click();
         await apply();
         // Complete the entire dashboard management workflow as the same writer.
         await selectEditorContext(page, dashboards, { label: 'Operations' });
@@ -1184,7 +1192,7 @@ async function navigationAndContainerSettings(browser, directory) {
         await (await treeAdd(page, 'Column 1 · full', 'Add widget')).click();
         const library = page.getByRole('dialog', { name: 'Widget library' });
         await library.getByRole('searchbox').fill('custom api');
-        await library.getByRole('button', { name: 'Custom Api', exact: true }).click();
+        await library.getByRole('button', { name: 'Custom API', exact: true }).click();
         await library.getByLabel('template (required)', { exact: true }).fill('<p>Named settings fixture</p>');
         await library.locator('form > details:not(.inspector-creation-storage) > summary').click();
         await library.getByLabel('title', { exact: true }).fill('Named settings fixture');
@@ -1740,7 +1748,7 @@ async function includeAndTemplateLifecycle(browser, directory) {
                     }
                     await page.getByText('Changes applied.', { exact: true }).waitFor();
                     if (delayCapabilities) {
-                        assert.equal(await page.locator('[data-inspector-mode]').textContent(), 'Loading');
+                        assert.equal(await page.locator('[data-inspector-mode]').textContent(), 'Refreshing');
                         assert.equal(await page.locator('[data-layout-management]').getByRole('button', { name: 'Inline and keep include file', exact: true, includeHidden: true }).count(), 0);
                     }
                 } finally {
@@ -1898,7 +1906,7 @@ async function globalSettingsAndFiles(browser, directory) {
         assert.equal(await page.getByRole('treeitem', { name: 'clock defaults', exact: true }).count(), 0);
         await (await openManagement(page, 'management')).getByRole('button', { name: 'Add widget defaults', exact: true }).click();
         const defaults = page.getByRole('dialog', { name: 'Add widget defaults', exact: true });
-        assert.equal(await defaults.getByRole('button', { name: 'Rss', exact: true }).count(), 0);
+        assert.equal(await defaults.getByRole('button', { name: 'RSS', exact: true }).count(), 0);
         await defaults.getByRole('searchbox', { name: 'Find a widget type' }).fill('clock');
         await defaults.getByRole('button', { name: 'Clock', exact: true }).click();
         await defaults.getByText('Optional settings', { exact: true }).click();
@@ -1949,15 +1957,37 @@ async function globalSettingsAndFiles(browser, directory) {
         assert.equal(await files.getByText('Files in the accepted configuration', { exact: true }).count(), 0);
         assert.equal(await page.locator('[data-inspector-property-search]').isVisible(), false);
         assert.equal(await newsRow.getByRole('button', { name: 'pages/news.yml', exact: true }).count(), 0);
-        if (evidence) {
-            await screenshot(page, "root-include-list.png");
-            await rootSection.getByRole('button', { name: 'Add existing page file', exact: true }).click();
-            const form = page.getByRole('dialog', { name: 'Add existing page file', exact: true });
-            await form.getByLabel('filename (required)', { exact: true }).waitFor();
-            await screenshot(page, "root-include-attach.png");
-            await page.keyboard.press('Escape');
-            await form.waitFor({ state: 'hidden' });
-        }
+        await screenshot(page, "root-include-list.png");
+        const attach = rootSection.getByRole('button', { name: 'Add existing page file', exact: true });
+        await attach.click();
+        const form = page.getByRole('dialog', { name: 'Add existing page file', exact: true });
+        const filename = form.getByLabel('filename (required)', { exact: true });
+        await filename.waitFor();
+        assert.equal(await form.locator('[data-inspector-library-context]').isVisible(), false);
+        assert.equal(await form.getByRole('searchbox').count(), 0);
+        assert.equal(await form.getByRole('combobox').count(), 0);
+        assert.deepEqual(await form.getByRole('button').allTextContents(), ['Cancel', 'Stage include']);
+        await screenshot(page, "root-include-attach.png");
+        await page.keyboard.press('Escape');
+        await form.waitFor({ state: 'hidden' });
+        assert.equal(await attach.evaluate(element => document.activeElement === element), true);
+        const detached = 'pages/existing-page-acceptance.yml';
+        const detachedPath = path.join(config, detached);
+        const detachedBody = '- name: Existing page acceptance\n  columns:\n    - size: full\n      widgets: []\n';
+        await fs.writeFile(detachedPath, detachedBody, { flag: 'wx', mode: 0o600 });
+        const beforeAttach = await fs.readFile(root, 'utf8');
+        await attach.click();
+        await filename.fill(detached);
+        await form.getByRole('button', { name: 'Stage include', exact: true }).click();
+        await apply();
+        assert.match(await fs.readFile(root, 'utf8'), /\$include: pages\/existing-page-acceptance\.yml/);
+        const detach = rootSection.getByRole('listitem').filter({ hasText: detached });
+        await detach.getByRole('button', { name: 'Actions for ' + detached, exact: true }).click();
+        await page.locator('#inspector-item-actions').getByRole('button', { name: 'Remove from configuration', exact: true }).click();
+        await apply();
+        assert.equal(await fs.readFile(root, 'utf8'), beforeAttach);
+        assert.equal(await fs.readFile(detachedPath, 'utf8'), detachedBody);
+        await fs.unlink(detachedPath);
         await newsRow.getByRole('button', { name: 'Actions for pages/news.yml', exact: true }).click();
         const fileActions = page.locator('#inspector-item-actions');
         assert.equal(await fileActions.getByRole('button', { name: 'Change target', exact: true }).count(), 0);
@@ -2311,7 +2341,7 @@ async function dashboardInitialPageChoices(browser, directory) {
                     await review.getByText(expected).waitFor();
                     await screenshot(page, 'dashboard-create-' + id + '-' + choice + '-review.png');
                     if (!activate) {
-                        await review.getByRole('button', { name: 'Back to settings', exact: true }).click();
+                        await review.getByRole('button', { name: 'Continue editing', exact: true }).click();
                         await page.getByRole('button', { name: 'Discard', exact: true }).click();
                         await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
                         assert.equal(await confirm.isVisible(), false);

@@ -1,4 +1,4 @@
-import { collectionActionLabel, collectionItemName, createInspectorEditor, globalSettingSection, isStructuralField, settingsCollections, settingsGroups, structuralPresentation, localIconPreview } from './config-inspector-editor.js';
+import { collectionActionLabel, collectionItemName, createInspectorEditor, globalSettingSection, isStructuralField, settingsCollections, settingsGroups, structuralPresentation, localIconPreview, projectFooterPositions, widgetDisplayLabel } from './config-inspector-editor.js';
 
 const root = document.querySelector('[data-config-inspector]');
 const find = name => root.querySelector('[data-inspector-' + name + ']');
@@ -33,6 +33,7 @@ let layoutExpansionRun = 0;
 let contextTrigger;
 let layoutDraft, layoutDraftVisible = true;
 let layoutDraftChildren = new Map();
+let draftFooterPositions = new Map();
 let entries = new Map();
 let sources = new Map();
 let sourceUses = new Map();
@@ -59,15 +60,21 @@ const editor = createInspectorEditor({
         renderSelection();
     },
     draftChanged: change => {
+        const refreshPosition = isFooterMove(change) || isFooterMove(layoutDraft);
         const changingDashboardSizes = [change, layoutDraft].some(item => item?.field.property === 'change-column-sizes');
         const focusSize = changingDashboardSizes && document.activeElement?.dataset.dashboardColumnSizes !== undefined;
         if (change && !draftOrigins.has(change)) draftOrigins.set(change, entries.get(change.key));
         layoutDraft = change && { ...change, origin: draftOrigins.get(change) };
         layoutDraftVisible = Boolean(change);
+        projectDraftFooter();
         // Show the whole page while staging so movement and removal cannot hide a destination.
         if (change) layoutFocus = undefined;
         layoutKey = undefined;
         ensureLayout(entries.get(selection));
+        if (refreshPosition) {
+            renderProperties(entries.get(selection));
+            filterProperties();
+        }
         if (changingDashboardSizes) {
             renderManagement();
             editor.update();
@@ -713,8 +720,9 @@ function locationLabel(source) {
 
 function property(list, label, value, note, control) {
     const row = element('div', undefined, 'inspector-property');
-    const details = element('dd', control ? undefined : value);
+    const details = element('dd');
     if (control) details.append(control);
+    else if (value !== undefined && value !== '') details.append(element('span', value, 'inspector-readonly-value'));
     if (note) details.append(element('small', note));
     row.append(element('dt', label), details);
     list.append(row);
@@ -814,7 +822,7 @@ function renderProperties(entry) {
         concise.push('Global settings');
     }
     if (entry?.node.type && entry.node.type !== entry.node.label) {
-        const type = fieldLabel(entry.node.type);
+        const type = ['widget', 'micro'].includes(entry.node.kind) ? widgetDisplayLabel(entry.node.type) : fieldLabel(entry.node.type);
         trail.push(type);
         concise.push(type);
     }
@@ -1031,7 +1039,10 @@ function renderSettings(container, entry, settings, item, readOnly = false) {
                 origin = 'Configured · Empty string';
             }
             const note = [field.help, field.kind === 'template' && field.options?.join(', ')].filter(Boolean).join(' · ');
-            property(fields, label, '', note, editor.control(entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key), label, field.property, element, item?.context ?? entry.node.label));
+            const position = field.property === 'position' ? draftFooterPositions.get(entry.key) : undefined;
+            const explanation = position === undefined ? note : ['Staged position', note].filter(Boolean).join(' · ');
+            property(fields, label, position === undefined ? '' : String(position), explanation,
+                position === undefined ? editor.control(entry.controlKey ?? (entry.settingPrefix ? entry.parent.key : entry.key), label, field.property, element, item?.context ?? entry.node.label) : undefined);
             fields.lastElementChild.dataset.settingKind = field.kind;
             if (origin) {
                 const details = fields.lastElementChild.lastElementChild;
@@ -1208,6 +1219,7 @@ function renderNavigationActions() {
 function renderManagement() {
     const tools = find('layout-tools');
     if (!tools) return;
+    if (tools.contains(contextTrigger)) closeItemActions();
     tools.querySelector('[data-layout-management]')?.remove();
     layout.querySelector('[data-dashboard-pages-management]')?.remove();
     const entry = entries.get(selection);
@@ -1233,7 +1245,12 @@ function renderManagement() {
     management.setAttribute('role', 'group');
     management.setAttribute('aria-label', 'Manage ' + displayLabel(entry));
     management.append(element('span', displayLabel(entry), 'inspector-layout-management-label'));
+    const secondary = [];
     for (const command of commands.sort((a, b) => actionSection(a.field.property) - actionSection(b.field.property))) {
+        if (command.field.scope === 'footer' && actionSection(command.field.property) >= 2) {
+            secondary.push(command);
+            continue;
+        }
         const dashboardLabel = command.field.property === "remove-from-dashboard"
             ? view.dashboards[Number(dashboard.value)]?.label
             : undefined;
@@ -1244,6 +1261,7 @@ function renderManagement() {
         if (/^(remove-|delete-)|\.remove-/.test(command.field.property)) control.classList.add('inspector-destructive');
         management.append(control);
     }
+    if (secondary.length) management.append(actionTrigger(displayLabel(entry), () => secondary, 'More actions'));
     if (sizes) {
         const dropdown = sizes.querySelector('select');
         dropdown.dataset.dashboardColumnSizes = '';
@@ -1327,10 +1345,12 @@ function collectionItemAction(field, item) {
         field.kind === 'action' && field.property === item.path + '.' + action);
 }
 
-function actionTrigger(title, commands) {
-    const actions = element('button', undefined, 'inspector-context-trigger');
+function actionTrigger(title, commands, label) {
+    const actions = element('button', label, 'inspector-context-trigger');
     actions.type = 'button';
-    actions.title = 'Actions for ' + title;
+    actions.dataset.editorMenu = '';
+    if (label) actions.dataset.labeledActions = '';
+    actions.title = (label ?? 'Actions') + ' for ' + title;
     actions.setAttribute('aria-label', actions.title);
     actions.setAttribute('aria-controls', 'inspector-item-actions');
     actions.setAttribute('aria-expanded', 'false');
@@ -1338,6 +1358,7 @@ function actionTrigger(title, commands) {
         // Collection summaries must not expand when their action button is used.
         event.preventDefault();
         event.stopPropagation();
+        if (actions.disabled || editor.contextStatus?.() === 'loading') return;
         openItemActions(title, actions, commands());
     });
     return actions;
@@ -1429,6 +1450,21 @@ function layoutChildren(entry) {
     return layoutDraftChildren.get(entry.key) ?? entry.children;
 }
 
+function isFooterMove(change) {
+    return change?.field.scope === 'footer' && ['move-up', 'move-down'].includes(change.field.property);
+}
+
+function projectDraftFooter() {
+    draftFooterPositions = new Map();
+    if (!layoutDraftVisible || !isFooterMove(layoutDraft)) return;
+    const { key, origin, field } = layoutDraft;
+    const source = entries.get(key);
+    if (!source || source !== origin || !['footer-left', 'footer-right'].includes(source.parent?.node.scope)) return;
+    const siblings = source.parent.children;
+    const positions = projectFooterPositions(siblings.map(child => exposedNumber(child.node, 'position')), siblings.indexOf(source), field.property);
+    for (const [index, position] of positions ?? []) draftFooterPositions.set(siblings[index].key, position);
+}
+
 function draftTargetKey(currentPage, option) {
     let target = currentPage;
     for (const part of option.split(' / ')) {
@@ -1454,6 +1490,7 @@ function projectDraftLayout() {
     const { key, field, value, origin } = layoutDraft;
     const action = field.property;
     const source = entries.get(key);
+    if (isFooterMove(layoutDraft)) return;
     const draftNode = (node, children = [], draftKey = key + '.draft') => ({
         node,
         children: children.map((child, index) => draftNode(child.node, child.children, draftKey + '.' + index)),
@@ -1470,7 +1507,7 @@ function projectDraftLayout() {
     if (action === 'append-widget' || action === 'add-widget-after') {
         const creation = Array.isArray(value) && value[0] === 'new-include' ? value[2] : value;
         const type = Array.isArray(creation) ? creation[0] : creation;
-        const added = draftNode({ label: fieldLabel(type), type, kind: 'widget' });
+        const added = draftNode({ label: widgetDisplayLabel(type), type, kind: 'widget' });
         const parent = action === 'append-widget' ? source : source.parent;
         change(parent, children => children.splice(action === 'append-widget' ? children.length : children.indexOf(source) + 1, 0, added));
     } else if (action === 'add-column' || action.startsWith('insert-column-')) {
@@ -1515,6 +1552,11 @@ function layoutWidgets(entriesToRender, parent, containingType) {
         block.append(layoutRow(entry));
         const children = layoutChildren(entry);
         if (children.length) {
+            const namedBookmarkGroup = /^groups\[\d+\]$/.test(entry.collectionItem?.path ?? '') &&
+                entry.parent?.parent?.node.type === 'bookmarks' && collectionItemName(entry.collectionItem);
+            if (namedBookmarkGroup || ['group', 'stack', 'split-column'].includes(entry.node.type)) {
+                block.dataset.layoutGroupBoundary = '';
+            }
             const details = element('details', undefined, 'inspector-container');
             details.dataset.layoutGroup = entry.key;
             details.dataset.layoutKind = entry.node.type ?? entry.node.kind;
@@ -1711,7 +1753,7 @@ function footerLayout(entry) {
     // Position is allowlisted. Unverified placement gets its own lane.
     const positioned = new Map();
     for (const child of entry.children) {
-        const position = exposedNumber(child.node, 'position');
+        const position = draftFooterPositions.get(child.key) ?? exposedNumber(child.node, 'position');
         const key = position >= 1 && position <= 5 ? position : 0;
         if (!positioned.has(key)) positioned.set(key, []);
         positioned.get(key).push(child);
@@ -1861,7 +1903,7 @@ function ensureLayout(entry, reveal = false) {
     layoutRevealSelection = undefined;
     const key = globalRoot?.key ?? (pageKey ?? 'empty') + ':' + (layoutFocus ?? '');
     if (layoutKey !== key) {
-        if (layout.contains(contextTrigger)) closeItemActions();
+        if (layout.contains(contextTrigger) || find('layout-tools').contains(contextTrigger)) closeItemActions();
         layoutExpansionRun++;
         layoutKey = key;
         if (!layoutExpansionByScope.has(key)) layoutExpansionByScope.set(key, new Set());
@@ -1874,7 +1916,7 @@ function ensureLayout(entry, reveal = false) {
             const tools = find('layout-tools');
             tools.replaceChildren();
             const state = element('span', layoutDraftVisible && layoutDraft ? 'Draft preview · ' + layoutDraft.label +
-                (layoutDraftChildren.size ? '' : ' · No layout change shown here') :
+                (layoutDraftChildren.size || draftFooterPositions.size ? '' : ' · No layout change shown here') :
                 'Accepted configuration', 'inspector-muted');
             tools.append(state);
             const disclosure = element('div', undefined, 'inspector-layout-disclosure');
@@ -1888,8 +1930,13 @@ function ensureLayout(entry, reveal = false) {
             if (layoutDraft) {
                 tools.append(navigationButton(layoutDraftVisible ? 'Show accepted layout' : 'Preview draft', () => {
                     layoutDraftVisible = !layoutDraftVisible;
+                    projectDraftFooter();
                     layoutKey = undefined;
                     ensureLayout(entries.get(selection));
+                    if (isFooterMove(layoutDraft)) {
+                        renderProperties(entries.get(selection));
+                        filterProperties();
+                    }
                     editor.update?.();
                     layoutHeading.focus();
                 }));
@@ -2209,6 +2256,7 @@ function syncSidePanes() {
         button.setAttribute('aria-pressed', String(visible.includes(name)));
     }
     workspace.toggleAttribute('data-layout-only', wideEditor.matches && visible.length === 1 && visible.includes('layout'));
+    workspace.toggleAttribute('data-settings-only', wideEditor.matches && visible.length === 1 && visible.includes('properties'));
     workspace.toggleAttribute('data-single-pane', visible.length === 1);
 }
 
@@ -2445,9 +2493,10 @@ function snapshotFailureMessage(diagnostic) {
 
 async function loadSnapshot({ preserveRevision, preserveCollectionCoordinates, message } = {}) {
     const sequence = ++requestSequence;
-    editor.reset();
+    editor.reset(false, true);
+    closeItemActions();
     refresh.disabled = true;
-    status.textContent = 'Loading configuration snapshot…';
+    status.textContent = editing ? 'Refreshing configuration and verifying editing access…' : 'Loading configuration snapshot…';
     try {
         const response = await fetch(root.dataset.configInspector, { cache: 'no-store', credentials: 'same-origin' });
         if (sequence !== requestSequence) return;
@@ -2468,10 +2517,13 @@ async function loadSnapshot({ preserveRevision, preserveCollectionCoordinates, m
         const keepSelection = showSnapshot(result, preserveRevision);
         const fallbackSelection = selection;
         const scope = [dashboard.value, page.value];
-        status.textContent = message || (result.rejected
+        const loadedStatus = message || (result.rejected
             ? 'The latest reload was rejected. Showing the last accepted configuration.'
             : root.dataset.configEditor ? '' : 'Read-only snapshot of the accepted configuration.');
+        if (loadedStatus) status.textContent = loadedStatus;
         await editor.snapshot(result);
+        if (sequence !== requestSequence) return;
+        status.textContent = loadedStatus;
         // Collection entries are synthesized from scoped capabilities, which
         // are not available during the initial snapshot rebuild. Recover the
         // full identity only after those entries have been reconstructed.
@@ -2490,7 +2542,10 @@ async function loadSnapshot({ preserveRevision, preserveCollectionCoordinates, m
         clearSnapshot();
         status.textContent = 'Unable to load the configuration snapshot.';
     } finally {
-        if (sequence === requestSequence) refresh.disabled = editor.blocksRefresh();
+        if (sequence === requestSequence) {
+            editor.finishRefresh();
+            refresh.disabled = editor.blocksRefresh();
+        }
     }
 }
 

@@ -45,7 +45,7 @@
                     </label>
                 </div>
                 <div class="inspector-actions inspector-dialog-footer">
-                    <button type="button" data-inspector-review-close>Back to settings</button>
+                    <button type="button" data-inspector-review-close>Continue editing</button>
                     <button type="button" data-inspector-review-submit>Apply changes</button>
                 </div>
             </dialog>
@@ -67,15 +67,19 @@
                 </div>
             </dialog>
             <dialog class="inspector-dialog" aria-labelledby="inspector-include-heading" data-inspector-include-dialog>
-                <h2 id="inspector-include-heading" data-inspector-include-heading></h2>
-                <p id="inspector-include-help" data-inspector-include-help></p>
+                <header class="inspector-dialog-heading">
+                    <h2 id="inspector-include-heading" data-inspector-include-heading></h2>
+                    <p id="inspector-include-help" class="inspector-muted" data-inspector-include-help></p>
+                </header>
                 <form class="inspector-include-form" data-inspector-include-form>
-                    <label for="inspector-include-name">Include filename</label>
-                    <input id="inspector-include-name" data-inspector-include-name aria-describedby="inspector-include-help"
-                        placeholder="example.yml" maxlength="85" autocomplete="off" spellcheck="false" required autofocus>
-                    <div class="inspector-actions">
+                    <div class="inspector-dialog-body">
+                        <label for="inspector-include-name">Include filename</label>
+                        <input id="inspector-include-name" data-inspector-include-name aria-describedby="inspector-include-help"
+                            placeholder="example.yml" maxlength="85" autocomplete="off" spellcheck="false" required autofocus>
+                    </div>
+                    <div class="inspector-actions inspector-dialog-footer">
                         <button type="button" data-inspector-include-cancel>Cancel</button>
-                        <button type="submit">Stage file change</button>
+                        <button type="submit" data-inspector-include-submit>Stage file change</button>
                     </div>
                 </form>
             </dialog>
