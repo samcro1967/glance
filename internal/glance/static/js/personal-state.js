@@ -93,22 +93,30 @@ export function createPersonalState(namespace, id, options = {}) {
             if (!enabled) {
                 try {
                     if (serverOnly) throw new Error("server personal state is not enabled");
-                    localStorage.setItem(key, serialized);
+                    if (options.mergeLocal) {
+                        const previous = readLocalValue(key, null, () => true);
+                        value = options.mergeLocal(previous.value, value);
+                    }
+                    localStorage.setItem(key, JSON.stringify(value));
+                    return true;
                 } catch (error) {
                     options.onError?.();
                     frontendDiagnosticError("personal_state_save_error", new Error("Personal state storage unavailable"));
+                    return false;
                 }
-                return;
             }
 
             writeQueue = writeQueue
                 .then(() => putPersonalState(endpoint, serialized, options.keepalive === true))
+                .then(() => true)
                 .catch(error => {
                     const detail = namespace === "search" ? new Error("Search history write failed") : error;
                     console.error(`Failed to save server-side ${namespace} state`, detail);
                     frontendDiagnosticError("personal_state_save_error", detail);
                     options.onError?.();
+                    return false;
                 });
+            return writeQueue;
         },
     };
 }

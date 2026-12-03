@@ -1,13 +1,17 @@
 name: Create release
 
 permissions:
+  actions: read
   contents: write
   packages: write
 
 on:
   push:
     tags:
-      - 'v*'
+      - 'v*-samcro1967.r*'
+
+concurrency:
+  group: formal-release-${{ github.ref }}
 
 jobs:
   release:
@@ -19,7 +23,28 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Set up Golang
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Verify approved release notes and prepare the GitHub draft
+        id: notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          test "$(git rev-parse HEAD)" = "$revision"
+          python3 scripts/release_notes.py extract "$GITHUB_REF_NAME" "$revision" samcro1967 "$RUNNER_TEMP/glance-release-notes.md"
+          go run . release-notes:preview "$RUNNER_TEMP/glance-release-notes.md" >/dev/null
+          state="$(python3 scripts/release_notes.py prepare "$GITHUB_REF_NAME" "$revision" samcro1967 "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT")"
+          printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT"
+
       - name: Log in to GitHub Container Registry
+        if: steps.notes.outputs.state == 'draft'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -27,24 +52,27 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Log in to Docker Hub
+        if: steps.notes.outputs.state == 'draft'
         uses: docker/login-action@v4
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Set up Golang
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
       - name: Set up Docker buildx
+        if: steps.notes.outputs.state == 'draft'
         uses: docker/setup-buildx-action@v4
 
       - name: Run GoReleaser
+        if: steps.notes.outputs.state == 'draft'
         uses: goreleaser/goreleaser-action@v7
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           distribution: goreleaser
           version: v2.18.1
-          args: release
+          args: release --release-notes="${{ runner.temp }}/glance-release-notes.md"
+
+      - name: Verify published release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/release_notes.py verify "$GITHUB_REF_NAME" "$(git rev-parse HEAD)" samcro1967 "$GITHUB_REPOSITORY"

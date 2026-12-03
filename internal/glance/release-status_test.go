@@ -599,3 +599,129 @@ func TestUpdateForkReleaseStatusCachesInstalledDateIndependently(t *testing.T) {
 		t.Fatalf("request counts: installed=%d latest=%d, want 2 and 3", installedRequests, latestRequests)
 	}
 }
+
+func TestReleaseAnnouncementBranding(t *testing.T) {
+	tests := []struct {
+		name         string
+		branding     string
+		whatsNew     bool
+		githubStar   bool
+		checkRelease bool
+	}{
+		{"defaults", "", true, true, true},
+		{"explicit enabled", "  show-whats-new: true\n  show-github-star: true\n", true, true, true},
+		{"announcements disabled", "  show-whats-new: false\n", false, true, true},
+		{"star disabled", "  show-github-star: false\n", true, false, true},
+		{"both disabled", "  show-whats-new: false\n  show-github-star: false\n", false, false, true},
+		{"hidden footer", "  hide-footer: true\n", true, true, true},
+		{"custom footer", "  custom-footer: Custom footer\n", true, true, true},
+		{"hidden footer without announcements", "  hide-footer: true\n  show-whats-new: false\n", false, true, false},
+		{"custom footer without announcements", "  custom-footer: Custom footer\n  show-whats-new: false\n", false, true, false},
+		{"hidden footer without star", "  hide-footer: true\n  show-github-star: false\n", true, false, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          - type: clock\n"
+			if tt.branding != "" {
+				source += "branding:\n" + tt.branding
+			}
+
+			cfg, err := newConfigFromYAML([]byte(source))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if cfg.Branding.ShowWhatsNew != tt.whatsNew {
+				t.Fatalf("show-whats-new = %v, want %v", cfg.Branding.ShowWhatsNew, tt.whatsNew)
+			}
+			if cfg.Branding.ShowGithubStar != tt.githubStar {
+				t.Fatalf("show-github-star = %v, want %v", cfg.Branding.ShowGithubStar, tt.githubStar)
+			}
+
+			app := &application{
+				Version: testCurrentReleaseVersion,
+				Config:  *cfg,
+			}
+
+			if got := app.shouldCheckForkReleaseStatus(); got != tt.checkRelease {
+				t.Fatalf("release checker = %v, want %v", got, tt.checkRelease)
+			}
+
+			app.Version = "dev"
+			if app.shouldCheckForkReleaseStatus() {
+				t.Fatal("development build enabled release checker")
+			}
+		})
+	}
+}
+
+func TestForkReleaseNotesCache(t *testing.T) {
+	var cache releaseStatusCache
+	installedRequests, latestRequests := 0, 0
+	body := "null"
+	failInstalled, failLatest := false, false
+
+	useReleaseStatusTransport(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/repos/samcro1967/glance/releases/tags/" + testCurrentReleaseVersion:
+			installedRequests++
+			if failInstalled {
+				return nil, errors.New("installed release temporarily unavailable")
+			}
+			return releaseStatusJSONResponse(r,
+				`{"tag_name":"`+testCurrentReleaseVersion+`","published_at":"`+testPublishedAt+`","body":`+body+`}`), nil
+		case "/repos/samcro1967/glance/releases/latest":
+			latestRequests++
+			if failLatest {
+				return nil, errors.New("latest release temporarily unavailable")
+			}
+			return releaseStatusJSONResponse(r,
+				`{"tag_name":"`+testNewerReleaseVersion+`","published_at":"2026-02-01T12:00:00Z","body":"NEWER RELEASE"}`), nil
+		default:
+			t.Fatalf("unexpected request: %s", r.URL.Path)
+			return nil, errors.New("unexpected request")
+		}
+	})
+
+	ctx := context.Background()
+
+	updateForkReleaseStatus(ctx, testCurrentReleaseVersion, &cache, true)
+	if got := cache.get(); got.InstalledPublishedAt.IsZero() || got.InstalledNotesHTML != "" {
+		t.Fatalf("missing notes affected verified date: %+v", got)
+	}
+
+	failInstalled = true
+	updateForkReleaseStatus(ctx, testCurrentReleaseVersion, &cache, true)
+	if got := cache.get(); got.InstalledPublishedAt.IsZero() || got.InstalledNotesHTML != "" {
+		t.Fatalf("retry failure discarded verified date: %+v", got)
+	}
+
+	failInstalled = false
+	body = `"**Installed release**"`
+	updateForkReleaseStatus(ctx, testCurrentReleaseVersion, &cache, true)
+	confirmed := cache.get()
+	if !strings.Contains(string(confirmed.InstalledNotesHTML), "<strong>Installed release</strong>") {
+		t.Fatalf("installed notes not rendered: %+v", confirmed)
+	}
+
+	failLatest = true
+	updateForkReleaseStatus(ctx, testCurrentReleaseVersion, &cache, true)
+	got := cache.get()
+	if got.InstalledNotesHTML != confirmed.InstalledNotesHTML ||
+		!got.InstalledPublishedAt.Equal(confirmed.InstalledPublishedAt) {
+		t.Fatalf("latest failure discarded installed metadata: %+v", got)
+	}
+	if installedRequests != 3 || latestRequests != 4 {
+		t.Fatalf("unexpected request counts: installed=%d latest=%d", installedRequests, latestRequests)
+	}
+
+	updateForkReleaseStatus(ctx, testCurrentReleaseVersion, &cache, false)
+	updateForkReleaseStatus(ctx, testCurrentReleaseVersion, &cache, false)
+	if got := cache.get(); got.InstalledNotesHTML != "" || got.InstalledPublishedAt.IsZero() {
+		t.Fatalf("footer-only operation retained notes or lost date: %+v", got)
+	}
+	if installedRequests != 3 || latestRequests != 6 {
+		t.Fatalf("footer-only operation retried installed notes: installed=%d latest=%d", installedRequests, latestRequests)
+	}
+}

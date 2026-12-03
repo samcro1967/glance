@@ -249,3 +249,32 @@ func TestConfigEditorDashboardInitialPageSourceEligibility(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigEditDashboardInitialPageKeepsImplicitSourceRestrictions(t *testing.T) {
+	dir := t.TempDir()
+	pages := "pages: [{name: Home, columns: [{size: full}]}]\n"
+	root := writeEditSourceFixture(t, dir, "glance.yml", pages)
+	document, err := readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := configEditSelector{dashboard: "Default", structure: configEditCreateDashboard}
+	operation := configEditOperation{action, dashboardCreationExisting("Shared", "0")}
+	if _, err := buildConfigEditCandidate(document, []configEditOperation{operation}); !errors.Is(err, errConfigEditSource) {
+		t.Fatalf("implicit Default materialized from an unsupported page sequence: %v", err)
+	}
+
+	explicit := pages + "dashboards:\n  Default: [home]\n"
+	writeEditSourceFixture(t, dir, "glance.yml", explicit)
+	document, err = readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := buildConfigEditCandidate(document, []configEditOperation{operation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := explicit + "  \"Shared\":\n    - \"home\"\n"; string(candidate.post) != want {
+		t.Fatalf("sharing changed existing page bytes:\n%s", candidate.post)
+	}
+}

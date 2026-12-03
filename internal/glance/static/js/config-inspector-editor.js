@@ -66,6 +66,12 @@ export function columnLayoutLabel(layout) {
     return layout.split(',').map(size => size[0].toUpperCase() + size.slice(1)).join(' / ');
 }
 
+export function dashboardInitialPageLabels(pages) {
+    const labelCounts = new Map();
+    for (const { label } of pages) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+    return pages.map(({ label }, index) => labelCounts.get(label) > 1 ? label + ' · Page ' + (index + 1) : label);
+}
+
 export function reviewScalar(value) {
     if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled';
     if (value === '') return 'Empty string';
@@ -1029,7 +1035,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
     }
 
     function renderDashboardInitialPage(field, form) {
-        const pageLabels = snapshotResult?.snapshot?.pages?.map(page => page.label) ?? [];
+        const pageLabels = dashboardInitialPageLabels(snapshotResult?.snapshot?.pages ?? []);
         const options = {};
         if (field.initialPages?.length) options.existing = 'Use existing page';
         if (field.initialLayouts?.length) options.new = 'Create new page';
@@ -1044,11 +1050,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
             details.replaceChildren();
             selection = undefined;
             if (mode.firstRequired.value === 'existing') {
-                const optionLabels = Object.fromEntries(field.initialPages.map(index => {
-                    const label = pageLabels[index];
-                    return [index, pageLabels.filter(title => title === label).length > 1 ?
-                        label + ' · Page ' + (Number(index) + 1) : label];
-                }));
+                const optionLabels = Object.fromEntries(field.initialPages.map(index => [index, pageLabels[index]]));
                 details.append(create('p', 'The new dashboard will share this page. Changes to the page appear on every dashboard that uses it.', 'inspector-muted'));
                 selection = renderCreationFields([{
                     name: 'page', label: 'Existing page', kind: 'text', required: true,
@@ -1404,7 +1406,7 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         if (action === 'create-dashboard') {
             const dashboard = value[2];
             if (value[4] === 'existing') {
-                const page = snapshotResult?.snapshot?.pages?.[value[6]]?.label ?? 'the selected page';
+                const page = dashboardInitialPageLabels(snapshotResult?.snapshot?.pages ?? [])[value[6]] ?? 'the selected page';
                 return 'Create ' + dashboard + ' with the shared page ' + page + '. Changes to that page appear on every dashboard that uses it.';
             }
             return 'Create ' + dashboard + ' with the independent page ' + value[6] + ' (' + columnLayoutLabel(value[8]) + ').';

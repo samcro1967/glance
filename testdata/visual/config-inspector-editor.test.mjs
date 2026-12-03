@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { columnLayoutLabel, collectionActionLabel, collectionItemName, createInspectorEditor, editorFieldKey, globalSettingSection, isStructuralField, localIconPreview, reviewScalar, settingsCollections, settingsGroups, stagedFormLabel, structuralPresentation } from '../../internal/glance/static/js/config-inspector-editor.js';
+import { columnLayoutLabel, collectionActionLabel, collectionItemName, createInspectorEditor, dashboardInitialPageLabels, editorFieldKey, globalSettingSection, isStructuralField, localIconPreview, reviewScalar, settingsCollections, settingsGroups, stagedFormLabel, structuralPresentation } from '../../internal/glance/static/js/config-inspector-editor.js';
 
 test('structural titles share display metadata without modifying authoritative labels', () => {
     const column = { kind: 'section', label: 'Column 3 · medium' };
@@ -37,6 +37,11 @@ test('icon previews can use same-origin assets and Unicode without loading remot
 test('initial dashboard column layouts have readable ordered labels', () => {
     assert.equal(columnLayoutLabel('full'), 'Full');
     assert.equal(columnLayoutLabel('small,full,small'), 'Small / Full / Small');
+});
+
+test('initial page selection and review can distinguish pages with the same name', () => {
+    assert.deepEqual(dashboardInitialPageLabels([{ label: 'Hearth' }, { label: 'Bookmarks' }, { label: 'Hearth' }]),
+        ['Hearth · Page 1', 'Bookmarks', 'Hearth · Page 3']);
 });
 
 test('staged forms describe the requested operation without calling every change creation', () => {

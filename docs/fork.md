@@ -16,6 +16,10 @@ The result is intentionally still Glance rather than a separate incompatible app
 
 ## Versioning and releases
 
+`make release-notes-preview` retrieves the latest published fork release or the exact tag supplied with `RELEASE_NOTES_TAG`. Pass `RELEASE_NOTES_FILE` instead to preview a local Markdown draft without a GitHub request. Both paths print a plain-text projection of the announcement's safe renderer.
+
+**Release announcements and GitHub promotion** — Installed formal release notes use the existing release-status cache and safe Markdown renderer. Acknowledgments use the existing personal-state infrastructure. The independent `branding.show-whats-new` and `branding.show-github-star` options default to enabled; see [branding configuration](configuration.md#branding).
+
 Fork releases preserve the latest incorporated upstream Glance release version and append a fork-specific release revision.
 
 Release tags use the following format:
@@ -347,7 +351,7 @@ make verify-dev
 make verify-main
 make branch NEW_BRANCH=feature/example
 make park
-make ship TITLE='...' BODY_FILE=<file>
+make ship TITLE='...' BODY_FILE=<file> RELEASE_NOTES_FILE=<reviewed-markdown>
 make ship-nonruntime TITLE='...' BODY_FILE=<file>
 make push
 make pr-create TITLE='...' BODY_FILE=<file>
@@ -364,9 +368,13 @@ make image-runs
 make ci-watch RUN=<id>
 make ci-view RUN=<id>
 make release-status
-make release-check
-make release
-make release-finish
+make release-notes-next
+make release-notes-preview
+make release-notes-preview RELEASE_NOTES_TAG=v0.8.8-samcro1967.r003
+make release-notes-preview RELEASE_NOTES_FILE=<reviewed-markdown>
+make release-check RELEASE_NOTES_FILE=<reviewed-markdown>
+make release RELEASE_NOTES_FILE=<reviewed-markdown>
+make release-finish RELEASE_NOTES_FILE=<reviewed-markdown>
 make deploy-status
 make deploy
 make deploy-finish
@@ -383,6 +391,22 @@ make deploy-finish
 The Makefile provides high-level workflows for normal operation while retaining the individual lifecycle targets for inspection and recovery. `make ship` is the normal end-to-end workflow for runtime and code changes: it stops Makefile-managed development and test runtimes, integrates the feature through `dev`, promotes `dev` to `main`, creates and verifies the formal release, deploys and verifies production, synchronizes `main` back to `dev`, performs final workflow verification, and again stops managed development and test runtimes. When `BODY_FILE` is supplied to `make ship`, it is treated as a consumable workflow input: it is retained if the workflow fails and removed only after the complete workflow succeeds. `make ship-nonruntime` is the guarded high-level alternative for qualifying non-runtime changes and does not create a formal release or deploy production.
 
 The lower-level composite workflow targets remain available as recovery primitives. If a high-level workflow stops, `make workflow-status` should be used first to establish repository, release, CI, image, and deployment state before selecting the appropriate resume target. `make pr-finish` validates a feature-to-`dev` pull request, watches its exact-head CI run, merges it, performs post-merge cleanup, and watches publication of the resulting `dev` image. `make promote-finish` performs the corresponding guarded `dev`-to-`main` promotion through validation, merge, cleanup, and stable-branch verification. `make sync-finish` handles the post-release `main`-to-`dev` synchronization and resulting `dev` image. `make workflow-status` provides a combined view of repository relationships, release state, recent CI and image activity, and deployment state.
+
+### Reviewed release notes
+
+Use `make release-notes-next` to inventory changes before writing notes. It refreshes the fork and upstream references, finds the previous published formal tag on stable, and shows substantive commits across current branch, stable, and both dev refs. Separate sections identify parked commits, already promoted changes, staged and unstaged paths, and untracked source candidates. Git ignores and generated release and browser runner paths are excluded from the untracked list. The report omits merge subjects and includes net tree changes so merge resolutions can still be reviewed. Upstream commits absent from all inspected refs appear in a pending section outside the candidate inventory.
+
+Write user-facing Markdown grouped by changes users can recognize, and call out migration steps or compatibility changes where applicable. Preview the reviewed file using `make release-notes-preview RELEASE_NOTES_FILE=/path/to/reviewed.md`. The file must contain visible UTF-8 Markdown, fit the pinned GitHub publisher's 125,000-byte limit and render within the announcement's 128 KiB HTML limit. Keep the detailed PR description in its own `BODY_FILE`. Shipping snapshots the notes before changing branches or updating remotes. It cleans up the temporary copy and retains the original reviewed file.
+
+The annotated formal tag retains its release, upstream, and fork revision fields. The reviewed Markdown is base64-encoded in a versioned field with a SHA-256 checksum so line endings and trailing whitespace survive tag annotation. The release workflow verifies the tag and its content, then seeds the existing GoReleaser draft with those bytes. GoReleaser v2.18.1 adds a newline to its generated release body even when passed custom notes. Its `keep-existing` mode preserves the verified draft body while GoReleaser publishes the release and its assets. The workflow also supplies `--release-notes` so GoReleaser skips Git changelog generation.
+
+After tagging, resume with `make release-finish` or use `make release-retry` to rerun an unsuccessful matching job. The tag supplies the notes even if the source file was edited or removed. A GitHub draft or published release whose body differs from the tag stops verification. Inspect the tag and the exact release record before retrying. Before a tag exists, provide the reviewed file again when resuming. Historical pre-policy releases through `v0.8.8-samcro1967.r003` remain eligible for the established historical workflow.
+
+When the release is already published, a retry can skip GoReleaser only if GitHub records a successful publisher step in a prior attempt of that same release run for the exact revision. A failed or skipped publisher, or unavailable Actions evidence, stops recovery. Review the original run's asset and image stages before deciding how to recover a published release without publisher completion evidence.
+
+Release completion and direct production deployment require the exact published notes and a successful formal release workflow for the same tag and SHA. Missing or unavailable verification stops formal production deployment before Docker operations. Development image deployment and non-runtime shipping retain their separate workflows.
+
+Run `make release-engineering-check` for isolated workflow regressions and `make release-announcement-check` for desktop, tablet and mobile Chromium qualification in light and dark. Set `GLANCE_RELEASE_SCREENSHOTS` to an absolute output directory to capture the announcement, scrolled content and acknowledgment failure for each viewport and theme.
 
 `make release-finish` remains the guarded formal-release stage for `main`: it performs release validation and tag creation, watches the formal release workflow, and reports release and deployment status. When invoked by itself it intentionally does **not** deploy production. `make deploy` remains the guarded production-deployment primitive, while `make deploy-finish` is the recovery/resume stage that deploys an already released `main`, synchronizes `main` back to `dev`, and performs final verification. The high-level `make ship` workflow intentionally composes these guarded stages and is therefore the explicit end-to-end path that crosses the production boundary.
 

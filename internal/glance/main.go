@@ -70,6 +70,17 @@ func Main() int {
 		return cliSensorsPrint()
 	case cliIntentMountpointInfo:
 		return cliMountpointInfo(options.args[1])
+	case cliIntentReleaseNotesPreview:
+		var err error
+		if len(options.args) == 2 {
+			err = printReleaseNotesDraft(options.args[1], os.Stdout)
+		} else {
+			err = printReleaseNotesPreview(os.Stdin, os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	case cliIntentDiagnose:
 		runDiagnostic()
 	case cliIntentSecretMake:

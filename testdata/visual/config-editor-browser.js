@@ -2301,10 +2301,23 @@ async function dashboardInitialPageChoices(browser, directory) {
                     return dialog;
                 };
                 const confirm = page.getByRole('button', { name: 'Review & apply', exact: true });
-                const apply = async expected => {
+                const id = device + '-' + (light ? 'light' : 'dark');
+                // Keep the fixture unchanged between viewport runs. Commit the
+                // two transactions after the last viewport has seen both forms.
+                const activate = device === 'mobile' && light;
+                const reviewCreation = async (expected, choice) => {
                     await confirm.click();
                     const review = page.getByRole('dialog', { name: 'Review changes', exact: true });
                     await review.getByText(expected).waitFor();
+                    await screenshot(page, 'dashboard-create-' + id + '-' + choice + '-review.png');
+                    if (!activate) {
+                        await review.getByRole('button', { name: 'Back to settings', exact: true }).click();
+                        await page.getByRole('button', { name: 'Discard', exact: true }).click();
+                        await page.getByRole('dialog', { name: 'Discard draft?' }).getByRole('button', { name: 'Discard draft', exact: true }).click();
+                        assert.equal(await confirm.isVisible(), false);
+                        assert.equal(await fs.readFile(root, 'utf8'), original);
+                        return;
+                    }
                     const response = page.waitForResponse(reply => reply.url() === base + transactions && reply.request().method() === 'POST');
                     await review.getByRole('button', { name: 'Apply changes', exact: true }).click();
                     assert.equal((await (await response).json()).outcome, 'activated');
@@ -2313,7 +2326,6 @@ async function dashboardInitialPageChoices(browser, directory) {
                 let dialog = await open('Shared workspace');
                 const mode = () => dialog.getByRole('combobox', { name: 'Initial page (required)', exact: true });
                 const stage = () => dialog.getByRole('button', { name: 'Stage creation', exact: true });
-                const id = device + '-' + (light ? 'light' : 'dark');
                 assert.equal(await mode().inputValue(), '');
                 await stage().click();
                 assert.equal(await dialog.isVisible(), true);
@@ -2322,12 +2334,16 @@ async function dashboardInitialPageChoices(browser, directory) {
                 const existing = dialog.getByRole('combobox', { name: 'Existing page (required)', exact: true });
                 assert.equal(await existing.inputValue(), '');
                 await dialog.getByText(/The new dashboard will share this page/).waitFor();
+                await stage().click();
+                assert.equal(await dialog.isVisible(), true);
                 await existing.selectOption({ label: 'Second fixture' });
                 await screenshot(page, 'dashboard-create-' + id + '-existing.png');
                 await mode().selectOption('new');
                 await dialog.getByLabel('New page name (required)', { exact: true }).fill('Independent notes');
                 const columns = dialog.getByRole('combobox', { name: 'Initial column layout (required)', exact: true });
                 assert.equal(await columns.inputValue(), '');
+                await stage().click();
+                assert.equal(await dialog.isVisible(), true);
                 await columns.selectOption('small,full,small');
                 await dialog.getByLabel('name (required)', { exact: true }).fill('Independent workspace');
                 await screenshot(page, 'dashboard-create-' + id + '-new.png');
@@ -2336,9 +2352,6 @@ async function dashboardInitialPageChoices(browser, directory) {
                 await page.keyboard.press('Escape');
                 assert.equal(await confirm.isVisible(), false);
                 assert.equal(await fs.readFile(root, 'utf8'), original);
-                // Use the last context for live activation so all screenshot
-                // contexts start from the exact same fixture and revision.
-                if (device !== 'mobile' || !light) continue;
                 const snapshotView = async () => (await (await context.request.get(base + snapshot)).json()).snapshot;
                 const before = await snapshotView();
                 const selected = before.pages.findIndex(item => item.label === 'Second fixture');
@@ -2346,16 +2359,19 @@ async function dashboardInitialPageChoices(browser, directory) {
                 await mode().selectOption('existing');
                 await dialog.getByRole('combobox', { name: 'Existing page (required)', exact: true }).selectOption(String(selected));
                 await stage().click();
-                await apply(/Create Shared workspace with the shared page Second fixture/);
-                const shared = await snapshotView();
-                assert.deepEqual(shared.dashboards.find(item => item.label === 'Shared workspace').pages, [selected]);
-                assert.deepEqual(shared.pages, before.pages);
+                await reviewCreation(/Create Shared workspace with the shared page Second fixture/, 'existing');
+                if (activate) {
+                    const shared = await snapshotView();
+                    assert.deepEqual(shared.dashboards.find(item => item.label === 'Shared workspace').pages, [selected]);
+                    assert.deepEqual(shared.pages, before.pages);
+                }
                 dialog = await open('Independent workspace');
                 await mode().selectOption('new');
                 await dialog.getByLabel('New page name (required)', { exact: true }).fill('Independent notes');
                 await dialog.getByRole('combobox', { name: 'Initial column layout (required)', exact: true }).selectOption('small,full,small');
                 await stage().click();
-                await apply(/Create Independent workspace with the independent page Independent notes/);
+                await reviewCreation(/Create Independent workspace with the independent page Independent notes/, 'new');
+                if (!activate) continue;
                 const created = await snapshotView();
                 const [index] = created.dashboards.find(item => item.label === 'Independent workspace').pages;
                 assert.equal(created.pages[index].label, 'Independent notes');
@@ -2367,7 +2383,7 @@ async function dashboardInitialPageChoices(browser, directory) {
             }
         }
     }
-    console.log('Explicit shared and independent dashboard creation passed in Chromium. Captured both choices at six viewport/theme combinations.');
+    console.log('Both dashboard creation choices passed form and staged review checks in six viewport/theme combinations and activated in Chromium.');
 }
 
 async function main() {

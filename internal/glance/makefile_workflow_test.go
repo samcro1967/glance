@@ -182,6 +182,7 @@ func TestMakefileReleaseRecoveryContract(t *testing.T) {
 		`revision="$$(git rev-parse HEAD)"`,
 		`origin_revision="$$(git rev-parse origin/$(STABLE_BRANCH))"`,
 		`release_tag="$$(git tag --points-at HEAD`,
+		`python3 scripts/release_notes.py check-tag`,
 		`run_id="$$(gh run list`,
 		`.headSha ==`,
 		`$$revision`,
@@ -206,11 +207,34 @@ func TestMakefileReleaseRecoveryContract(t *testing.T) {
 		`$(MAKE) release`,
 		`$(MAKE) release-retry`,
 		`$(MAKE) release-watch`,
+		`python3 scripts/release_notes.py verify`,
 	)
 
 	if strings.Count(finish, "$(MAKE) release-retry") != 1 {
 		t.Fatal("release-finish must contain exactly one recovery invocation")
 	}
+}
+
+func TestMakefileReviewedReleaseNotesGuards(t *testing.T) {
+	makefile := readRepositoryMakefile(t)
+	requireRecipeFragmentsInOrder(t, makeTargetRecipe(t, makefile, "ship"),
+		`scripts/release_notes.py stage "$$RELEASE_NOTES_FILE"`,
+		`release-notes-preview RELEASE_NOTES_FILE="$$notes"`,
+		`git fetch origin --prune`,
+		`git switch`,
+		`pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"`,
+		`release-finish RELEASE_NOTES_FILE="$$notes"`,
+		`$(MAKE) deploy-finish`,
+	)
+	requireRecipeFragmentsInOrder(t, makeTargetRecipe(t, makefile, "deploy"),
+		`release_revision="$$(git rev-list -n 1 "$$release_tag")"`,
+		`scripts/release_notes.py verify "$$release_tag" "$$local_revision"`,
+		`docker compose config`,
+		`docker pull`,
+		`docker compose up`,
+	)
+	requireRecipeFragmentsInOrder(t, makeTargetRecipe(t, makefile, "deploy-finish"),
+		`$(MAKE) deploy`, `git switch "$(DEV_BRANCH)"`)
 }
 
 func TestMakefileImageVulnerabilityVisibility(t *testing.T) {

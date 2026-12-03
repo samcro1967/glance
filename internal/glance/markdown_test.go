@@ -80,3 +80,70 @@ func TestDocumentationMarkdownRendererAddsHeadingIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseNotesMarkdownSecurity(t *testing.T) {
+	source := []byte(
+		"# Release notes\n\n" +
+			"**Improvement**\n\n" +
+			"[Repository](https://github.com/samcro1967/glance)\n\n" +
+			"![Remote image](https://example.invalid/tracker.png)\n\n" +
+			"![Relative image](/tracker.png)\n\n" +
+			"![Inline image](data:image/png;base64,AAAA)\n\n" +
+			"[Unsafe](javascript:alert%281%29)\n\n" +
+			"<script>alert(1)</script>\n\n" +
+			"<iframe src=\"https://example.invalid\"></iframe>",
+	)
+
+	rendered, err := renderReleaseNotesMarkdown(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := string(rendered)
+
+	for _, expected := range []string{
+		"<h1>Release notes</h1>",
+		"<strong>Improvement</strong>",
+		`href="https://github.com/samcro1967/glance"`,
+		"Remote image",
+		"Relative image",
+		"Inline image",
+	} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("release notes missing %q: %s", expected, body)
+		}
+	}
+
+	for _, forbidden := range []string{
+		"<img",
+		"<script",
+		"<iframe",
+		`href="javascript:`,
+		"tracker.png",
+		"data:image",
+	} {
+		if strings.Contains(strings.ToLower(body), forbidden) {
+			t.Errorf("unsafe release notes contain %q: %s", forbidden, body)
+		}
+	}
+}
+
+func TestReleaseNotesMarkdownPreservesSharedRenderer(t *testing.T) {
+	source := []byte("![Image](https://example.invalid/image.png)")
+
+	shared, err := renderMarkdown(newMarkdownRenderer(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(shared), "<img") {
+		t.Fatal("shared Markdown image rendering changed")
+	}
+
+	announcement, err := renderReleaseNotesMarkdown(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(announcement), "<img") {
+		t.Fatal("release announcement retained image")
+	}
+}

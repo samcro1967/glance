@@ -323,8 +323,9 @@ func planConfigEditImplicitDashboard(d *configEditDocument, c *config, tree *yam
 		selector.dashboard != "Default" || len(c.Auth.Access.Dashboards) != 0 || len(c.Auth.Guest.Dashboards) != 0 {
 		return configEditSequencePlan{}, errConfigEditOperations
 	}
-	pages := configEditDashboardPageChoices(d, c, tree)
-	if len(pages) != len(c.Pages) {
+	path := []configEditStep{{key: "pages"}}
+	if configEditWidgetSequence(d.root, path) == nil || configEditWidgetSequence(tree, path) == nil ||
+		len(configEditDashboardPageChoices(d, c, tree)) != len(c.Pages) {
 		return configEditSequencePlan{}, errConfigEditSource
 	}
 	token, indent, ending, ok := d.mappingInsertBefore(d.root, tree)

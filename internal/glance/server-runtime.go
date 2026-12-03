@@ -92,7 +92,7 @@ func (r *applicationRuntime) start() {
 			r.wg.Add(1)
 			go func() {
 				defer r.wg.Done()
-				runForkReleaseStatusChecker(r.ctx, r.app.Version, &r.app.releaseStatus)
+				runForkReleaseStatusChecker(r.ctx, r.app.Version, &r.app.releaseStatus, r.app.Config.Branding.ShowWhatsNew)
 			}()
 		}
 	})

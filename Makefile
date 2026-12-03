@@ -6,7 +6,10 @@ export GH_PAGER := cat
 export GIT_EDITOR := true
 export GIT_MERGE_AUTOEDIT := no
 
-.PHONY: parked export export-dirty help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
+.PHONY: parked export export-dirty help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-notes-preview release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
+
+export RELEASE_NOTES_TAG ?=
+export RELEASE_NOTES_FILE ?=
 
 COUNT ?= 10
 FUZZTIME ?= 30s
@@ -100,7 +103,7 @@ help:
 	@echo "                                Refuses branches containing feature-only commits"
 	@echo "  make park                     Return committed feature work to local dev without pushing"
 	@echo "  make parked                   Show commits parked locally on dev and their change summary"
-	@echo "  make ship TITLE='Description' [BODY_FILE=file]"
+	@echo "  make ship TITLE='Description' RELEASE_NOTES_FILE=file [BODY_FILE=file]"
 	@echo "                                Ship all parked local dev commits through PR -> main -> release"
 	@echo "                                -> production -> main/dev sync -> final verification"
 	@echo "                                Stops development/test runtimes before and after shipping"
@@ -312,9 +315,14 @@ help:
 	@echo
 	@echo "RELEASES:"
 	@echo "  make release-status           Current upstream/fork release relationship"
-	@echo "  make release-check            Full guarded formal-release validation"
-	@echo "  make release                  Validate, tag, push next formal release"
-	@echo "  make release-finish           Create/recover release + watch + status; NEVER deploys"
+	@echo "  make release-notes-next       List changes since the previous formal fork release"
+	@echo "  make release-notes-preview [RELEASE_NOTES_TAG=tag | RELEASE_NOTES_FILE=file]"
+	@echo "                                Preview published or draft announcement content"
+	@echo "  make release-check RELEASE_NOTES_FILE=file   Full guarded formal-release validation"
+	@echo "  make release RELEASE_NOTES_FILE=file         Validate, tag, push next formal release"
+	@echo "  make release-finish [RELEASE_NOTES_FILE=file] Create or recover and verify; no deploy"
+	@echo "  make release-engineering-check Test note transport and guarded release workflows"
+	@echo "  make release-announcement-check Test announcement behavior in Chromium"
 	@echo
 	@echo "PRODUCTION -- EXPLICIT BOUNDARY:"
 	@echo "  make deploy-status            Source/Compose/images/running production"
@@ -405,7 +413,7 @@ docs-check: .glance-test-prod-config-tool
 	python3 -m unittest discover -s scripts -p test_check_docs.py -v
 	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
 
-check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit
+check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check
 
 lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
@@ -421,6 +429,14 @@ lint:
 validate: check frontend-check visual-check vuln
 	@$(MAKE) --no-print-directory config-editor-check
 	@$(MAKE) --no-print-directory config-editor-ux-check
+	@$(MAKE) --no-print-directory release-announcement-check
+
+.PHONY: release-engineering-check release-announcement-check
+release-engineering-check:
+	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
+
+release-announcement-check:
+	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
 
 validate-all: validate coverage frontend-coverage benchmark lighthouse performance-check
 
@@ -1280,6 +1296,7 @@ release-retry:
 		echo "No formal fork release tag points at current $(STABLE_BRANCH) revision $$revision."; \
 		exit 1; \
 	fi; \
+	python3 scripts/release_notes.py check-tag "$$release_tag" "$$revision" "$(FORK_RELEASE_ID)"; \
 	echo "=== FIND FORMAL RELEASE RUN ==="; \
 	echo "Release=$$release_tag"; \
 	echo "Revision=$$revision"; \
@@ -1417,6 +1434,32 @@ verify-main:
 	@echo "=== MAIN VS UPSTREAM ==="
 	@git rev-list --left-right --count upstream/main...$(STABLE_BRANCH)
 
+release-notes-preview:
+	@set -euo pipefail; \
+	if [ -n "$$RELEASE_NOTES_FILE" ]; then \
+		if [ -n "$$RELEASE_NOTES_TAG" ]; then \
+			echo "Choose RELEASE_NOTES_FILE or RELEASE_NOTES_TAG." >&2; exit 1; \
+		fi; \
+		notes="$$(python3 scripts/release_notes.py stage "$$RELEASE_NOTES_FILE")"; \
+		trap 'rm -f -- "$$notes"' EXIT; \
+		go run . release-notes:preview "$$notes"; \
+		exit 0; \
+	fi; \
+	endpoint="repos/samcro1967/glance/releases/latest"; \
+	if [ -n "$$RELEASE_NOTES_TAG" ]; then \
+		if ! [[ "$$RELEASE_NOTES_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-samcro1967\.r[0-9]+$$ ]]; then \
+			echo "Invalid formal fork release tag." >&2; exit 1; \
+		fi; \
+		endpoint="repos/samcro1967/glance/releases/tags/$$RELEASE_NOTES_TAG"; \
+	fi; \
+	gh api "$$endpoint" | go run . release-notes:preview
+
+.PHONY: release-notes-next
+release-notes-next:
+	@git fetch origin --prune --tags
+	@git fetch upstream --prune --tags
+	@python3 scripts/release_notes.py next "$(STABLE_BRANCH)" "$(DEV_BRANCH)" "$(FORK_RELEASE_ID)" "$(REPO)"
+
 release-status:
 	@set -euo pipefail; \
 	echo "=== REFRESH RELEASE REFERENCES ==="; \
@@ -1451,6 +1494,10 @@ release-status:
 
 release-check:
 	@set -euo pipefail; \
+	if [ -z "$$RELEASE_NOTES_FILE" ]; then \
+		echo "RELEASE_NOTES_FILE is required for a new formal release." >&2; exit 1; \
+	fi; \
+	$(MAKE) --no-print-directory release-notes-preview >/dev/null; \
 	echo "=== RELEASE VALIDATION ==="; \
 	branch="$$(git branch --show-current)"; \
 	if [ "$$branch" != "$(STABLE_BRANCH)" ]; then \
@@ -1531,8 +1578,15 @@ release-check:
 	echo; \
 	echo "Release validation passed."
 
-release: release-check
+release:
 	@set -euo pipefail; \
+	notes="$$(python3 scripts/release_notes.py stage "$$RELEASE_NOTES_FILE")"; \
+	trap 'rm -f -- "$$notes"' EXIT; \
+	checked_revision="$$(git rev-parse HEAD)"; \
+	$(MAKE) release-check RELEASE_NOTES_FILE="$$notes"; \
+	if [ "$$(git rev-parse HEAD)" != "$$checked_revision" ]; then \
+		echo "Release revision changed during validation." >&2; exit 1; \
+	fi; \
 	upstream_release="$$(git tag --merged upstream/main --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | head -1)"; \
 	latest_fork="$$(git tag --list "$${upstream_release}-$(FORK_RELEASE_ID).r*" --sort=-version:refname | head -1)"; \
 	if [ -n "$$latest_fork" ]; then \
@@ -1550,11 +1604,8 @@ release: release-check
 	echo "Upstream release:  $$upstream_release"; \
 	echo "Upstream baseline: $$upstream_baseline"; \
 	echo "Fork revision:     $$fork_revision"; \
-	git tag -a "$$release_tag" \
-		-m "Glance fork release $$release_tag" \
-		-m "Upstream release: $$upstream_release" \
-		-m "Upstream baseline: $$upstream_baseline" \
-		-m "Fork revision: $$fork_revision"; \
+	python3 scripts/release_notes.py tag "$$release_tag" "$$fork_revision" "$(FORK_RELEASE_ID)" \
+		"$$upstream_release" "$$upstream_baseline" "$$notes"; \
 	echo; \
 	echo "=== PUSH RELEASE TAG ==="; \
 	if ! git push origin "$$release_tag"; then \
@@ -1579,6 +1630,12 @@ ship:
 		echo "BODY_FILE does not exist: $(BODY_FILE)"; \
 		exit 1; \
 	fi; \
+	if [ -n "$(BODY_FILE)" ] && [ "$(BODY_FILE)" -ef "$$RELEASE_NOTES_FILE" ]; then \
+		echo "BODY_FILE and RELEASE_NOTES_FILE must identify separate files." >&2; exit 1; \
+	fi; \
+	notes="$$(python3 scripts/release_notes.py stage "$$RELEASE_NOTES_FILE")"; \
+	trap 'rm -f -- "$$notes"' EXIT; \
+	$(MAKE) --no-print-directory release-notes-preview RELEASE_NOTES_FILE="$$notes" >/dev/null; \
 	current="$$(git branch --show-current)"; \
 	if [ "$$current" != "$(DEV_BRANCH)" ]; then \
 		echo "ship must start on $(DEV_BRANCH); current branch is $${current:-unknown}."; \
@@ -1625,7 +1682,7 @@ ship:
 	$(MAKE) push; \
 	generated_feature_body="$$(mktemp)"; \
 	promotion_body="$$(mktemp)"; \
-	trap 'rm -f "$$generated_feature_body" "$$promotion_body"' EXIT; \
+	trap 'rm -f -- "$$notes" "$$generated_feature_body" "$$promotion_body"' EXIT; \
 	if [ -n "$(BODY_FILE)" ]; then \
 		feature_body="$(BODY_FILE)"; \
 		echo "Feature PR body: $(BODY_FILE)"; \
@@ -1661,7 +1718,7 @@ ship:
 	$(MAKE) promote-finish PR="$$promotion_pr"; \
 	echo; \
 	echo "=== FORMAL RELEASE ==="; \
-	$(MAKE) release-finish; \
+	$(MAKE) release-finish RELEASE_NOTES_FILE="$$notes"; \
 	echo; \
 	echo "=== PRODUCTION DEPLOYMENT + DEVELOPMENT SYNCHRONIZATION ==="; \
 	$(MAKE) deploy-finish; \
@@ -1839,6 +1896,10 @@ release-finish:
 		$(MAKE) release-retry; \
 	fi
 	@$(MAKE) release-watch
+	@set -euo pipefail; \
+	release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; \
+	python3 scripts/release_notes.py verify "$$release_tag" "$$(git rev-parse HEAD)" "$(FORK_RELEASE_ID)" "$(REPO)" \
+		--require-workflow "$(RELEASE_WORKFLOW)"
 	@release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; $(MAKE) image-vuln IMAGE="ghcr.io/$(REPO):$$release_tag"
 	@$(MAKE) release-status
 	@$(MAKE) deploy-status
@@ -2096,6 +2157,8 @@ deploy:
 		echo "Source:  $$local_revision"; \
 		exit 1; \
 	fi; \
+	python3 scripts/release_notes.py verify "$$release_tag" "$$local_revision" "$(FORK_RELEASE_ID)" "$(REPO)" \
+		--require-workflow "$(RELEASE_WORKFLOW)"; \
 	echo "Source revision: $$local_revision"; \
 	echo "Release:         $$release_tag"; \
 	echo; \
@@ -3168,6 +3231,7 @@ frontend-unit:
 	@node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs testdata/visual/config-editor-gallery.test.cjs
 	@echo "=== FRONTEND UNIT TESTS ==="
 	@node --test testdata/visual/search.test.mjs
+	@node --test testdata/visual/release-announcement-state.test.mjs
 	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/reddit-auth.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
 
 frontend-check:

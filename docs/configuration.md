@@ -1613,6 +1613,8 @@ branding:
 | Name | Type | Required | Default |
 | ---- | ---- | -------- | ------- |
 | hide-footer | bool | no | false |
+| show-whats-new | bool | no | true |
+| show-github-star | bool | no | true |
 | custom-footer | string | no |  |
 | logo-text | string | no | G |
 | logo-url | string | no | |
@@ -1623,6 +1625,12 @@ branding:
 
 #### `hide-footer`
 Hides the footer when set to `true`.
+
+#### `show-whats-new`
+Shows installed formal release notes automatically until acknowledged using **Got it**, and provides a permanent What's new menu action. Closing without acknowledgment leaves the release eligible on a subsequent visit. Acknowledgments retain the highest acknowledged release, including across rollbacks. Authenticated users with server personal state enabled use server-only storage; other users use browser-local storage scoped to the application and identity. Development builds and unavailable notes are never announced automatically. This option is independent of footer visibility. Generated full-SHA changelogs omit commit hashes and internal shipping merge entries; other Markdown is preserved subject to safe rendering. The full original release remains linked on GitHub.
+
+#### `show-github-star`
+Shows a Star on GitHub menu action and a small invitation in the release dialog when enabled. No star counts, tracking, or additional GitHub API requests are used.
 
 #### `custom-footer`
 Specify custom HTML to use for the footer.

@@ -111,8 +111,8 @@ func shortBuildRevision(revision string) string {
 
 func (a *application) shouldCheckForkReleaseStatus() bool {
 	return a.Version != "dev" &&
-		!a.Config.Branding.HideFooter &&
-		a.Config.Branding.CustomFooter == ""
+		(a.Config.Branding.ShowWhatsNew ||
+			(!a.Config.Branding.HideFooter && a.Config.Branding.CustomFooter == ""))
 }
 
 func (a *application) ReleaseStatus() releaseStatusResult {
@@ -695,15 +695,16 @@ func (a *application) resolveUserDefinedAssetPath(path string) string {
 }
 
 type templateRequestData struct {
-	Theme               *themeProperties
-	ThemeChoices        []*themeProperties
-	GlobalCustomCSSFile string
-	ThemeCustomCSSFile  string
-	PageCustomCSSFile   string
-	AuthDisplayName     string
-	AuthDescription     string
-	LoginMessage        string
-	SearchHistoryScope  string
+	Theme                          *themeProperties
+	ThemeChoices                   []*themeProperties
+	GlobalCustomCSSFile            string
+	ThemeCustomCSSFile             string
+	PageCustomCSSFile              string
+	AuthDisplayName                string
+	AuthDescription                string
+	LoginMessage                   string
+	SearchHistoryScope             string
+	ReleaseAnnouncementServerState bool
 }
 
 type templateData struct {
@@ -829,6 +830,8 @@ func (a *application) renderPage(
 	// Browser history is separated by signed-in identity. Anonymous browser
 	// history has a distinct scope and is never migrated into server history.
 	data.Request.SearchHistoryScope = personalStateIdentityKey(session.AuthorizationIdentity)
+	data.Request.ReleaseAnnouncementServerState =
+		a.Config.Server.PersonalState.Enabled && sessionSupportsPersonalState(session)
 
 	if a.RequiresAuth && session.DisplayName != "" {
 		data.Request.AuthDisplayName = session.DisplayName

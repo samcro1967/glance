@@ -4,6 +4,8 @@ branding.app-background-color
 branding.app-name
 branding.hide-footer
 branding.logo-text
+branding.show-github-star
+branding.show-whats-new
 decorations.animation
 decorations.enabled
 decorations.footer-icons

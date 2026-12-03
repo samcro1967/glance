@@ -24,6 +24,25 @@ const (
 	personalStateMaxDocumentBytes       = 8 * 1024 * 1024
 )
 
+const (
+	releaseAnnouncementNamespace       = "release-announcement"
+	releaseAnnouncementStateID         = "installed"
+	releaseAnnouncementMaxPayloadBytes = 128
+)
+
+func parseReleaseAnnouncementState(value []byte) (forkReleaseVersion, bool) {
+	if len(value) == 0 || len(value) > releaseAnnouncementMaxPayloadBytes {
+		return forkReleaseVersion{}, false
+	}
+
+	var version string
+	if err := json.Unmarshal(value, &version); err != nil {
+		return forkReleaseVersion{}, false
+	}
+
+	return parseForkReleaseVersion(version)
+}
+
 var errPersonalStateNotFound = errors.New("personal state not found")
 var errPersonalStateCorrupt = errors.New("personal state file is corrupt")
 var errPersonalStateCapacityExceeded = errors.New("personal state capacity exceeded")
@@ -145,6 +164,23 @@ func (s *personalStateStore) put(identity, namespace, id string, value json.RawM
 	if _, exists := entries[id]; !exists && len(entries) >= personalStateMaxEntriesPerNamespace {
 		return fmt.Errorf("%w: namespace entry limit reached", errPersonalStateCapacityExceeded)
 	}
+	// Release acknowledgments are a high-water mark. A stale tab or
+	// rolled-back installation must not overwrite a newer acknowledgment.
+	if namespace == releaseAnnouncementNamespace {
+		if id != releaseAnnouncementStateID {
+			return errors.New("invalid release announcement state id")
+		}
+		incoming, valid := parseReleaseAnnouncementState(value)
+		if !valid {
+			return errors.New("invalid release announcement state")
+		}
+		if previous, valid := parseReleaseAnnouncementState(entries[id]); valid {
+			if compareForkReleaseVersions(incoming, previous) <= 0 {
+				return nil
+			}
+		}
+	}
+
 	entries[id] = append(json.RawMessage(nil), value...)
 
 	encoded, err := json.Marshal(next)
@@ -228,6 +264,12 @@ func quarantinePersonalStateFile(path string) (string, error) {
 }
 
 func validatePersonalStateKey(namespace, id string) error {
+	if namespace == releaseAnnouncementNamespace {
+		if id != releaseAnnouncementStateID {
+			return errors.New("invalid release announcement state id")
+		}
+		return nil
+	}
 	if namespace != "todo" && namespace != "timer" && namespace != "search" {
 		return errors.New("unsupported personal state namespace")
 	}
@@ -240,6 +282,10 @@ func validatePersonalStateKey(namespace, id string) error {
 	return nil
 }
 
+func sessionSupportsPersonalState(session authenticatedSession) bool {
+	return session.AuthorizationIdentity != "" && session.Method != authMethodGuest
+}
+
 func (a *application) personalStateSession(w http.ResponseWriter, r *http.Request) (authenticatedSession, bool) {
 	if a.personalState == nil || !a.Config.Server.PersonalState.Enabled {
 		w.WriteHeader(http.StatusNotFound)
@@ -247,7 +293,7 @@ func (a *application) personalStateSession(w http.ResponseWriter, r *http.Reques
 	}
 
 	session, authorized := a.authorizeSession(w, r)
-	if !authorized || session.AuthorizationIdentity == "" || session.Method == authMethodGuest {
+	if !authorized || !sessionSupportsPersonalState(session) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
@@ -297,7 +343,12 @@ func (a *application) handlePersonalStatePostRequest(w http.ResponseWriter, r *h
 		return
 	}
 
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, personalStateMaxPayloadBytes))
+	maxPayloadBytes := int64(personalStateMaxPayloadBytes)
+	if namespace == releaseAnnouncementNamespace {
+		maxPayloadBytes = releaseAnnouncementMaxPayloadBytes
+	}
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPayloadBytes))
 	if err != nil {
 		var maxBytesError *http.MaxBytesError
 		if errors.As(err, &maxBytesError) {
@@ -311,6 +362,15 @@ func (a *application) handlePersonalStatePostRequest(w http.ResponseWriter, r *h
 		http.Error(w, "personal state payload must be valid JSON", http.StatusBadRequest)
 		return
 	}
+	if namespace == releaseAnnouncementNamespace {
+		incoming, valid := parseReleaseAnnouncementState(body)
+		installed, formal := parseForkReleaseVersion(a.Version)
+		if !valid || !formal || incoming != installed {
+			http.Error(w, "invalid release announcement payload", http.StatusBadRequest)
+			return
+		}
+	}
+
 	if namespace == "search" && !validSearchHistoryPayload(body) {
 		http.Error(w, "invalid search history payload", http.StatusBadRequest)
 		return

@@ -251,3 +251,213 @@ func TestNewApplicationQuarantinesCorruptPersonalState(t *testing.T) {
 		t.Fatalf("quarantined files = %v, want exactly one", matches)
 	}
 }
+
+func TestReleaseAnnouncementPersonalState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	store, err := newPersonalStateStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	namespace := releaseAnnouncementNamespace
+	id := releaseAnnouncementStateID
+
+	for _, invalidID := range []string{"", "other", testCurrentReleaseVersion} {
+		if validatePersonalStateKey(namespace, invalidID) == nil {
+			t.Errorf("accepted invalid release state id %q", invalidID)
+		}
+	}
+
+	if err := validatePersonalStateKey(namespace, id); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, invalid := range []string{
+		"",
+		"null",
+		"123",
+		"{}",
+		"[]",
+		`"dev"`,
+		`"v1.2.3"`,
+		`"v1.2.3-other.r005"`,
+		strings.Repeat(" ", 129),
+	} {
+		if _, valid := parseReleaseAnnouncementState([]byte(invalid)); valid {
+			t.Errorf("accepted invalid acknowledgment %q", invalid)
+		}
+		if err := store.put("alice", namespace, id, []byte(invalid)); err == nil {
+			t.Errorf("persisted invalid acknowledgment %q", invalid)
+		}
+	}
+
+	older := []byte(`"` + testCurrentReleaseVersion + `"`)
+	newer := []byte(`"` + testNewerReleaseVersion + `"`)
+
+	for _, value := range [][]byte{older, newer, older, newer} {
+		if err := store.put("alice", namespace, id, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := store.put("bob", namespace, id, older); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := newPersonalStateStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		identity string
+		expected string
+	}{
+		{"alice", string(newer)},
+		{"bob", string(older)},
+	} {
+		got, err := reloaded.get(tt.identity, namespace, id)
+		if err != nil || string(got) != tt.expected {
+			t.Fatalf("identity %s: acknowledgment=%s err=%v", tt.identity, got, err)
+		}
+
+		entries := reloaded.data.Users[personalStateIdentityKey(tt.identity)][namespace]
+		if len(entries) != 1 {
+			t.Fatalf("identity %s accumulated %d release records", tt.identity, len(entries))
+		}
+	}
+
+	if _, err := reloaded.get("charlie", namespace, id); !errors.Is(err, errPersonalStateNotFound) {
+		t.Fatalf("unrelated identity accessed acknowledgment: %v", err)
+	}
+}
+
+func TestReleaseAnnouncementPersonalStateHTTP(t *testing.T) {
+	app := newAuthTestApplication(t)
+	app.Version = testCurrentReleaseVersion
+	app.Config.Branding.ShowWhatsNew = true
+	app.Config.Server.PersonalState.Enabled = true
+
+	store, err := newPersonalStateStore(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.personalState = store
+
+	token := authTestSessionToken(t, app, "test-user", time.Now())
+
+	request := func(method, id, body string, authenticated bool) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/personal-state/release-announcement/"+id, strings.NewReader(body))
+		r.SetPathValue("namespace", releaseAnnouncementNamespace)
+		r.SetPathValue("id", id)
+		if authenticated {
+			r.AddCookie(&http.Cookie{Name: AUTH_SESSION_COOKIE_NAME, Value: token})
+		}
+		w := httptest.NewRecorder()
+		if method == http.MethodGet {
+			app.handlePersonalStateGetRequest(w, r)
+		} else {
+			app.handlePersonalStatePostRequest(w, r)
+		}
+		return w
+	}
+
+	current := `"` + testCurrentReleaseVersion + `"`
+	newer := `"` + testNewerReleaseVersion + `"`
+
+	for _, tt := range []struct {
+		name          string
+		method        string
+		id            string
+		body          string
+		authenticated bool
+		status        int
+	}{
+		{"unauthenticated read", http.MethodGet, "installed", "", false, http.StatusUnauthorized},
+		{"unauthenticated write", http.MethodPost, "installed", current, false, http.StatusUnauthorized},
+		{"missing acknowledgment", http.MethodGet, "installed", "", true, http.StatusNotFound},
+		{"invalid read identifier", http.MethodGet, "other", "", true, http.StatusBadRequest},
+		{"invalid write identifier", http.MethodPost, "other", current, true, http.StatusBadRequest},
+		{"invalid JSON", http.MethodPost, "installed", "{", true, http.StatusBadRequest},
+		{"invalid shape", http.MethodPost, "installed", "{}", true, http.StatusBadRequest},
+		{"development version", http.MethodPost, "installed", `"dev"`, true, http.StatusBadRequest},
+		{"future version", http.MethodPost, "installed", newer, true, http.StatusBadRequest},
+		{"oversized payload", http.MethodPost, "installed", strings.Repeat(" ", 129), true, http.StatusRequestEntityTooLarge},
+		{"installed acknowledgment", http.MethodPost, "installed", current, true, http.StatusNoContent},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := request(tt.method, tt.id, tt.body, tt.authenticated)
+			if w.Code != tt.status {
+				t.Fatalf("status=%d want=%d body=%s", w.Code, tt.status, w.Body.String())
+			}
+		})
+	}
+
+	assertStored := func(expected string) {
+		t.Helper()
+		w := request(http.MethodGet, "installed", "", true)
+		if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != expected {
+			t.Fatalf("stored acknowledgment: status=%d body=%s want=%s", w.Code, w.Body.String(), expected)
+		}
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("acknowledgment response is cacheable")
+		}
+	}
+
+	assertStored(current)
+
+	app.Version = testNewerReleaseVersion
+	if w := request(http.MethodPost, "installed", newer, true); w.Code != http.StatusNoContent {
+		t.Fatalf("upgrade acknowledgment failed: %d", w.Code)
+	}
+
+	app.Version = testCurrentReleaseVersion
+	if w := request(http.MethodPost, "installed", current, true); w.Code != http.StatusNoContent {
+		t.Fatalf("rollback acknowledgment failed: %d", w.Code)
+	}
+	assertStored(newer)
+
+	app.Version = "dev"
+	if w := request(http.MethodPost, "installed", current, true); w.Code != http.StatusBadRequest {
+		t.Fatalf("development installation accepted acknowledgment: %d", w.Code)
+	}
+
+	app.Config.Server.PersonalState.Enabled = false
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if w := request(method, "installed", current, true); w.Code != http.StatusNotFound {
+			t.Fatalf("disabled personal state accepted %s: %d", method, w.Code)
+		}
+	}
+}
+
+func TestReleaseAnnouncementSessionEligibility(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		session  authenticatedSession
+		expected bool
+	}{
+		{"anonymous", authenticatedSession{}, false},
+		{"guest", authenticatedSession{
+			Method:                authMethodGuest,
+			AuthorizationIdentity: "guest",
+		}, false},
+		{"local", authenticatedSession{
+			Method:                authMethodLocal,
+			AuthorizationIdentity: "alice",
+		}, true},
+		{"OIDC", authenticatedSession{
+			Method:                authMethodOIDC,
+			AuthorizationIdentity: "oidc-subject",
+		}, true},
+		{"OIDC without identity", authenticatedSession{
+			Method: authMethodOIDC,
+		}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sessionSupportsPersonalState(tt.session); got != tt.expected {
+				t.Fatalf("personal state eligibility=%v want=%v", got, tt.expected)
+			}
+		})
+	}
+}

@@ -39,6 +39,15 @@
 <a class="dashboard-switcher-link" href="{{ .App.Config.Server.BaseURL }}/api/config-inspector/workspace?dashboard={{ .InspectorDashboard }}&amp;page={{ .InspectorPage }}"{{ if .CheckConfigEditor }} data-check-config-editor{{ end }}>Inspect config</a>
 {{ end }}
 
+{{ define "release-announcement-actions" }}
+    {{ if .App.Config.Branding.ShowWhatsNew }}
+    <button type="button" class="dashboard-switcher-link dashboard-switcher-action" data-release-announcement-open>What&apos;s new</button>
+    {{ end }}
+    {{ if .App.Config.Branding.ShowGithubStar }}
+    <a class="dashboard-switcher-link" href="https://github.com/samcro1967/glance" target="_blank" rel="noopener noreferrer">Star on GitHub</a>
+    {{ end }}
+{{ end }}
+
 {{ define "dashboard-menu-sections" }}
 {{ if .Dashboards }}
 <div data-dashboard-menu-section="navigation">
@@ -49,6 +58,7 @@
 <div data-dashboard-menu-section="actions">
     <a href="{{ .App.Config.Server.BaseURL }}/docs" target="_blank" rel="noopener" class="dashboard-switcher-link">Docs</a>
     {{ if .ShowConfigInspector }}{{ template "configuration-inspector-link" . }}{{ end }}
+    {{ template "release-announcement-actions" . }}
 </div>
 {{ if or .Request.AuthDisplayName .App.RequiresAuth }}
 <hr class="margin-block-8">
@@ -90,7 +100,7 @@
     {{ if not .Page.HideDesktopNavigation }}
     <div class="header-container content-bounds{{ if .Page.DesktopNavigationWidth }} content-bounds-{{ .Page.DesktopNavigationWidth }} {{ end }}">
         <div class="header flex padding-inline-widget widget-content-frame">
-			{{ if .Dashboard }}
+			{{ if or .Dashboard .App.Config.Branding.ShowWhatsNew .App.Config.Branding.ShowGithubStar }}
 			<div
 				class="logo dashboard-switcher"
 				data-popover-type="html"
@@ -99,8 +109,8 @@
 				data-popover-trigger="click"
 				role="button"
 				tabindex="0"
-				aria-label="Switch dashboard"
-				title="Switch dashboard"
+				aria-label="{{ if .Dashboard }}Switch dashboard{{ else }}Application menu{{ end }}"
+				title="{{ if .Dashboard }}Switch dashboard{{ else }}Application menu{{ end }}"
 			>
 				{{ template "logo-content" . }}
 
@@ -119,7 +129,7 @@
             <nav class="desktop-navigation flex grow hide-scrollbars">
                 {{ template "navigation-links" . }}
             </nav>
-            {{ if and .ShowConfigInspector (not .Dashboard) }}
+            {{ if and .ShowConfigInspector (not .Dashboard) (not .App.Config.Branding.ShowWhatsNew) (not .App.Config.Branding.ShowGithubStar) }}
             {{ template "configuration-inspector-link" . }}
             {{ end }}
 
@@ -138,9 +148,10 @@
     </div>
     <div class="header-container-spacer"></div>
     {{ end }}
-    {{ if and .ShowConfigInspector .Page.HideDesktopNavigation }}
-    <div class="content-bounds hide-on-mobile">
-        {{ template "configuration-inspector-link" . }}
+    {{ if and .Page.HideDesktopNavigation (or .ShowConfigInspector .App.Config.Branding.ShowWhatsNew .App.Config.Branding.ShowGithubStar) }}
+    <div class="content-bounds hide-on-mobile flex gap-10 release-announcement-hidden-nav">
+        {{ if .ShowConfigInspector }}{{ template "configuration-inspector-link" . }}{{ end }}
+        {{ template "release-announcement-actions" . }}
     </div>
     {{ end }}
 
@@ -150,7 +161,7 @@
             {{ range $i, $column := .Page.Columns }}
             <label class="mobile-navigation-label"><input type="radio" class="mobile-navigation-input" name="column" value="{{ $i }}" autocomplete="off"{{ if eq $i $.Page.PrimaryColumnIndex }} checked{{ end }}><div class="mobile-navigation-pill"></div></label>
             {{ end }}
-            <label class="mobile-navigation-label"><input type="checkbox" class="mobile-navigation-page-links-input" autocomplete="on"><div class="hamburger-icon"></div></label>
+            <label class="mobile-navigation-label"><input type="checkbox" class="mobile-navigation-page-links-input visually-hidden" aria-label="Dashboard menu" autocomplete="on"><div class="hamburger-icon"></div></label>
         </div>
 
         <div class="mobile-navigation-page-links hide-scrollbars">
@@ -205,4 +216,45 @@
     {{ template "footer.html" . }}
     <div class="mobile-navigation-offset"></div>
 </div>
+{{ if .App.Config.Branding.ShowWhatsNew }}
+{{ $release := .App.ReleaseStatus }}
+<dialog id="release-announcement" class="release-announcement-dialog"
+    aria-labelledby="release-announcement-title"
+    data-version="{{ .App.Version }}"
+    data-notes-available="{{ if $release.InstalledNotesHTML }}true{{ else }}false{{ end }}">
+    <header class="release-announcement-header">
+        <h2 id="release-announcement-title">What&apos;s new</h2>
+        <div class="color-text-subdue">
+            {{ .App.Version }}
+            {{ if not $release.InstalledPublishedAt.IsZero }}
+            <span> · <time datetime="{{ $release.InstalledPublishedAt.Format "2006-01-02" }}">{{ $release.InstalledPublishedAt.Format "January 2, 2006" }}</time></span>
+            {{ end }}
+        </div>
+    </header>
+    <div class="release-announcement-content">
+        {{ if $release.InstalledNotesHTML }}
+        <div class="markdown-content">{{ $release.InstalledNotesHTML }}</div>
+        {{ else if eq .App.Version "dev" }}
+        <p>This is a development build. Formal release notes are not available.</p>
+        {{ else }}
+        <p>Release notes for the installed version are currently unavailable.</p>
+        {{ end }}
+    </div>
+    <footer class="release-announcement-footer">
+        {{ if .App.Config.Branding.ShowGithubStar }}
+        <a href="https://github.com/samcro1967/glance" target="_blank" rel="noopener noreferrer">Enjoying Glance? Star on GitHub</a>
+        {{ end }}
+        <div class="release-announcement-controls">
+            <a data-release-announcement-full-link hidden target="_blank" rel="noopener noreferrer">Full release on GitHub</a>
+            <form method="dialog">
+                <button type="submit" class="release-announcement-close" autofocus>Close</button>
+            </form>
+            {{ if $release.InstalledNotesHTML }}
+            <button type="button" class="release-announcement-close" data-release-announcement-acknowledge>Got it</button>
+            {{ end }}
+        </div>
+    </footer>
+    <p class="color-text-subdue" data-release-announcement-error hidden role="status">Your release acknowledgment could not be loaded or saved.</p>
+</dialog>
+{{ end }}
 {{ end }}

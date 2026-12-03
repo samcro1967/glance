@@ -136,8 +136,13 @@
         width: 30px;
     }
 
-    .mobile-navigation-input, .mobile-navigation-page-links-input {
+    .mobile-navigation-input {
         display: none;
+    }
+
+    .mobile-navigation-label:has(.mobile-navigation-page-links-input:focus-visible) {
+        outline: 2px solid var(--color-primary);
+        outline-offset: -2px;
     }
 
     .hamburger-icon {

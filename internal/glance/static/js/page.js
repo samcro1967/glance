@@ -1,3 +1,4 @@
+import { setupReleaseAnnouncement } from "./release-announcement.js";
 import { createPageReadiness, runPageEnhancements } from "./page-readiness.js";
 import { reconcileLoadingWidgets } from "./widget-loading.js";
 import { setupPresentation } from './presentation.js';
@@ -1272,6 +1273,7 @@ async function setupPage() {
     frontendDiagnostic("page_setup_start");
     runFrontendDiagnosticStage("decorations", () => setupDecorations());
     setupConfigEditorLinks();
+    runFrontendDiagnosticStage("release_announcement", () => setupReleaseAnnouncement());
 
     runFrontendDiagnosticStage(
         "theme_picker",
