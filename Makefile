@@ -324,6 +324,11 @@ help:
 	@echo "  make release-engineering-check Test note transport and guarded release workflows"
 	@echo "  make release-announcement-check Test announcement behavior in Chromium"
 	@echo "  make project-announcement-check Test Wiki announcement behavior in Chromium"
+	@echo "  make announcement-new TITLE=... Create public Wiki draft"
+	@echo "  make announcement-publish SLUG=... [AUDIENCE=all] Publish completed draft"
+	@echo "  make announcement-list List published notices"
+	@echo "  make announcement-withdraw SLUG=... Withdraw notice"
+	@echo "  make project-announcement-tooling-check Test Wiki publishing tools"
 	@echo
 	@echo "PRODUCTION -- EXPLICIT BOUNDARY:"
 	@echo "  make deploy-status            Source/Compose/images/running production"
@@ -414,7 +419,7 @@ docs-check: .glance-test-prod-config-tool
 	python3 -m unittest discover -s scripts -p test_check_docs.py -v
 	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
 
-check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check
+check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check
 
 lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
@@ -434,6 +439,16 @@ validate: check frontend-check visual-check vuln
 	@$(MAKE) --no-print-directory project-announcement-check
 
 .PHONY: release-engineering-check release-announcement-check project-announcement-check
+.PHONY: announcement-new announcement-publish announcement-list announcement-withdraw project-announcement-tooling-check
+announcement-new announcement-publish announcement-list announcement-withdraw: override export TITLE := $(value TITLE)
+announcement-new announcement-publish announcement-list announcement-withdraw: override export SLUG := $(value SLUG)
+announcement-new announcement-publish announcement-list announcement-withdraw: override export AUDIENCE := $(if $(filter undefined,$(origin AUDIENCE)),all,$(value AUDIENCE))
+announcement-new announcement-publish announcement-list announcement-withdraw:
+	@python3 scripts/project_announcements.py $(@:announcement-%=%)
+
+project-announcement-tooling-check:
+	@python3 -m unittest discover -s scripts -p test_project_announcements.py -v
+
 release-engineering-check:
 	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
 

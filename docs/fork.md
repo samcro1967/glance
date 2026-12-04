@@ -25,6 +25,40 @@ The result is intentionally still Glance rather than a separate incompatible app
 Maintainers can publish project notices through the public GitHub Wiki.
 Wiki publication is independent of Glance PRs, images, releases and deployments.
 
+Use the maintainer tooling from the Glance repository:
+
+```sh
+make announcement-new TITLE="Upcoming Glance Release"
+# Edit the page using the printed GitHub Wiki editing URL.
+make announcement-publish SLUG=2026-12-04-upcoming-glance-release
+make announcement-list
+make announcement-withdraw SLUG=2026-12-04-upcoming-glance-release
+```
+
+Use the actual slug printed by creation. Draft pages are public but are not
+indexed or linked in the sidebar until publication. Replace the placeholder
+body and retain the heading and return link. Publication defaults to `all`;
+optionally pass `AUDIENCE=stable` or `AUDIENCE=dev`. Publication and withdrawal
+update the index and sidebar in one Wiki commit. The tools use temporary
+clones, existing Git authentication and the authenticated GitHub account's
+private noreply address. They never force-push or change application branches.
+After a successful push, the tools verify the remote Git revision and
+public Wiki destinations, including the raw contents of changed files.
+Public verification retries briefly to accommodate GitHub caching delays.
+If verification remains incomplete, the Wiki commit may already be published;
+inspect the public Wiki before retrying.
+
+Repeated publication with the same audience and repeated withdrawal are
+safe no-ops. Publication with a conflicting audience is rejected. Withdrawn
+announcement identifiers cannot be published again; their pages remain
+available as historical records. Create a new announcement with a new
+identifier when another notice is needed.
+
+Quote command-line titles appropriately for the shell. The Makefile preserves
+literal argument values without evaluating embedded Make expressions.
+
+Manual publication and recovery remain available:
+
 1. Create a Wiki page with a unique slug such as `2026-12-03-welcome`.
    Use ordinary Markdown for the body.
 2. Open the intended public Wiki URL in a signed-out browser. Confirm it
