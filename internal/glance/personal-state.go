@@ -28,7 +28,24 @@ const (
 	releaseAnnouncementNamespace       = "release-announcement"
 	releaseAnnouncementStateID         = "installed"
 	releaseAnnouncementMaxPayloadBytes = 128
+	projectAnnouncementNamespace       = "project-announcement"
+	projectAnnouncementStateID         = "read"
 )
+
+func parseProjectAcknowledgments(value json.RawMessage, limit int) ([]string, bool) {
+	var ids []string
+	if json.Unmarshal(value, &ids) != nil || len(ids) == 0 || len(ids) > limit {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !validProjectSlug(id) || seen[id] {
+			return nil, false
+		}
+		seen[id] = true
+	}
+	return ids, true
+}
 
 func parseReleaseAnnouncementState(value []byte) (forkReleaseVersion, bool) {
 	if len(value) == 0 || len(value) > releaseAnnouncementMaxPayloadBytes {
@@ -181,6 +198,36 @@ func (s *personalStateStore) put(identity, namespace, id string, value json.RawM
 		}
 	}
 
+	if namespace == projectAnnouncementNamespace {
+		ids, valid := parseProjectAcknowledgments(value, projectDisplayMax)
+		if !valid || id != projectAnnouncementStateID {
+			return errors.New("invalid project announcement state")
+		}
+		previous, valid := parseProjectAcknowledgments(entries[id], personalStateMaxEntriesPerNamespace)
+		if entries[id] != nil && !valid {
+			return errors.New("stored project announcement state is invalid")
+		}
+		seen := make(map[string]bool, len(previous))
+		for _, item := range previous {
+			seen[item] = true
+		}
+		for _, item := range ids {
+			if !seen[item] {
+				previous = append(previous, item)
+			}
+		}
+		if len(previous) > personalStateMaxEntriesPerNamespace {
+			return fmt.Errorf("%w: project announcement limit reached", errPersonalStateCapacityExceeded)
+		}
+		if len(previous) == len(seen) {
+			return nil
+		}
+		value, err = json.Marshal(previous)
+		if err != nil {
+			return err
+		}
+	}
+
 	entries[id] = append(json.RawMessage(nil), value...)
 
 	encoded, err := json.Marshal(next)
@@ -264,6 +311,12 @@ func quarantinePersonalStateFile(path string) (string, error) {
 }
 
 func validatePersonalStateKey(namespace, id string) error {
+	if namespace == projectAnnouncementNamespace {
+		if id != projectAnnouncementStateID {
+			return errors.New("invalid project announcement state id")
+		}
+		return nil
+	}
 	if namespace == releaseAnnouncementNamespace {
 		if id != releaseAnnouncementStateID {
 			return errors.New("invalid release announcement state id")
@@ -280,6 +333,14 @@ func validatePersonalStateKey(namespace, id string) error {
 		return errors.New("invalid personal state id")
 	}
 	return nil
+}
+
+func (a *application) acceptsProjectState(r *http.Request, session authenticatedSession) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	return a.projectAnnouncementsAllowed(session) &&
+		(site == "" || site == "same-origin" || site == "none") &&
+		http.NewCrossOriginProtection().Check(r) == nil &&
+		r.Header.Get("X-Glance-Personal-Scope") == personalStateIdentityKey(session.AuthorizationIdentity)
 }
 
 func sessionSupportsPersonalState(session authenticatedSession) bool {
@@ -310,6 +371,10 @@ func (a *application) handlePersonalStateGetRequest(w http.ResponseWriter, r *ht
 
 	namespace := r.PathValue("namespace")
 	id := r.PathValue("id")
+	if namespace == projectAnnouncementNamespace && !a.acceptsProjectState(r, session) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if err := validatePersonalStateKey(namespace, id); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -338,6 +403,10 @@ func (a *application) handlePersonalStatePostRequest(w http.ResponseWriter, r *h
 
 	namespace := r.PathValue("namespace")
 	id := r.PathValue("id")
+	if namespace == projectAnnouncementNamespace && !a.acceptsProjectState(r, session) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if err := validatePersonalStateKey(namespace, id); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -346,6 +415,9 @@ func (a *application) handlePersonalStatePostRequest(w http.ResponseWriter, r *h
 	maxPayloadBytes := int64(personalStateMaxPayloadBytes)
 	if namespace == releaseAnnouncementNamespace {
 		maxPayloadBytes = releaseAnnouncementMaxPayloadBytes
+	}
+	if namespace == projectAnnouncementNamespace {
+		maxPayloadBytes = 2 * 1024
 	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPayloadBytes))
@@ -374,6 +446,12 @@ func (a *application) handlePersonalStatePostRequest(w http.ResponseWriter, r *h
 	if namespace == "search" && !validSearchHistoryPayload(body) {
 		http.Error(w, "invalid search history payload", http.StatusBadRequest)
 		return
+	}
+	if namespace == projectAnnouncementNamespace {
+		if _, valid := parseProjectAcknowledgments(body, projectDisplayMax); !valid {
+			http.Error(w, "invalid project announcement payload", http.StatusBadRequest)
+			return
+		}
 	}
 
 	if err := a.personalState.put(session.AuthorizationIdentity, namespace, id, json.RawMessage(body)); err != nil {

@@ -87,6 +87,7 @@ type config struct {
 
 	Branding struct {
 		ShowWhatsNew       bool          `yaml:"show-whats-new"`
+		ShowAnnouncements  bool          `yaml:"show-announcements"`
 		ShowGithubStar     bool          `yaml:"show-github-star"`
 		HideFooter         bool          `yaml:"hide-footer"`
 		CustomFooter       template.HTML `yaml:"custom-footer"`
@@ -554,6 +555,7 @@ func compileExpandedConfig(parsed *parsedYAMLConfig, logDefaults bool) (*config,
 	config := &config{}
 	config.Server.Port = 8080
 	config.Branding.ShowWhatsNew = true
+	config.Branding.ShowAnnouncements = true
 	config.Branding.ShowGithubStar = true
 
 	err := yaml.Unmarshal(contents, config)

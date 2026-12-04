@@ -48,6 +48,14 @@
     {{ end }}
 {{ end }}
 
+{{ define "project-announcement-action" }}
+    {{ if .ShowProjectAnnouncements }}
+    <button type="button" class="dashboard-switcher-link dashboard-switcher-action" data-project-announcements-open aria-label="Announcements">
+        Announcements<span class="project-announcement-dot" data-project-announcement-dot hidden aria-hidden="true"></span>
+    </button>
+    {{ end }}
+{{ end }}
+
 {{ define "dashboard-menu-sections" }}
 {{ if .Dashboards }}
 <div data-dashboard-menu-section="navigation">
@@ -57,6 +65,7 @@
 {{ end }}
 <div data-dashboard-menu-section="actions">
     <a href="{{ .App.Config.Server.BaseURL }}/docs" target="_blank" rel="noopener" class="dashboard-switcher-link">Docs</a>
+    {{ template "project-announcement-action" . }}
     {{ if .ShowConfigInspector }}{{ template "configuration-inspector-link" . }}{{ end }}
     {{ template "release-announcement-actions" . }}
 </div>
@@ -100,7 +109,7 @@
     {{ if not .Page.HideDesktopNavigation }}
     <div class="header-container content-bounds{{ if .Page.DesktopNavigationWidth }} content-bounds-{{ .Page.DesktopNavigationWidth }} {{ end }}">
         <div class="header flex padding-inline-widget widget-content-frame">
-			{{ if or .Dashboard .App.Config.Branding.ShowWhatsNew .App.Config.Branding.ShowGithubStar }}
+			{{ if or .Dashboard .ShowProjectAnnouncements .App.Config.Branding.ShowWhatsNew .App.Config.Branding.ShowGithubStar }}
 			<div
 				class="logo dashboard-switcher"
 				data-popover-type="html"
@@ -113,6 +122,7 @@
 				title="{{ if .Dashboard }}Switch dashboard{{ else }}Application menu{{ end }}"
 			>
 				{{ template "logo-content" . }}
+                {{ if .ShowProjectAnnouncements }}<span class="project-announcement-dot" data-project-announcement-dot hidden aria-hidden="true"></span>{{ end }}
 
 				<div data-popover-html>
 					<div class="dashboard-switcher-menu">
@@ -129,7 +139,7 @@
             <nav class="desktop-navigation flex grow hide-scrollbars">
                 {{ template "navigation-links" . }}
             </nav>
-            {{ if and .ShowConfigInspector (not .Dashboard) (not .App.Config.Branding.ShowWhatsNew) (not .App.Config.Branding.ShowGithubStar) }}
+            {{ if and .ShowConfigInspector (not .Dashboard) (not .ShowProjectAnnouncements) (not .App.Config.Branding.ShowWhatsNew) (not .App.Config.Branding.ShowGithubStar) }}
             {{ template "configuration-inspector-link" . }}
             {{ end }}
 
@@ -148,8 +158,9 @@
     </div>
     <div class="header-container-spacer"></div>
     {{ end }}
-    {{ if and .Page.HideDesktopNavigation (or .ShowConfigInspector .App.Config.Branding.ShowWhatsNew .App.Config.Branding.ShowGithubStar) }}
+    {{ if and .Page.HideDesktopNavigation (or .ShowConfigInspector .ShowProjectAnnouncements .App.Config.Branding.ShowWhatsNew .App.Config.Branding.ShowGithubStar) }}
     <div class="content-bounds hide-on-mobile flex gap-10 release-announcement-hidden-nav">
+        {{ template "project-announcement-action" . }}
         {{ if .ShowConfigInspector }}{{ template "configuration-inspector-link" . }}{{ end }}
         {{ template "release-announcement-actions" . }}
     </div>
@@ -161,7 +172,7 @@
             {{ range $i, $column := .Page.Columns }}
             <label class="mobile-navigation-label"><input type="radio" class="mobile-navigation-input" name="column" value="{{ $i }}" autocomplete="off"{{ if eq $i $.Page.PrimaryColumnIndex }} checked{{ end }}><div class="mobile-navigation-pill"></div></label>
             {{ end }}
-            <label class="mobile-navigation-label"><input type="checkbox" class="mobile-navigation-page-links-input visually-hidden" aria-label="Dashboard menu" autocomplete="on"><div class="hamburger-icon"></div></label>
+            <label class="mobile-navigation-label"><input type="checkbox" class="mobile-navigation-page-links-input visually-hidden" aria-label="Dashboard menu" autocomplete="on"><div class="hamburger-icon"></div>{{ if .ShowProjectAnnouncements }}<span class="project-announcement-dot" data-project-announcement-dot hidden aria-hidden="true"></span>{{ end }}</label>
         </div>
 
         <div class="mobile-navigation-page-links hide-scrollbars">
@@ -255,6 +266,24 @@
         </div>
     </footer>
     <p class="color-text-subdue" data-release-announcement-error hidden role="status">Your release acknowledgment could not be loaded or saved.</p>
+</dialog>
+{{ end }}
+{{ if .ShowProjectAnnouncements }}
+<dialog id="project-announcements" class="release-announcement-dialog"
+    aria-labelledby="project-announcements-title">
+    <header class="release-announcement-header"><h2 id="project-announcements-title" tabindex="-1">Announcements</h2></header>
+    <div class="release-announcement-content">
+        <p data-project-announcements-status role="status">Loading announcements…</p>
+        <ul data-project-announcements-items hidden></ul>
+    </div>
+    <p class="color-text-subdue" data-project-announcements-error hidden role="status"></p>
+    <footer class="release-announcement-footer">
+        <a href="https://github.com/samcro1967/glance/wiki/Announcements" target="_blank" rel="noopener noreferrer">View all announcements</a>
+        <div class="release-announcement-controls">
+            <button type="button" class="release-announcement-close" data-project-announcements-all hidden>Mark all as read</button>
+            <form method="dialog"><button type="submit" class="release-announcement-close" autofocus>Close</button></form>
+        </div>
+    </footer>
 </dialog>
 {{ end }}
 {{ end }}

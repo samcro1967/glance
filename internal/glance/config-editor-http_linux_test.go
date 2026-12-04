@@ -100,6 +100,58 @@ func editorTestCookie(t *testing.T, editor *configEditor, username string, now t
 	return token
 }
 
+func TestProjectAnnouncementEditorActivation(t *testing.T) {
+	editor, root, baseline := configEditorHTTPFixtureWithContent(t,
+		"branding:\n  hide-footer: false # keep comment\n"+projectTestPage)
+	handler := editor.server.handler
+	token := editorTestCookie(t, editor, "writer", time.Now())
+	cache := editor.generation.runtime.app.projectAnnouncements
+	cache.next = time.Now().Add(time.Hour)
+	for index, operation := range []struct {
+		payload string
+		enabled bool
+	}{
+		{`"value":false`, false}, {`"value":true`, true}, {`"reset":true`, true},
+	} {
+		snapshot := configEditorTestRequest(handler, http.MethodGet, configInspectorPath+"/snapshot", token, "", "")
+		if snapshot.Code != http.StatusOK || !strings.Contains(snapshot.Body.String(), "show-announcements") {
+			t.Fatalf("announcement option absent from inspector: %d", snapshot.Code)
+		}
+		capability := requestTestEditorCapability(t, handler, token)
+		var field configEditorField
+		for _, item := range capability.Fields {
+			if item.Property == "branding.show-announcements" {
+				field = item
+				break
+			}
+		}
+		if field.Handle == "" || field.Kind != "boolean" {
+			t.Fatal("missing writable announcement option")
+		}
+		body := fmt.Sprintf(`{"requestId":"announcement-setting-%d","baseRevision":%q,"operations":[{"handle":%q,%s}]}`,
+			index, capability.Revision, field.Handle, operation.payload)
+		response := configEditorTestRequest(handler, http.MethodPost, configEditorPath+"/transactions", token, capability.CSRF, body)
+		var result configEditorStatus
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Outcome != "activated" {
+			t.Fatalf("configuration editor did not activate setting change: %d %s", response.Code, response.Body.String())
+		}
+		active := editor.generation.runtime.app
+		if active.Config.Branding.ShowAnnouncements != operation.enabled || active.projectAnnouncements != cache {
+			t.Fatal("activation changed the effective setting or lost the shared cache")
+		}
+		expected := http.StatusNotFound
+		if operation.enabled {
+			expected = http.StatusOK
+		}
+		if got := configEditorTestRequest(handler, http.MethodGet, "/api/project-announcements", token, "", ""); got.Code != expected {
+			t.Fatalf("announcement API after activation: %d, expected %d", got.Code, expected)
+		}
+	}
+	if source, err := os.ReadFile(root); err != nil || string(source) != baseline {
+		t.Fatalf("reset did not restore exact source bytes: %v", err)
+	}
+}
+
 func configEditorTestRequest(handler http.Handler, method, path, token, csrf, body string, headers ...string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, "https://editor.example"+path, strings.NewReader(body))
 	if token != "" {

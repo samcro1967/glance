@@ -22,6 +22,7 @@ playwright:
 
 branding:
   app-name: "Glance Test"
+  show-announcements: false
 
 footer-micro-widgets:
   max-per-side: 5

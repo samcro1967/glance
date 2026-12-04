@@ -323,6 +323,7 @@ help:
 	@echo "  make release-finish [RELEASE_NOTES_FILE=file] Create or recover and verify; no deploy"
 	@echo "  make release-engineering-check Test note transport and guarded release workflows"
 	@echo "  make release-announcement-check Test announcement behavior in Chromium"
+	@echo "  make project-announcement-check Test Wiki announcement behavior in Chromium"
 	@echo
 	@echo "PRODUCTION -- EXPLICIT BOUNDARY:"
 	@echo "  make deploy-status            Source/Compose/images/running production"
@@ -430,13 +431,17 @@ validate: check frontend-check visual-check vuln
 	@$(MAKE) --no-print-directory config-editor-check
 	@$(MAKE) --no-print-directory config-editor-ux-check
 	@$(MAKE) --no-print-directory release-announcement-check
+	@$(MAKE) --no-print-directory project-announcement-check
 
-.PHONY: release-engineering-check release-announcement-check
+.PHONY: release-engineering-check release-announcement-check project-announcement-check
 release-engineering-check:
 	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
 
 release-announcement-check:
 	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
+
+project-announcement-check:
+	@GLANCE_PROJECT_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestProjectAnnouncementBrowser$$'
 
 validate-all: validate coverage frontend-coverage benchmark lighthouse performance-check
 
@@ -3232,6 +3237,7 @@ frontend-unit:
 	@echo "=== FRONTEND UNIT TESTS ==="
 	@node --test testdata/visual/search.test.mjs
 	@node --test testdata/visual/release-announcement-state.test.mjs
+	@node --test testdata/visual/project-announcement-state.test.mjs
 	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/reddit-auth.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
 
 frontend-check:

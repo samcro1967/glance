@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -534,6 +535,14 @@ func (a *application) buildInspectorProjection(input *parsedYAMLConfig, diagnost
 	view.Global[3].Scope = "footer-left"
 	view.Global[4].Scope = "footer-right"
 	view.Global[5].Scope = "branding"
+	branding := view.Global[5]
+	branding.Fields = b.configuredFields(inspectorValue(root, "branding"), map[string]string{"show-announcements": "boolean"})
+	if len(branding.Fields) == 0 {
+		value := strconv.FormatBool(a.Config.Branding.ShowAnnouncements)
+		branding.Fields = append(branding.Fields, configInspectorField{
+			Name: "show-announcements", State: "inherited", Value: &value, Origin: "Built-in default",
+		})
+	}
 	view.Global[6].Scope = "decorations"
 	view.Global[7].Scope = "footer-micro-widgets"
 	server := inspectorValue(root, "server")

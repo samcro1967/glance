@@ -76,7 +76,12 @@ export function setupReleaseAnnouncement() {
     void state.load().then(acknowledged => {
         if (!storageFailed && !openedManually &&
             shouldAnnounceRelease(version, acknowledged, notesAvailable)) {
-            open();
+            const projectDialog = document.querySelector("#project-announcements[open]");
+            if (projectDialog) {
+                projectDialog.addEventListener("close", () => {
+                    if (!openedManually && !storageFailed && !document.querySelector("dialog[open]")) open();
+                }, { once: true });
+            } else open();
         }
     }).catch(error => {
         frontendDiagnosticError("release_announcement_load_error", error);

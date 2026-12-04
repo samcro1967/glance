@@ -39,12 +39,14 @@ type liveUpdateBrokerDiagnosticsSnapshot struct {
 }
 
 type liveUpdateSubscription struct {
-	mu                 sync.Mutex
-	pending            map[uint64]struct{}
-	widgetIDs          map[uint64]struct{}
-	diagnosticCommands []frontendDiagnosticCommand
-	ready              chan struct{}
-	closed             bool
+	mu                   sync.Mutex
+	pending              map[uint64]struct{}
+	widgetIDs            map[uint64]struct{}
+	diagnosticCommands   []frontendDiagnosticCommand
+	projectAnnouncements bool
+	projectChanged       bool
+	ready                chan struct{}
+	closed               bool
 }
 
 func newLiveUpdateSubscription(widgetIDs map[uint64]struct{}) *liveUpdateSubscription {
@@ -175,7 +177,12 @@ func newLiveUpdateBroker() *liveUpdateBroker {
 }
 
 func (b *liveUpdateBroker) subscribe(widgetIDs map[uint64]struct{}) (*liveUpdateSubscription, func()) {
+	return b.subscribeWithProjectAnnouncements(widgetIDs, false)
+}
+
+func (b *liveUpdateBroker) subscribeWithProjectAnnouncements(widgetIDs map[uint64]struct{}, projectAnnouncements bool) (*liveUpdateSubscription, func()) {
 	subscription := newLiveUpdateSubscription(widgetIDs)
+	subscription.projectAnnouncements = projectAnnouncements
 
 	b.mu.Lock()
 	if b.closed {
@@ -203,6 +210,33 @@ func (b *liveUpdateBroker) subscribe(widgetIDs map[uint64]struct{}) (*liveUpdate
 	}
 
 	return subscription, unsubscribe
+}
+
+func (b *liveUpdateBroker) publishProjectAnnouncements() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for subscriber := range b.subscribers {
+		if !subscriber.projectAnnouncements {
+			continue
+		}
+		subscriber.mu.Lock()
+		if !subscriber.closed {
+			subscriber.projectChanged = true
+			select {
+			case subscriber.ready <- struct{}{}:
+			default:
+			}
+		}
+		subscriber.mu.Unlock()
+	}
+}
+
+func (s *liveUpdateSubscription) takeProjectChange() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := s.projectChanged
+	s.projectChanged = false
+	return changed
 }
 
 func (b *liveUpdateBroker) publish(widgetID uint64) {
@@ -380,7 +414,7 @@ func (a *application) handleLiveUpdatesRequest(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	subscription, unsubscribe := a.liveUpdates.subscribe(widgetIDs)
+	subscription, unsubscribe := a.liveUpdates.subscribeWithProjectAnnouncements(widgetIDs, a.projectAnnouncementsAllowed(session))
 	defer unsubscribe()
 
 	if a.Config.Server.FrontendDiagnostics {
@@ -525,6 +559,13 @@ func (a *application) handleLiveUpdatesRequest(w http.ResponseWriter, r *http.Re
 						"command_id", command.ID,
 						"command", command.Command,
 					)
+				}
+			}
+
+			if subscription.takeProjectChange() {
+				if _, err := io.WriteString(w, "event: project-announcements\ndata: {}\n\n"); err != nil {
+					logFlushFailure("project_announcements", err)
+					return
 				}
 			}
 

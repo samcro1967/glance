@@ -1,4 +1,5 @@
 import { setupReleaseAnnouncement } from "./release-announcement.js";
+import { setupProjectAnnouncements } from "./project-announcements.js";
 import { createPageReadiness, runPageEnhancements } from "./page-readiness.js";
 import { reconcileLoadingWidgets } from "./widget-loading.js";
 import { setupPresentation } from './presentation.js';
@@ -972,7 +973,7 @@ async function refreshLiveWidget(widgetID) {
     }
 }
 
-function setupLiveWidgetUpdates() {
+function setupLiveWidgetUpdates(reconcileProjectAnnouncements) {
     if (typeof EventSource === "undefined") {
         frontendDiagnostic("live_updates_unsupported");
         return;
@@ -1058,8 +1059,12 @@ function setupLiveWidgetUpdates() {
 
         events = new EventSource(liveUpdateURL.toString());
         const currentEvents = events;
+        if (reconcileProjectAnnouncements) {
+            currentEvents.addEventListener("project-announcements", reconcileProjectAnnouncements);
+        }
 
         currentEvents.addEventListener("open", () => {
+            reconcileProjectAnnouncements?.();
             cancelRecovery(currentEvents, "native_reopen");
 
             reconcileLoadingWidgets(document, refreshLiveWidget);
@@ -1274,6 +1279,7 @@ async function setupPage() {
     runFrontendDiagnosticStage("decorations", () => setupDecorations());
     setupConfigEditorLinks();
     runFrontendDiagnosticStage("release_announcement", () => setupReleaseAnnouncement());
+    const reconcileProjectAnnouncements = setupProjectAnnouncements(pageData);
 
     runFrontendDiagnosticStage(
         "theme_picker",
@@ -1336,7 +1342,7 @@ async function setupPage() {
                 // Preserve the DOM initialization/replacement boundary. Persistent
                 // controls below are static widgets and do not delay live updates.
                 await contentInitialization;
-                runFrontendDiagnosticStage("live_updates", () => setupLiveWidgetUpdates());
+                runFrontendDiagnosticStage("live_updates", () => setupLiveWidgetUpdates(reconcileProjectAnnouncements));
             }],
             ["timers", () => runFrontendDiagnosticAsyncStage("timers", () => setupTimers())],
             ["todos", () => runFrontendDiagnosticAsyncStage("todos", () => setupTodos())],

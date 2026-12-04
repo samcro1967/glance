@@ -1613,6 +1613,7 @@ branding:
 | Name | Type | Required | Default |
 | ---- | ---- | -------- | ------- |
 | hide-footer | bool | no | false |
+| show-announcements | bool | no | true |
 | show-whats-new | bool | no | true |
 | show-github-star | bool | no | true |
 | custom-footer | string | no |  |
@@ -1625,6 +1626,45 @@ branding:
 
 #### `hide-footer`
 Hides the footer when set to `true`.
+
+#### `show-announcements`
+
+Shows **Announcements** below **Docs** in the dashboard menu. A dot marks
+unread entries on the menu trigger and the menu action. Open the dialog to
+see up to 20 applicable announcements with their titles, local publication
+times and Wiki links. **Mark as read** acknowledges one item. **Mark all as
+read** acknowledges the items displayed when you click it. Closing the
+dialog or following a link leaves read status unchanged.
+
+```yaml
+branding:
+  show-announcements: false
+```
+
+An omitted setting enables the feature. Disabling it stops retrieval and
+removes the announcement controls. The setting can be changed in the
+configuration editor. It is independent of **What's new**, which shows the
+installed release notes, and **Star on GitHub**.
+
+The server requests the public GitHub Wiki index around every six hours
+and revalidates its cache conditionally when GitHub provides an ETag.
+During an outage it can display the last valid index for up to 48 hours
+after successful validation. GitHub can see ordinary network connection
+metadata such as the public source IP. The index request sends no
+installation identifier, application version, user identity or read
+receipt. Glance only retrieves index metadata. Following a Wiki link is a
+separate browser navigation.
+
+Authenticated users with server personal state enabled use server-only
+acknowledgments. Others use browser-local IndexedDB scoped to the
+application and signed-in identity, or to the anonymous dashboard.
+Guests do not see project announcements. Each scope retains up to 512
+read identifiers. When full, new writes fail with a visible message and
+existing read status is preserved. This also preserves acknowledgment of
+withdrawn entries if they return with the same identifier.
+
+See the [Wiki publication workflow](fork.md#publishing-project-announcements)
+for the index format and audience rules.
 
 #### `show-whats-new`
 Shows installed formal release notes automatically until acknowledged using **Got it**, and provides a permanent What's new menu action. Closing without acknowledgment leaves the release eligible on a subsequent visit. Acknowledgments retain the highest acknowledged release, including across rollbacks. Authenticated users with server personal state enabled use server-only storage; other users use browser-local storage scoped to the application and identity. Development builds and unavailable notes are never announced automatically. This option is independent of footer visibility. Generated full-SHA changelogs omit commit hashes and internal shipping merge entries; other Markdown is preserved subject to safe rendering. The full original release remains linked on GitHub.

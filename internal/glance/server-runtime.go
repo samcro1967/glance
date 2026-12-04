@@ -95,6 +95,13 @@ func (r *applicationRuntime) start() {
 				runForkReleaseStatusChecker(r.ctx, r.app.Version, &r.app.releaseStatus, r.app.Config.Branding.ShowWhatsNew)
 			}()
 		}
+		if r.app.Config.Branding.ShowAnnouncements && r.app.projectAnnouncements != nil {
+			r.wg.Add(1)
+			go func() {
+				defer r.wg.Done()
+				r.app.projectAnnouncements.run(r.ctx, r.app.projectClient, r.app.liveUpdates.publishProjectAnnouncements)
+			}()
+		}
 	})
 }
 
@@ -181,6 +188,8 @@ func (g *runtimeGeneration) prepare(
 		reuse.oidc = g.runtime.app.oidc
 		reuse.proxy = g.runtime.app.resourceProxy
 		reuse.personalState = g.runtime.app.personalState
+		reuse.projectAnnouncements = g.runtime.app.projectAnnouncements
+		reuse.projectClient = g.runtime.app.projectClient
 	}
 
 	candidateApp, err := prepareApplication(candidateConfig, reuse)

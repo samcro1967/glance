@@ -57,8 +57,10 @@ type application struct {
 	CreatedAt       time.Time
 	Config          config
 
-	releaseStatus  releaseStatusCache
-	parsedManifest []byte
+	releaseStatus        releaseStatusCache
+	projectAnnouncements *projectAnnouncementCache
+	projectClient        requestDoer
+	parsedManifest       []byte
 
 	slugToPage                 map[string]*page
 	slugToDashboard            map[string]*dashboard
@@ -165,28 +167,38 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 }
 
 type applicationPreparation struct {
-	oidc          *oidcRuntime
-	proxy         *resourceProxy
-	personalState *personalStateStore
-	staged        bool
-	editor        bool
+	oidc                 *oidcRuntime
+	proxy                *resourceProxy
+	personalState        *personalStateStore
+	projectAnnouncements *projectAnnouncementCache
+	projectClient        requestDoer
+	staged               bool
+	editor               bool
 }
 
 func prepareApplication(c *config, reuse applicationPreparation) (*application, error) {
 	app := &application{
-		Version:             buildVersion,
-		ShortRevision:       shortBuildRevision(buildRevision),
-		CreatedAt:           time.Now(),
-		Config:              *c,
-		slugToPage:          make(map[string]*page),
-		slugToDashboard:     make(map[string]*dashboard),
-		widgetByID:          make(map[uint64]widget),
-		widgetPages:         make(map[uint64][]*page),
-		globalWidgetIDs:     make(map[uint64]struct{}),
-		liveUpdates:         newLiveUpdateBroker(),
-		frontendDiagnostics: newFrontendRuntimeDiagnostics(),
+		Version:              buildVersion,
+		ShortRevision:        shortBuildRevision(buildRevision),
+		CreatedAt:            time.Now(),
+		Config:               *c,
+		slugToPage:           make(map[string]*page),
+		slugToDashboard:      make(map[string]*dashboard),
+		widgetByID:           make(map[uint64]widget),
+		widgetPages:          make(map[uint64][]*page),
+		globalWidgetIDs:      make(map[uint64]struct{}),
+		liveUpdates:          newLiveUpdateBroker(),
+		projectAnnouncements: reuse.projectAnnouncements,
+		projectClient:        reuse.projectClient,
+		frontendDiagnostics:  newFrontendRuntimeDiagnostics(),
 	}
 	config := &app.Config
+	if app.projectAnnouncements == nil {
+		app.projectAnnouncements = &projectAnnouncementCache{}
+	}
+	if app.projectClient == nil {
+		app.projectClient = projectAnnouncementClient
+	}
 
 	var err error
 	app.resourceProxy, err = newResourceProxy(config.Server.ResourceProxy.AllowedOrigins)
@@ -708,18 +720,19 @@ type templateRequestData struct {
 }
 
 type templateData struct {
-	App                 *application
-	Page                *page
-	NavigationPages     []*page
-	Dashboards          []*dashboard
-	Dashboard           *dashboard
-	DashboardPath       string
-	ShowConfigInspector bool
-	CheckConfigEditor   bool
-	InspectorDashboard  int
-	InspectorPage       int
-	Docs                *docsPageData
-	Request             templateRequestData
+	App                      *application
+	Page                     *page
+	NavigationPages          []*page
+	Dashboards               []*dashboard
+	Dashboard                *dashboard
+	DashboardPath            string
+	ShowConfigInspector      bool
+	CheckConfigEditor        bool
+	ShowProjectAnnouncements bool
+	InspectorDashboard       int
+	InspectorPage            int
+	Docs                     *docsPageData
+	Request                  templateRequestData
 }
 
 func themeDisplayName(key string) string {
@@ -832,6 +845,7 @@ func (a *application) renderPage(
 	data.Request.SearchHistoryScope = personalStateIdentityKey(session.AuthorizationIdentity)
 	data.Request.ReleaseAnnouncementServerState =
 		a.Config.Server.PersonalState.Enabled && sessionSupportsPersonalState(session)
+	data.ShowProjectAnnouncements = a.projectAnnouncementsAllowed(session)
 
 	if a.RequiresAuth && session.DisplayName != "" {
 		data.Request.AuthDisplayName = session.DisplayName
@@ -1382,6 +1396,9 @@ func (a *application) router() http.Handler {
 	mux.HandleFunc("GET /api/search/{widget}/suggestions", a.handleSearchSuggestions)
 	mux.HandleFunc("GET /api/resource-proxy/{resource}", a.handleResourceProxyRequest)
 	mux.HandleFunc("GET /api/live-updates", a.handleLiveUpdatesRequest)
+	if a.Config.Branding.ShowAnnouncements {
+		mux.HandleFunc("GET /api/project-announcements", a.handleProjectAnnouncements)
+	}
 	mux.HandleFunc("POST /api/frontend-diagnostics", a.handleFrontendDiagnosticsRequest)
 	mux.HandleFunc(
 		"POST /api/frontend-diagnostics/performance-snapshot",

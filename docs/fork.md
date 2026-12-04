@@ -20,6 +20,48 @@ The result is intentionally still Glance rather than a separate incompatible app
 
 **Release announcements and GitHub promotion** — Installed formal release notes use the existing release-status cache and safe Markdown renderer. Acknowledgments use the existing personal-state infrastructure. The independent `branding.show-whats-new` and `branding.show-github-star` options default to enabled; see [branding configuration](configuration.md#branding).
 
+### Publishing project announcements
+
+Maintainers can publish project notices through the public GitHub Wiki.
+Wiki publication is independent of Glance PRs, images, releases and deployments.
+
+1. Create a Wiki page with a unique slug such as `2026-12-03-welcome`.
+   Use ordinary Markdown for the body.
+2. Open the intended public Wiki URL in a signed-out browser. Confirm it
+   opens the individual page and retains the intended ASCII slug.
+3. Add its UTC timestamp, title link and audience to the sole
+   announcement table in `Announcements.md`.
+4. Optionally link the new page under Announcements in `_Sidebar.md`.
+   Sidebar and Home changes are for Wiki readers.
+
+```markdown
+# Project Announcements
+
+Official announcements and important notices from the Glance fork maintainer.
+
+| Published (UTC) | Title | Audience |
+| --- | --- | --- |
+| 2026-12-03T22:00:00Z | [Welcome to Project Announcements](2026-12-03-welcome) | all |
+```
+
+Use RFC 3339 UTC timestamps with `Z`. Use `all` for all builds, `stable` for
+formal fork releases, and `dev` for published or locally built development
+images. The relative slug [identifies the announcement](https://github.com/samcro1967/glance/wiki/Announcements)
+permanently. Editing the title or body keeps existing read acknowledgments.
+Remove the row to withdraw a notice from Glance. Keep the table heading and
+separator even when all rows have been removed. Individual pages can stay
+in the Wiki as history. Never reuse a slug for a different announcement.
+
+Type date-based slugs as plain lowercase ASCII letters, digits and ASCII
+hyphens (U+002D). The Wiki editor previously retained Unicode hyphens
+(U+2010), making the intended ASCII URL redirect to Home and the raw file
+return 404. If this happens, rename the page through the Wiki's own Git
+repository to the exact ASCII filename, check its public destination,
+then correct the index and optional sidebar links. Keep GitHub email
+privacy enabled. If Git requires an identity for that Wiki commit, use
+your GitHub-provided noreply address for the Wiki repository or single
+commit rather than changing global Git configuration.
+
 Fork releases preserve the latest incorporated upstream Glance release version and append a fork-specific release revision.
 
 Release tags use the following format:

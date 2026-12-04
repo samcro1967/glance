@@ -17,6 +17,7 @@ func TestConfigEditScalarLifecycleMatrix(t *testing.T) {
 		initial, edited        any
 	}{
 		{"boolean", "center-vertically", "", true, false},
+		{"project announcements", "branding.show-announcements", "branding:\n  hide-footer: false # keep branding comment\n", false, true},
 		{"enumeration", "width", "", "slim", "wide"},
 		{"text", "branding.app-name", "branding:\n  hide-footer: false # branding comment\n", "First name", "Second name"},
 		{"integer", "widget-defaults.types.rss.limit", "widget-defaults:\n  types:\n    rss:\n      title: Sample # defaults comment\n", json.Number("2"), json.Number("3")},
