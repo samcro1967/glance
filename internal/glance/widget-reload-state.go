@@ -70,6 +70,11 @@ func prepareWidgetReloadReusePlan(previous, candidate *application) (widgetReloa
 		) {
 		return plan, nil
 	}
+	previousEditor, candidateEditor := previous.Config.Server.ConfigInspector.Editor, candidate.Config.Server.ConfigInspector.Editor
+	if previousEditor.FileProfileRoot != candidateEditor.FileProfileRoot ||
+		!reflect.DeepEqual(previousEditor.FileProfiles, candidateEditor.FileProfiles) {
+		return plan, nil
+	}
 
 	type reuseKey struct {
 		widgetType  string

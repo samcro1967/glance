@@ -42,7 +42,7 @@ func TestRequestPolicyCredentialErrorsRemainPrivate(t *testing.T) {
 
 func TestRequestPolicyRedirectOriginsAndCredentials(t *testing.T) {
 	for _, status := range []int{301, 302, 303, 307, 308} {
-		for _, credential := range []string{"header", "query", "body", "none"} {
+		for _, credential := range []string{"header", "host", "query", "body", "none"} {
 			for _, destination := range []string{"https://media.invalid/next", "https://other.invalid/next", "http://media.invalid/next", "https://media.invalid:8443/next"} {
 				t.Run(fmt.Sprintf("%d/%s/%s", status, credential, destination), func(t *testing.T) {
 					var received bool
@@ -69,6 +69,9 @@ func TestRequestPolicyRedirectOriginsAndCredentials(t *testing.T) {
 					}
 					if credential == "header" {
 						request.Header.Set("X-Plex-Token", "PRIVATE")
+					}
+					if credential == "host" {
+						request.Host = "virtual.invalid"
 					}
 					response, err := newHTTPClient(0, false).Do(request)
 					if response != nil {

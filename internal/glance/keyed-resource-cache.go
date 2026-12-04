@@ -25,6 +25,8 @@ type keyedResourceCache[K comparable, V any] struct {
 	entries       map[K]*keyedResourceCacheEntry[V]
 	idleRetention time.Duration
 	lastPrune     time.Time
+	isolateOnce   sync.Once
+	isolated      *keyedResourceCache[K, V]
 }
 
 func newKeyedResourceCache[K comparable, V any](idleRetention time.Duration) *keyedResourceCache[K, V] {
@@ -40,6 +42,16 @@ func (cache *keyedResourceCache[K, V]) Get(
 	valid func(cachedEntry[V], time.Time) bool,
 	fetch func(context.Context) (V, error),
 ) (V, error) {
+	if editorProviderNetworkFor(ctx) != nil {
+		// A profiled refresh must never join a legacy request that can
+		// follow a redirect or use the deployment proxy.
+		cache.isolateOnce.Do(func() { cache.isolated = newKeyedResourceCache[K, V](cache.idleRetention) })
+		return cache.isolated.get(ctx, key, valid, fetch)
+	}
+	return cache.get(ctx, key, valid, fetch)
+}
+
+func (cache *keyedResourceCache[K, V]) get(ctx context.Context, key K, valid func(cachedEntry[V], time.Time) bool, fetch func(context.Context) (V, error)) (V, error) {
 	now := time.Now()
 	entry := cache.entry(key, now)
 

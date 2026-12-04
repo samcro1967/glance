@@ -869,6 +869,11 @@ async function main() {
       setupPopovers(footer);
     });
     const releaseDateTrigger = page.locator("[data-frontend-release-date-fixture]");
+    await releaseDateTrigger.evaluate(element => {
+      element.scrollIntoView({ block: 'center', behavior: 'instant' });
+      // The real popover dismisses on scroll. Finish positioning before hover.
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     await releaseDateTrigger.hover();
     await popoverContainer.waitFor({ state: "visible" });
     if (await popoverContainer.locator(".popover-content").textContent() !== "Released January 1, 2026") {
@@ -974,25 +979,105 @@ async function main() {
       throw new Error('Canonical group fixture did not switch tab state correctly');
     }
 
-    const groupTitleURL = await secondTab.getAttribute('data-title-url');
+    const groupTitleURL = 'https://github.com/samcro1967/glance';
 
-    if (!groupTitleURL) {
-      throw new Error('Selected canonical group tab does not expose its configured title URL');
+    if (await secondTab.getAttribute('data-title-url') !== groupTitleURL) {
+      throw new Error('Selected canonical group tab does not expose its expected title URL');
     }
 
-    const popupPromise = page.waitForEvent('popup');
-    await secondTab.click();
-    const groupTitlePopup = await popupPromise;
-
-    if (groupTitlePopup.url() !== groupTitleURL) {
-      throw new Error(
-        `Selected group title opened ${groupTitlePopup.url()}, want ${groupTitleURL}`
-      );
+    // Exercise the actual popup navigation against a deterministic response.
+    // The browser context also intercepts the first request of a new page.
+    const fixtureResponse = route => route.fulfill({ contentType: 'text/plain', body: 'Group title link fixture' });
+    await context.route(groupTitleURL, fixtureResponse);
+    try {
+      const popupPromise = page.waitForEvent('popup');
+      await secondTab.click();
+      const groupTitlePopup = await popupPromise;
+      await groupTitlePopup.waitForLoadState('domcontentloaded');
+      if (groupTitlePopup.url() !== groupTitleURL ||
+          await groupTitlePopup.locator('body').textContent() !== 'Group title link fixture') {
+        throw new Error(`Selected group title did not load its expected popup target: ${groupTitlePopup.url()}`);
+      }
+      await groupTitlePopup.close();
+    } finally {
+      await context.unroute(groupTitleURL, fixtureResponse);
     }
-
-    await groupTitlePopup.close();
 
     console.log('PASS selected group title URL interaction');
+
+    // Inject only the server-owned status attribute. Exercise real initial
+    // group setup and live replacement, not manually toggled title classes.
+    const criticalChildID = await secondPanel.locator(':scope > .widget').getAttribute('data-widget-id');
+    if (!criticalChildID || !/^\d+$/.test(criticalChildID)) {
+      throw new Error('Group critical-state fixture has no valid child widget ID');
+    }
+    const groupPageURL = `${BASE_URL}/api/pages/layout-composition/content/`;
+    const criticalChildURL = `${BASE_URL}/api/widgets/${criticalChildID}/content/`;
+    let childCritical = true;
+    const groupStatusResponse = async route => {
+      const response = await route.fetch();
+      const html = await response.text();
+      const childTag = new RegExp(`<div class="widget [^"\\n]*" data-widget-id="${criticalChildID}"[^>]*>`);
+      if (!childTag.test(html)) {
+        throw new Error('Group critical-state fixture child missing from response');
+      }
+      const body = html.replace(childTag, tag => {
+        const normal = tag.replace(/ data-widget-status="critical"/g, '');
+        return childCritical ? normal.slice(0, -1) + ' data-widget-status="critical">' : normal;
+      });
+      await route.fulfill({ response, body });
+    };
+    const assertGroupStatus = async (critical, selected, stage) => {
+      await page.waitForFunction(({ critical, selected }) => {
+        const group = document.querySelector('.visual-fixture-group');
+        const [healthy, target] = group.querySelectorAll('[role="tab"]');
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--color-negative)';
+        target.append(probe);
+        const negative = getComputedStyle(probe).color;
+        // Resolve the normal color in the same theme and interaction state.
+        probe.style.color = selected
+          ? 'var(--theme-group-active-color, var(--color-text-highlight))'
+          : target.matches(':hover')
+            ? 'var(--theme-group-hover-color, var(--theme-control-text-color, var(--color-text-base)))'
+            : 'var(--theme-group-text-color, var(--theme-control-muted-color, var(--color-text-subdue)))';
+        const normal = getComputedStyle(probe).color;
+        probe.remove();
+        return group.classList.contains('widget-group-critical') === critical &&
+          target.classList.contains('widget-group-title-critical') === critical &&
+          !healthy.classList.contains('widget-group-title-critical') &&
+          target.getAttribute('aria-selected') === String(selected) &&
+          getComputedStyle(target).color === (critical ? negative : normal) &&
+          !target.getAnimations().some(animation => animation.transitionProperty === 'color') &&
+          getComputedStyle(healthy).color !== negative;
+      }, { critical, selected }, { timeout: 10000 });
+      console.log(`PASS group critical tab ${stage}`);
+    };
+    await page.route(groupPageURL, groupStatusResponse);
+    await page.route(criticalChildURL, groupStatusResponse);
+    try {
+      await openPage(page, '/layout-composition', coveragePath);
+      await page.mouse.move(0, 0);
+      await assertGroupStatus(true, false, 'initial hidden');
+      await secondTab.hover();
+      await assertGroupStatus(true, false, 'hovered hidden');
+      await secondTab.click();
+      await assertGroupStatus(true, true, 'selected');
+      childCritical = false;
+      await page.evaluate(id => window.__glanceTestLiveUpdate(id), criticalChildID);
+      await assertGroupStatus(false, true, 'live recovery');
+      await firstTab.click();
+      childCritical = true;
+      await page.evaluate(id => window.__glanceTestLiveUpdate(id), criticalChildID);
+      await assertGroupStatus(true, false, 'live hidden failure');
+      childCritical = false;
+      await page.evaluate(id => window.__glanceTestLiveUpdate(id), criticalChildID);
+      await assertGroupStatus(false, false, 'live hidden recovery');
+      await secondTab.click();
+    } finally {
+      await page.unroute(groupPageURL, groupStatusResponse);
+      await page.unroute(criticalChildURL, groupStatusResponse);
+    }
 
     const expandableGroup = page.locator(".visual-fixture-expandable-group");
     const expandableGroupTabs = expandableGroup.locator("[role=tab]");
@@ -1220,16 +1305,19 @@ async function main() {
     console.log("PASS theme picker accessibility state synchronization");
 
     await openPage(page, '/themes/theme-components', coveragePath);
+    const themedWidget = page.locator('.widget').filter({
+      has: page.getByRole('heading', { name: 'Typography', exact: true })
+    });
+    const themedCard = page.locator('.visual-fixture-theme-components .glance-card').first();
+    await themedCard.waitFor({ state: 'visible' });
 
-    const themeSemanticContract = await page.evaluate(() => {
+    const themeSemanticContract = await themedWidget.evaluate(widget => {
       const root = document.documentElement;
       const header = document.querySelector('.header-container');
-      const widgetSurface = document.querySelector(
-        '.widget > .widget-content:not(.widget-content-frameless)'
-      );
-      const widgetHeader = document.querySelector('.widget > .widget-header');
-      const widgetTitle = document.querySelector('.widget > .widget-header > h2');
-      const card = document.querySelector('.glance-card');
+      const widgetSurface = widget.querySelector(':scope > .widget-content:not(.widget-content-frameless)');
+      const widgetHeader = widget.querySelector(':scope > .widget-header');
+      const widgetTitle = widgetHeader?.querySelector('h2');
+      const card = document.querySelector('.visual-fixture-theme-components .glance-card');
 
       if (!header || !widgetSurface || !widgetHeader || !widgetTitle || !card) {
         return null;
@@ -1290,9 +1378,7 @@ async function main() {
       );
     }
 
-    const themedWidgetSurface = page.locator(
-      '.widget > .widget-content:not(.widget-content-frameless)'
-    ).first();
+    const themedWidgetSurface = themedWidget.locator(':scope > .widget-content:not(.widget-content-frameless)');
     await themedWidgetSurface.hover();
 
     const widgetHoverShadow = await themedWidgetSurface.evaluate(
@@ -1305,7 +1391,6 @@ async function main() {
       );
     }
 
-    const themedCard = page.locator('.glance-card').first();
     await themedCard.hover();
 
     const cardHoverShadow = await themedCard.evaluate(
@@ -2488,7 +2573,8 @@ async function main() {
     }
 
     await mobilePage.evaluate(() =>
-      window.scrollTo(0, document.documentElement.scrollHeight)
+      // This assertion measures final clearance, not scroll animation.
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
     );
 
     const mobileBottomGeometry = await mobilePage.evaluate(() => {

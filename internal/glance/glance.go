@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -48,31 +50,38 @@ type dashboard struct {
 }
 
 type application struct {
-	Version       string
-	ShortRevision string
-	CreatedAt     time.Time
-	Config        config
+	configInspector atomic.Pointer[configInspectorState]
+	configEditor    *configEditor
+	Version         string
+	ShortRevision   string
+	CreatedAt       time.Time
+	Config          config
 
-	releaseStatus  releaseStatusCache
-	parsedManifest []byte
+	releaseStatus        releaseStatusCache
+	projectAnnouncements *projectAnnouncementCache
+	projectClient        requestDoer
+	parsedManifest       []byte
 
-	slugToPage               map[string]*page
-	slugToDashboard          map[string]*dashboard
-	dashboards               []*dashboard
-	defaultDashboard         *dashboard
-	widgetByID               map[uint64]widget
-	widgetPages              map[uint64][]*page
-	globalWidgetIDs          map[uint64]struct{}
-	refreshWidgets           []widget
-	widgetReloadFingerprints map[widget]widgetReloadFingerprint
-	liveUpdates              *liveUpdateBroker
-	configDiagnostics        *configRuntimeDiagnostics
-	profilingDiagnostics     *profilingRuntimeDiagnostics
-	frontendDiagnostics      *frontendRuntimeDiagnostics
-	trustedProxyPrefixes     []netip.Prefix
-	resourceProxy            *resourceProxy
-	widgetProviders          *widgetProviders
-	personalState            *personalStateStore
+	slugToPage                 map[string]*page
+	slugToDashboard            map[string]*dashboard
+	dashboards                 []*dashboard
+	defaultDashboard           *dashboard
+	widgetByID                 map[uint64]widget
+	widgetPages                map[uint64][]*page
+	globalWidgetIDs            map[uint64]struct{}
+	refreshWidgets             []widget
+	widgetReloadFingerprints   map[widget]widgetReloadFingerprint
+	liveUpdates                *liveUpdateBroker
+	configDiagnostics          *configRuntimeDiagnostics
+	profilingDiagnostics       *profilingRuntimeDiagnostics
+	frontendDiagnostics        *frontendRuntimeDiagnostics
+	trustedProxyPrefixes       []netip.Prefix
+	trustedProxyDNS            *trustedProxyDNS
+	resourceProxy              *resourceProxy
+	preparedProxyRegistrations *preparedProxyRegistrations
+	widgetProviders            *widgetProviders
+	personalState              *personalStateStore
+	pendingPersonalState       string
 
 	RequiresAuth           bool
 	authSecretKey          []byte
@@ -104,8 +113,8 @@ func shortBuildRevision(revision string) string {
 
 func (a *application) shouldCheckForkReleaseStatus() bool {
 	return a.Version != "dev" &&
-		!a.Config.Branding.HideFooter &&
-		a.Config.Branding.CustomFooter == ""
+		(a.Config.Branding.ShowWhatsNew ||
+			(!a.Config.Branding.HideFooter && a.Config.Branding.CustomFooter == ""))
 }
 
 func (a *application) ReleaseStatus() releaseStatusResult {
@@ -150,20 +159,46 @@ func newApplication(c *config) (*application, error) {
 }
 
 func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusableProxy ...*resourceProxy) (*application, error) {
+	reuse := applicationPreparation{oidc: reusableOIDC}
+	if len(reusableProxy) > 0 {
+		reuse.proxy = reusableProxy[0]
+	}
+	return prepareApplication(c, reuse)
+}
+
+type applicationPreparation struct {
+	oidc                 *oidcRuntime
+	proxy                *resourceProxy
+	personalState        *personalStateStore
+	projectAnnouncements *projectAnnouncementCache
+	projectClient        requestDoer
+	staged               bool
+	editor               bool
+}
+
+func prepareApplication(c *config, reuse applicationPreparation) (*application, error) {
 	app := &application{
-		Version:             buildVersion,
-		ShortRevision:       shortBuildRevision(buildRevision),
-		CreatedAt:           time.Now(),
-		Config:              *c,
-		slugToPage:          make(map[string]*page),
-		slugToDashboard:     make(map[string]*dashboard),
-		widgetByID:          make(map[uint64]widget),
-		widgetPages:         make(map[uint64][]*page),
-		globalWidgetIDs:     make(map[uint64]struct{}),
-		liveUpdates:         newLiveUpdateBroker(),
-		frontendDiagnostics: newFrontendRuntimeDiagnostics(),
+		Version:              buildVersion,
+		ShortRevision:        shortBuildRevision(buildRevision),
+		CreatedAt:            time.Now(),
+		Config:               *c,
+		slugToPage:           make(map[string]*page),
+		slugToDashboard:      make(map[string]*dashboard),
+		widgetByID:           make(map[uint64]widget),
+		widgetPages:          make(map[uint64][]*page),
+		globalWidgetIDs:      make(map[uint64]struct{}),
+		liveUpdates:          newLiveUpdateBroker(),
+		projectAnnouncements: reuse.projectAnnouncements,
+		projectClient:        reuse.projectClient,
+		frontendDiagnostics:  newFrontendRuntimeDiagnostics(),
 	}
 	config := &app.Config
+	if app.projectAnnouncements == nil {
+		app.projectAnnouncements = &projectAnnouncementCache{}
+	}
+	if app.projectClient == nil {
+		app.projectClient = projectAnnouncementClient
+	}
 
 	var err error
 	app.resourceProxy, err = newResourceProxy(config.Server.ResourceProxy.AllowedOrigins)
@@ -173,26 +208,17 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 	// Normalized origin policy is immutable. Retain opaque image registrations
 	// when it is unchanged so reused data/HTML and existing browser image URLs
 	// remain valid. A policy change still gets a fresh registry and fresh widgets.
-	if len(reusableProxy) > 0 && resourceProxyPoliciesEqual(reusableProxy[0], app.resourceProxy) {
-		app.resourceProxy = reusableProxy[0]
+	if resourceProxyPoliciesEqual(reuse.proxy, app.resourceProxy) {
+		app.resourceProxy = reuse.proxy
+		if reuse.staged {
+			app.preparedProxyRegistrations = &preparedProxyRegistrations{
+				proxy: reuse.proxy, byURL: make(map[string]string),
+			}
+		}
 	}
 
-	for _, trustedProxy := range config.Server.TrustedProxies {
-		trustedProxy = strings.TrimSpace(trustedProxy)
-
-		if prefix, err := netip.ParsePrefix(trustedProxy); err == nil {
-			app.trustedProxyPrefixes = append(app.trustedProxyPrefixes, prefix.Masked())
-			continue
-		}
-
-		addr, err := netip.ParseAddr(trustedProxy)
-		if err != nil {
-			return nil, fmt.Errorf("parsing trusted proxy %q: %w", trustedProxy, err)
-		}
-		app.trustedProxyPrefixes = append(
-			app.trustedProxyPrefixes,
-			netip.PrefixFrom(addr, addr.BitLen()),
-		)
+	if err := app.initializeTrustedProxies(config.Server.TrustedProxies); err != nil {
+		return nil, err
 	}
 
 	//
@@ -213,9 +239,14 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 	if len(config.Auth.Users) > 0 {
 		app.usernameHashToUsername = make(map[string]string)
 		app.failedAuthAttempts = make(map[string]*failedAuthAttempt)
+		config.Auth.Users = make(map[string]*user, len(c.Auth.Users))
 
-		for username := range config.Auth.Users {
-			user := config.Auth.Users[username]
+		for username, configuredUser := range c.Auth.Users {
+			if configuredUser == nil {
+				return nil, errors.New("local user configuration is empty")
+			}
+			user := *configuredUser
+			config.Auth.Users[username] = &user
 			usernameHash, err := computeUsernameHash(username, app.authSecretKey)
 			if err != nil {
 				return nil, fmt.Errorf("computing username hash for user %s: %w", username, err)
@@ -225,7 +256,7 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 			if user.PasswordHashString != "" {
 				user.PasswordHash = []byte(user.PasswordHashString)
 				user.PasswordHashString = ""
-			} else {
+			} else if user.Password != "" || len(user.PasswordHash) == 0 {
 				hashedPassword, err := bcrypt.GenerateFromPassword([]byte(user.Password), bcrypt.DefaultCost)
 				if err != nil {
 					return nil, fmt.Errorf("hashing password for user %s: %w", username, err)
@@ -233,30 +264,39 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 
 				user.Password = ""
 				user.PasswordHash = hashedPassword
+			} else {
+				user.PasswordHash = slices.Clone(user.PasswordHash)
 			}
 		}
 	}
 
 	if config.Auth.OIDC.configured() {
+		if reuse.editor && (reuse.oidc == nil || reuse.oidc.provider == nil || reuse.oidc.issuer != config.Auth.OIDC.Issuer) {
+			return nil, errors.New("configuration edit requires an active OIDC provider")
+		}
 		var err error
-		app.oidc, err = newOIDCRuntime(config.Auth.OIDC, reusableOIDC)
+		app.oidc, err = newOIDCRuntime(config.Auth.OIDC, reuse.oidc)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	if config.Server.PersonalState.Enabled {
-		app.personalState, err = newPersonalStateStore(config.Server.PersonalState.Path)
-		if err != nil && errors.Is(err, errPersonalStateCorrupt) {
-			quarantinedPath, quarantineErr := quarantinePersonalStateFile(config.Server.PersonalState.Path)
-			if quarantineErr != nil {
-				return nil, fmt.Errorf("quarantining corrupt personal state store: %w", quarantineErr)
+		path := config.Server.PersonalState.Path
+		switch {
+		case reuse.personalState != nil && reuse.personalState.path == path:
+			app.personalState = reuse.personalState
+		case reuse.editor:
+			return nil, errors.New("configuration edit requires the active personal state store")
+		default:
+			app.personalState, err = loadPersonalStateStore(path, !reuse.staged)
+			if reuse.staged && errors.Is(err, errPersonalStateCorrupt) {
+				// Manual reload can recover a new store at publication. A
+				// rejected or discarded candidate leaves its file untouched.
+				app.pendingPersonalState = path
+			} else if err != nil {
+				return nil, err
 			}
-			slog.Warn("Personal state file was corrupt; starting with empty state", "path", config.Server.PersonalState.Path, "quarantined_path", quarantinedPath, "error", err)
-			app.personalState, err = newPersonalStateStore(config.Server.PersonalState.Path)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("initializing personal state store: %w", err)
 		}
 	}
 
@@ -265,10 +305,10 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 	//
 
 	if !config.Theme.DisablePicker {
-		themeKeys := []string{"glance-dark", "glance-light"}
+		themeKeys := []string{builtInDarkThemeKey, builtInLightThemeKey}
 		themeProps := []*themeProperties{
 			{
-				Key:                      "glance-dark",
+				Key:                      builtInDarkThemeKey,
 				Name:                     "Glance Dark",
 				BackgroundColor:          &hslColorField{222, 24, 6},
 				PrimaryColor:             &hslColorField{214, 72, 68},
@@ -340,7 +380,7 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 				},
 			},
 			{
-				Key:                      "glance-light",
+				Key:                      builtInLightThemeKey,
 				Name:                     "Glance Light",
 				Light:                    true,
 				BackgroundColor:          &hslColorField{220, 20, 96},
@@ -450,6 +490,8 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 	providers := &widgetProviders{
 		assetResolver:    app.StaticAssetPath,
 		resourceProxyURL: app.resolveResourceProxyURL,
+		fileProfileRoot:  config.Server.ConfigInspector.Editor.FileProfileRoot,
+		fileProfiles:     config.Server.ConfigInspector.Editor.FileProfiles,
 	}
 	app.widgetProviders = providers
 
@@ -508,11 +550,13 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 
 			if dashboardName != "Default" {
 				if _, exists := app.slugToPage[dashboardSlug]; exists {
-					slog.Warn(
-						"Ignoring dashboard because its slug conflicts with a page slug",
-						"dashboard", dashboardName,
-						"slug", dashboardSlug,
-					)
+					if !reuse.editor {
+						slog.Warn(
+							"Ignoring dashboard because its slug conflicts with a page slug",
+							"dashboard", dashboardName,
+							"slug", dashboardSlug,
+						)
+					}
 					continue
 				}
 			}
@@ -597,7 +641,9 @@ func newApplicationWithOIDCRuntime(c *config, reusableOIDC *oidcRuntime, reusabl
 	resolveBrandingImage := func(rawURL string) string {
 		resolved, err := resolveBrowserImageURL(rawURL, app.resolveResourceProxyURL)
 		if err != nil {
-			slog.Warn("Branding image resource proxy registration failed", "error", err)
+			if !reuse.editor {
+				slog.Warn("Branding image resource proxy registration failed", "error", err)
+			}
 			return ""
 		}
 		return resolved
@@ -661,26 +707,32 @@ func (a *application) resolveUserDefinedAssetPath(path string) string {
 }
 
 type templateRequestData struct {
-	Theme               *themeProperties
-	ThemeChoices        []*themeProperties
-	GlobalCustomCSSFile string
-	ThemeCustomCSSFile  string
-	PageCustomCSSFile   string
-	AuthDisplayName     string
-	AuthDescription     string
-	LoginMessage        string
-	SearchHistoryScope  string
+	Theme                          *themeProperties
+	ThemeChoices                   []*themeProperties
+	GlobalCustomCSSFile            string
+	ThemeCustomCSSFile             string
+	PageCustomCSSFile              string
+	AuthDisplayName                string
+	AuthDescription                string
+	LoginMessage                   string
+	SearchHistoryScope             string
+	ReleaseAnnouncementServerState bool
 }
 
 type templateData struct {
-	App             *application
-	Page            *page
-	NavigationPages []*page
-	Dashboards      []*dashboard
-	Dashboard       *dashboard
-	DashboardPath   string
-	Docs            *docsPageData
-	Request         templateRequestData
+	App                      *application
+	Page                     *page
+	NavigationPages          []*page
+	Dashboards               []*dashboard
+	Dashboard                *dashboard
+	DashboardPath            string
+	ShowConfigInspector      bool
+	CheckConfigEditor        bool
+	ShowProjectAnnouncements bool
+	InspectorDashboard       int
+	InspectorPage            int
+	Docs                     *docsPageData
+	Request                  templateRequestData
 }
 
 func themeDisplayName(key string) string {
@@ -770,9 +822,30 @@ func (a *application) renderPage(
 		DashboardPath: dashboardPath,
 	}
 	a.populateTemplateRequestData(&data.Request, r, page)
+	if a.Config.Server.ConfigInspector.Enabled {
+		data.ShowConfigInspector = a.canInspectConfig(session)
+		data.CheckConfigEditor = data.ShowConfigInspector && a.canOfferConfigEditor(r, session)
+		if data.ShowConfigInspector {
+			for i := range a.Config.Pages {
+				if &a.Config.Pages[i] == page {
+					data.InspectorPage = i
+					break
+				}
+			}
+			for i, configured := range a.dashboards {
+				if configured == dashboard {
+					data.InspectorDashboard = i
+					break
+				}
+			}
+		}
+	}
 	// Browser history is separated by signed-in identity. Anonymous browser
 	// history has a distinct scope and is never migrated into server history.
 	data.Request.SearchHistoryScope = personalStateIdentityKey(session.AuthorizationIdentity)
+	data.Request.ReleaseAnnouncementServerState =
+		a.Config.Server.PersonalState.Enabled && sessionSupportsPersonalState(session)
+	data.ShowProjectAnnouncements = a.projectAnnouncementsAllowed(session)
 
 	if a.RequiresAuth && session.DisplayName != "" {
 		data.Request.AuthDisplayName = session.DisplayName
@@ -1021,7 +1094,7 @@ func (a *application) addressIsTrustedProxy(address netip.Addr) bool {
 			return true
 		}
 	}
-	return false
+	return a.trustedProxyDNS != nil && a.trustedProxyDNS.contains(address)
 }
 
 func (a *application) requestIsFromTrustedProxy(r *http.Request) bool {
@@ -1029,7 +1102,7 @@ func (a *application) requestIsFromTrustedProxy(r *http.Request) bool {
 		return false
 	}
 
-	if len(a.trustedProxyPrefixes) == 0 {
+	if !a.hasExplicitTrustedProxies() {
 		return true
 	}
 
@@ -1059,7 +1132,7 @@ func (a *application) addressOfRequest(r *http.Request) string {
 	}
 
 	forwarded := strings.Split(forwardedFor, ",")
-	if len(a.trustedProxyPrefixes) == 0 {
+	if !a.hasExplicitTrustedProxies() {
 		lastIP := strings.TrimSpace(forwarded[len(forwarded)-1])
 		if lastIP == "" {
 			return remoteAddr
@@ -1238,6 +1311,16 @@ func (a *application) VersionedAssetPath(asset string) string {
 
 func (a *application) router() http.Handler {
 	mux := http.NewServeMux()
+	if a.Config.Server.ConfigInspector.Enabled {
+		mux.HandleFunc("GET "+configInspectorPath+"/workspace", a.handleConfigInspectorWorkspace)
+		mux.HandleFunc("GET "+configInspectorPath+"/snapshot", a.handleConfigInspectorSnapshot)
+		if a.Config.Server.ConfigInspector.Editor.Enabled && a.configEditor != nil {
+			mux.HandleFunc("GET "+configEditorPath, a.configEditor.handle)
+			mux.HandleFunc("GET "+configEditorPath+"/availability", a.configEditor.handle)
+			mux.HandleFunc("POST "+configEditorPath+"/transactions", a.configEditor.handle)
+			mux.HandleFunc("GET "+configEditorPath+"/transactions/{transaction}", a.configEditor.handle)
+		}
+	}
 
 	mux.HandleFunc("GET /docs", a.handleDocsRequest)
 	mux.HandleFunc("GET /docs/{$}", a.handleDocsRequest)
@@ -1302,7 +1385,7 @@ func (a *application) router() http.Handler {
 		mux.HandleFunc("POST /api/set-theme/{key}", a.handleThemeChangeRequest)
 	}
 
-	if a.personalState != nil {
+	if a.Config.Server.PersonalState.Enabled {
 		mux.HandleFunc("GET /api/personal-state/{namespace}/{id}", a.handlePersonalStateGetRequest)
 		mux.HandleFunc("POST /api/personal-state/{namespace}/{id}", a.handlePersonalStatePostRequest)
 	}
@@ -1313,6 +1396,9 @@ func (a *application) router() http.Handler {
 	mux.HandleFunc("GET /api/search/{widget}/suggestions", a.handleSearchSuggestions)
 	mux.HandleFunc("GET /api/resource-proxy/{resource}", a.handleResourceProxyRequest)
 	mux.HandleFunc("GET /api/live-updates", a.handleLiveUpdatesRequest)
+	if a.Config.Branding.ShowAnnouncements {
+		mux.HandleFunc("GET /api/project-announcements", a.handleProjectAnnouncements)
+	}
 	mux.HandleFunc("POST /api/frontend-diagnostics", a.handleFrontendDiagnosticsRequest)
 	mux.HandleFunc(
 		"POST /api/frontend-diagnostics/performance-snapshot",
@@ -1378,7 +1464,7 @@ func (a *application) router() http.Handler {
 	})
 
 	if a.Config.Server.AssetsPath != "" {
-		assetsFS := fileServerWithCache(http.Dir(a.Config.Server.AssetsPath), 2*time.Hour)
+		assetsFS := fileServerWithCache(configEditAssetDirectory(a.Config.Server.AssetsPath), 2*time.Hour)
 		mux.Handle("/assets/{path...}", http.StripPrefix("/assets/", assetsFS))
 	}
 

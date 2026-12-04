@@ -12,9 +12,9 @@ var clockWidgetTemplate = mustParseTemplate("clock.html", "widget-base.html")
 type clockWidget struct {
 	widgetBase `yaml:",inline"`
 	cachedHTML template.HTML `yaml:"-"`
-	HourFormat string        `yaml:"hour-format"`
+	HourFormat string        `yaml:"hour-format" config-choices:"12h,24h" config-choice-default:"24h"`
 	Timezones  []struct {
-		Timezone string `yaml:"timezone"`
+		Timezone string `yaml:"timezone" editor-semantic:"timezone" editor-required:"true"`
 		Label    string `yaml:"label"`
 	} `yaml:"timezones"`
 }
@@ -24,7 +24,7 @@ func (widget *clockWidget) initialize() error {
 
 	if widget.HourFormat == "" {
 		widget.HourFormat = "24h"
-	} else if widget.HourFormat != "12h" && widget.HourFormat != "24h" {
+	} else if !configChoiceAllowed(widget, "hour-format", widget.HourFormat) {
 		return errors.New("hour-format must be either 12h or 24h")
 	}
 

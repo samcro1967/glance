@@ -10,7 +10,7 @@ import (
 var analogClockWidgetTemplate = mustParseTemplate("analog-clock.html", "widget-base.html")
 
 type analogClockTimezone struct {
-	Timezone string `yaml:"timezone"`
+	Timezone string `yaml:"timezone" editor-semantic:"timezone" editor-required:"true"`
 	Label    string `yaml:"label"`
 }
 

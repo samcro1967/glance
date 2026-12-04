@@ -40,6 +40,9 @@ var rssResourceRequests = struct {
 func rssResourceRequestKey(request *http.Request, options rssResourceRequestOptions) [32]byte {
 	var builder strings.Builder
 
+	if editorProviderNetworkFor(request.Context()) != nil {
+		builder.WriteByte(0)
+	}
 	builder.WriteString(request.Method)
 	builder.WriteByte(0)
 	builder.WriteString(request.URL.String())

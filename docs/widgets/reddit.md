@@ -141,6 +141,8 @@ Allows invalid or self-signed TLS certificates for the configured proxy.
 
 Sets the maximum time to wait for the proxy. Use a duration such as `10s` or `1m`.
 
+The configuration editor can change this timeout in an existing literal block mapping with a verified proxy URL. The editor keeps the proxy URL and any credentials private. Reset removes only the timeout when its YAML line can be removed without disturbing other settings or comments.
+
 ### `sort-by`
 
 Selects Reddit ordering. Supported values are `hot`, `new`, `top`, and `rising`.
@@ -154,6 +156,8 @@ Controls the time period when `sort-by` is `top`. Supported values are `hour`, `
 Searches within the configured subreddit instead of loading its normal listing.
 
 **Due to changes in Reddit API access, `search` requires `app-auth` to be configured.** Without application authentication, the widget reports a configuration error.
+
+The search expression can select filters and affect query scope. The runtime may send it over the configured proxy, through a request URL template, or from an authenticated browser. To configure search through the editor, a profile administrator can select an operator-defined Reddit provider profile that specifies the search and request settings together.
 
 ![Reddit search field syntax examples](../images/instructions/reddit-field-search.png)
 

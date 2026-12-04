@@ -66,6 +66,10 @@ func httpRequestHasCredentials(request *http.Request) bool {
 			return true
 		}
 	}
+	// An overridden Host selects a virtual service independently of the URL.
+	if request.Host != "" && !strings.EqualFold(request.Host, request.URL.Host) {
+		return true
+	}
 	for key := range request.Header {
 		switch strings.ToLower(key) {
 		case "accept", "accept-encoding", "accept-language", "user-agent", "content-type", "content-length", "cache-control", "if-none-match", "if-modified-since":

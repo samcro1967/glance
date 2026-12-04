@@ -12,7 +12,7 @@ var iframeWidgetTemplate = mustParseTemplate("iframe.html", "widget-base.html")
 type iframeWidget struct {
 	widgetBase `yaml:",inline"`
 	cachedHTML template.HTML `yaml:"-"`
-	Source     string        `yaml:"source"`
+	Source     string        `yaml:"source" editor-required:"true" editor-semantic:"navigation-url"`
 	Height     int           `yaml:"height"`
 }
 

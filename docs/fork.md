@@ -16,6 +16,88 @@ The result is intentionally still Glance rather than a separate incompatible app
 
 ## Versioning and releases
 
+`make release-notes-preview` retrieves the latest published fork release or the exact tag supplied with `RELEASE_NOTES_TAG`. Pass `RELEASE_NOTES_FILE` instead to preview a local Markdown draft without a GitHub request. Both paths print a plain-text projection of the announcement's safe renderer.
+
+**Release announcements and GitHub promotion** — Installed formal release notes use the existing release-status cache and safe Markdown renderer. Acknowledgments use the existing personal-state infrastructure. The independent `branding.show-whats-new` and `branding.show-github-star` options default to enabled; see [branding configuration](configuration.md#branding).
+
+### Publishing project announcements
+
+Maintainers can publish project notices through the public GitHub Wiki.
+Wiki publication is independent of Glance PRs, images, releases and deployments.
+
+Use the maintainer tooling from the Glance repository:
+
+```sh
+make announcement-new TITLE="Upcoming Glance Release"
+# Edit the page using the printed GitHub Wiki editing URL.
+make announcement-publish SLUG=2026-12-04-upcoming-glance-release
+make announcement-list
+make announcement-withdraw SLUG=2026-12-04-upcoming-glance-release
+```
+
+Use the actual slug printed by creation. Draft pages are public but are not
+indexed or linked in the sidebar until publication. Replace the placeholder
+body and retain the heading and return link. Publication defaults to `all`;
+optionally pass `AUDIENCE=stable` or `AUDIENCE=dev`. Publication and withdrawal
+update the index and sidebar in one Wiki commit. Withdrawal also deletes
+the announcement page in that same commit. The tools use temporary
+clones, existing Git authentication and the authenticated GitHub account's
+private noreply address. They never force-push or change application branches.
+After a successful push, the tools verify the remote Git revision and
+public Wiki destinations, including the raw contents of changed files.
+Public verification retries briefly to accommodate GitHub caching delays.
+If verification remains incomplete, the Wiki commit may already be published;
+inspect the public Wiki before retrying.
+
+Repeated publication with the same audience and repeated withdrawal are
+safe no-ops. Publication with a conflicting audience is rejected. Withdrawn
+announcement identifiers cannot be published again; deleted pages remain
+recoverable through Wiki Git history. Create a new announcement with a new
+identifier when another notice is needed.
+
+Quote command-line titles appropriately for the shell. The Makefile preserves
+literal argument values without evaluating embedded Make expressions.
+
+Manual publication and recovery remain available:
+
+1. Create a Wiki page with a unique slug such as `2026-12-03-welcome`.
+   Use ordinary Markdown for the body.
+2. Open the intended public Wiki URL in a signed-out browser. Confirm it
+   opens the individual page and retains the intended ASCII slug.
+3. Add its UTC timestamp, title link and audience to the sole
+   announcement table in `Announcements.md`.
+4. Optionally link the new page under Announcements in `_Sidebar.md`.
+   Sidebar and Home changes are for Wiki readers.
+
+```markdown
+# Project Announcements
+
+Official announcements and important notices from the Glance fork maintainer.
+
+| Published (UTC) | Title | Audience |
+| --- | --- | --- |
+| 2026-12-03T22:00:00Z | [Welcome to Project Announcements](2026-12-03-welcome) | all |
+```
+
+Use RFC 3339 UTC timestamps with `Z`. Use `all` for all builds, `stable` for
+formal fork releases, and `dev` for published or locally built development
+images. The relative slug [identifies the announcement](https://github.com/samcro1967/glance/wiki/Announcements)
+permanently. Editing the title or body keeps existing read acknowledgments.
+For manual withdrawal, remove the row, its sidebar link and its Wiki page.
+Keep the table heading and separator even when all rows have been removed.
+Deleted pages remain recoverable through Wiki Git history. Never reuse a
+slug for a different announcement.
+
+Type date-based slugs as plain lowercase ASCII letters, digits and ASCII
+hyphens (U+002D). The Wiki editor previously retained Unicode hyphens
+(U+2010), making the intended ASCII URL redirect to Home and the raw file
+return 404. If this happens, rename the page through the Wiki's own Git
+repository to the exact ASCII filename, check its public destination,
+then correct the index and optional sidebar links. Keep GitHub email
+privacy enabled. If Git requires an identity for that Wiki commit, use
+your GitHub-provided noreply address for the Wiki repository or single
+commit rather than changing global Git configuration.
+
 Fork releases preserve the latest incorporated upstream Glance release version and append a fork-specific release revision.
 
 Release tags use the following format:
@@ -47,6 +129,8 @@ Because the fork identifier follows the hyphen in the tag, fork releases are pre
 The fork's differences from upstream span both user-visible functionality and underlying architecture. They are grouped here by responsibility so the major areas of divergence remain understandable while preserving provenance and implementation detail.
 
 ### Dashboard, layout, and widgets
+
+- **Configuration inspector and editor** — Adds an opt-in workspace for authorized readers and writers. The editor opens from the selected dashboard page and derives supported controls from Glance's YAML configuration definitions. Writers can stage eligible settings and supported widget actions, confirm shared-page impact, and apply changes through Glance's existing validation and recovery transaction. Page-context editing and a widget type picker were inspired by [Dynacat](https://github.com/Panonim/dynacat). See [Configuration inspector](configuration.md#configuration-inspector).
 
 - **Server Stats compact header visibility** — Adds optional per-server `hide-compact-header: true` to suppress the server name and status/uptime header in the compact view while preserving CPU, RAM, and disk metrics and the expanded view. Defaults to the existing visible-header presentation. Inspired by [Dynacat issue #215](https://github.com/Mayurifag/dynacat/issues/215) from [@Mayurifag](https://github.com/Mayurifag). See [Server Stats](widgets/server-stats.md).
 
@@ -97,6 +181,7 @@ The fork's differences from upstream span both user-visible functionality and un
 - **Clickable Video thumbnails** — Makes Video widget thumbnails navigate to the same video as the title across card, grid, and vertical-list presentations while honoring the existing new-tab policy. Adapted from [`grayespinoza/glance` commit `23efccdf`](https://github.com/grayespinoza/glance/commit/23efccdf).
 - **Clickable Reddit thumbnails** — Makes Reddit thumbnail images navigate to the post discussion across list and card presentations while preserving shared forum rendering for Hacker News and Lobsters and honoring the existing new-tab policy. Adapted from [`grayespinoza/glance` commit `6c055fea`](https://github.com/grayespinoza/glance/commit/6c055fea).
 - **Reddit browser-backed authentication** — Adds opt-in `use-playwright` support to the native Reddit widget, allowing Reddit JSON requests to use an authenticated Chromium session through a shared Playwright CDP service. A top-level `playwright` configuration supplies the endpoint and optional server-side credentials for automated login and session recovery, while a persistent Chromium profile retains authenticated sessions across container restarts. Browser-backed widgets reuse the existing Reddit rendering and refresh lifecycle, including error reporting, stale-content retention, and recovery; widgets without the option retain their existing HTTP, proxy, and application-authentication behavior. Coordinated session recovery avoids independent concurrent login attempts, while CAPTCHA, MFA, and other interactive challenges remain explicit failures rather than being bypassed. CDP endpoint resolution accommodates Docker service hostnames and Chromium connection restrictions without requiring configured container IP addresses. The browser service remains separately managed, and its CDP endpoint must be restricted to trusted networks. See [Reddit](widgets/reddit.md#browser-backed-reddit-requests), [Playwright configuration](configuration.md#playwright), and the [Playwright setup guide](playwright.md).
+- **Monitor custom HTTP Host headers** — Extends existing per-site headers with case-insensitive `Host` overrides for virtual-host routing. Adapts the Host-specific behavior from upstream [PR #1126](https://github.com/glanceapp/glance/pull/1126) by [@the-operator-lp](https://github.com/the-operator-lp), addressing [issue #1125](https://github.com/glanceapp/glance/issues/1125). Preserves existing defaults, cache identity, and cross-origin redirect protection. See [Monitor](widgets/monitor.md).
 - **Monitor site descriptions** — Adds optional per-site descriptive text to the standard Monitor presentation with bounded single-line rendering; compact Monitor presentation remains unchanged. Adapted from [`kirolos/glance` commit `5e01e5d`](https://github.com/kirolos/glance/commit/5e01e5d).
 - **Self-hosted Releases providers** — Adds validated per-repository `base-url` support for GitLab and Codeberg-compatible Releases sources while preserving the public provider defaults and existing GitHub/Docker Hub behavior. Redesigned from [`kirolos-esmat/glance` commit `529f789b`](https://github.com/kirolos-esmat/glance/commit/529f789b398a481ba445ef50550e87657c7ddd6f).
 - **Blocky DNS Stats provider** — Extends the native DNS Stats provider abstraction with Blocky Prometheus-metrics support while reusing Glanze HTTP timeout, TLS, cancellation, status-error, and stale/degraded handling. Hardened from [`kirolos-esmat/glance` commit `c6dd5d7c`](https://github.com/kirolos-esmat/glance/commit/c6dd5d7c69202b0b5ea9097872d1a59547e3e7a6).
@@ -215,7 +300,7 @@ Guest access is demonstrated using the deterministic browser fixture and three m
 - **GitHub release fetching optimization** — Optimizes GitHub release requests for repositories configured with `include-prereleases: true` by requesting only the single release that Glance consumes instead of GitHub's default page of results, reducing response size and processing overhead without changing release selection behavior. Based on [Dynacat PR #97](https://github.com/Panonim/dynacat/pull/97).
 - **HTTP connection reuse hardening** — Adds a finite idle connection timeout and consistent connection-pool settings to the shared HTTP transports, preventing idle connections from being retained indefinitely. Adapted from [`matt2k7/glance` commit `b13c1f9`](https://github.com/matt2k7/glance/commit/b13c1f98699da36232933cbb3619003f8922ee5e).
 - **Transient HTTP I/O failure classification** — Classifies EOF and unexpected-EOF failures from provider HTTP operations as transient refresh failures, preserving the existing centralized retry, degraded-state, stale-content, diagnostics, and recovery lifecycle while reporting these failures accurately instead of as unknown provider errors. Informed by the transient-EOF failure case addressed in upstream [PR #1084](https://github.com/glanceapp/glance/pull/1084); the fork retains its shared HTTP transport, resource caching, failure classification, and widget-lifecycle retry architecture rather than introducing provider-local Yahoo retry handling.
-- **Trusted reverse-proxy boundaries** — Adds optional `server.trusted-proxies` configuration for IP addresses and CIDR ranges of reverse proxies that connect directly to Glance. With `server.proxied: true` and trusted proxies configured, forwarded client identity and protocol headers are trusted only when the direct TCP peer matches a configured range, preventing untrusted direct clients from spoofing proxy-derived identity or HTTPS state. IPv4, IPv6, and CIDR ranges are supported. Omitting `trusted-proxies` preserves the existing `proxied: true` behavior for backward compatibility, while direct TLS remains authoritative for secure-session cookies.
+- **Trusted reverse-proxy boundaries** — Adds optional `server.trusted-proxies` configuration for hostnames, Docker service names, IP addresses and CIDR ranges of reverse proxies that connect directly to Glance. With `server.proxied: true` and trusted proxies configured, forwarded client identity and protocol headers are trusted only when the direct TCP peer matches a configured address, range or resolved hostname, preventing untrusted direct clients from spoofing proxy-derived identity or HTTPS state. IPv4, IPv6, and CIDR ranges are supported. Omitting `trusted-proxies` preserves the existing `proxied: true` behavior for backward compatibility, while direct TLS remains authoritative for secure-session cookies. Hostname addresses refresh automatically through bounded DNS caching. Unresolved names fail closed without retaining expired addresses.
 - **Outbound credential boundaries** — Redacts URL-bearing transport errors before they reach logs, widget errors, notices, and runtime diagnostics while preserving failure classification. Shared widget HTTP clients retain same-origin redirects but reject origin changes for requests carrying authentication headers, credential query parameters, custom private headers, or replayable bodies. Public redirect chains remain supported when Go adds its automatic Referer header; explicitly configured private headers remain protected.
 - **HTTP response security baseline** — Applies conservative security headers centrally to Glance responses, including `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`. More restrictive deployment-dependent policies such as CSP, HSTS, and framing restrictions are not imposed globally because they can conflict with user-provided document head content, Custom API templates, extensions, external resources, embedding, or reverse-proxy TLS ownership.
 - **Browser trust and bounded runtime state** — Separates externally supplied link targets from administrator-trusted URLs so provider and calendar data cannot bypass Go template unsafe-scheme filtering, requires operator-wide dashboard authorization for active frontend diagnostic commands, bounds per-identity personal-state cardinality and total persisted document size, bounds the Custom API runtime regular-expression cache, normalizes and redacts Reddit proxy route identity while bounding shared LOID route state, marks authenticated dynamic dashboard HTML as private/non-cacheable, and resolves configured trusted-proxy chains from the direct peer toward the first untrusted client hop while retaining legacy proxied behavior when no trusted proxy list is configured.
@@ -318,6 +403,7 @@ make visual-all
 make visual-final
 make test-prod-start
 make test-prod-status
+make test-prod-config-refresh
 make test-prod-stop
 make test-container-start TEST_RUNTIME_CONTAINER=<container>
 make test-container-status
@@ -343,7 +429,7 @@ make verify-dev
 make verify-main
 make branch NEW_BRANCH=feature/example
 make park
-make ship TITLE='...' BODY_FILE=<file>
+make ship TITLE='...' BODY_FILE=<file> RELEASE_NOTES_FILE=<reviewed-markdown>
 make ship-nonruntime TITLE='...' BODY_FILE=<file>
 make push
 make pr-create TITLE='...' BODY_FILE=<file>
@@ -360,15 +446,21 @@ make image-runs
 make ci-watch RUN=<id>
 make ci-view RUN=<id>
 make release-status
-make release-check
-make release
-make release-finish
+make release-notes-next
+make release-notes-preview
+make release-notes-preview RELEASE_NOTES_TAG=v0.8.8-samcro1967.r003
+make release-notes-preview RELEASE_NOTES_FILE=<reviewed-markdown>
+make release-check RELEASE_NOTES_FILE=<reviewed-markdown>
+make release RELEASE_NOTES_FILE=<reviewed-markdown>
+make release-finish RELEASE_NOTES_FILE=<reviewed-markdown>
 make deploy-status
 make deploy
 make deploy-finish
 ```
 
-`make export` creates a source ZIP of committed HEAD and requires a clean working tree. It refuses to overwrite an existing archive and does not include Git history or untracked runtime configuration. `make test-focused` selects tests through `TEST_RUN` and an optional `TEST_PACKAGE` before broader validation.
+`make export` creates a source ZIP of committed HEAD and requires a clean working tree. It refuses to overwrite an existing archive and does not include Git history or untracked runtime configuration. `make export-dirty` creates a source ZIP from the current working tree, including staged, unstaged and non-ignored untracked files. Deleted files and ignored untracked files are excluded. It supports `EXPORT_FILE`, refuses to overwrite existing archives, rejects symlinks, and leaves Git state unchanged.
+
+`make test-focused` selects tests through `TEST_RUN` and an optional `TEST_PACKAGE` before broader validation.
 
 `make branch` creates normal development branches from a clean `dev` branch. When local `dev` exactly matches `origin/dev`, branch creation proceeds normally. When local `dev` is strictly ahead and `origin/dev` is its ancestor, the target reports the committed parked work and intentionally carries those commits into the new feature branch. Branch creation refuses local `dev` histories that are behind or have diverged from `origin/dev`. `make pr-create` creates the normal feature-to-`dev` pull request and intentionally refuses to operate from either long-lived branch. `make promote-create` is the explicit path for creating a `dev`-to-`main` promotion pull request.
 
@@ -378,11 +470,51 @@ The Makefile provides high-level workflows for normal operation while retaining 
 
 The lower-level composite workflow targets remain available as recovery primitives. If a high-level workflow stops, `make workflow-status` should be used first to establish repository, release, CI, image, and deployment state before selecting the appropriate resume target. `make pr-finish` validates a feature-to-`dev` pull request, watches its exact-head CI run, merges it, performs post-merge cleanup, and watches publication of the resulting `dev` image. `make promote-finish` performs the corresponding guarded `dev`-to-`main` promotion through validation, merge, cleanup, and stable-branch verification. `make sync-finish` handles the post-release `main`-to-`dev` synchronization and resulting `dev` image. `make workflow-status` provides a combined view of repository relationships, release state, recent CI and image activity, and deployment state.
 
+### Reviewed release notes
+
+Use `make release-notes-next` to inventory changes before writing notes. It refreshes the fork and upstream references, finds the previous published formal tag on stable, and shows substantive commits across current branch, stable, and both dev refs. Separate sections identify parked commits, already promoted changes, staged and unstaged paths, and untracked source candidates. Git ignores and generated release and browser runner paths are excluded from the untracked list. The report omits merge subjects and includes net tree changes so merge resolutions can still be reviewed. Upstream commits absent from all inspected refs appear in a pending section outside the candidate inventory.
+
+Write user-facing Markdown grouped by changes users can recognize, and call out migration steps or compatibility changes where applicable. Preview the reviewed file using `make release-notes-preview RELEASE_NOTES_FILE=/path/to/reviewed.md`. The file must contain visible UTF-8 Markdown, fit the pinned GitHub publisher's 125,000-byte limit and render within the announcement's 128 KiB HTML limit. Keep the detailed PR description in its own `BODY_FILE`. Shipping snapshots the notes before changing branches or updating remotes. It cleans up the temporary copy and retains the original reviewed file.
+
+The annotated formal tag retains its release, upstream, and fork revision fields. The reviewed Markdown is base64-encoded in a versioned field with a SHA-256 checksum so line endings and trailing whitespace survive tag annotation. The release workflow verifies the tag and its content, then seeds the existing GoReleaser draft with those bytes. GoReleaser v2.18.1 adds a newline to its generated release body even when passed custom notes. Its `keep-existing` mode preserves the verified draft body while GoReleaser publishes the release and its assets. The workflow also supplies `--release-notes` so GoReleaser skips Git changelog generation.
+
+After tagging, resume with `make release-finish` or use `make release-retry` to rerun an unsuccessful matching job. The tag supplies the notes even if the source file was edited or removed. A GitHub draft or published release whose body differs from the tag stops verification. Inspect the tag and the exact release record before retrying. Before a tag exists, provide the reviewed file again when resuming. Historical pre-policy releases through `v0.8.8-samcro1967.r003` remain eligible for the established historical workflow.
+
+When the release is already published, a retry can skip GoReleaser only if GitHub records a successful publisher step in a prior attempt of that same release run for the exact revision. A failed or skipped publisher, or unavailable Actions evidence, stops recovery. Review the original run's asset and image stages before deciding how to recover a published release without publisher completion evidence.
+
+Release completion and direct production deployment require the exact published notes and a successful formal release workflow for the same tag and SHA. Missing or unavailable verification stops formal production deployment before Docker operations. Development image deployment and non-runtime shipping retain their separate workflows.
+
+Run `make release-engineering-check` for isolated workflow regressions and `make release-announcement-check` for desktop, tablet and mobile Chromium qualification in light and dark. Set `GLANCE_RELEASE_SCREENSHOTS` to an absolute output directory to capture the announcement, scrolled content and acknowledgment failure for each viewport and theme.
+
 `make release-finish` remains the guarded formal-release stage for `main`: it performs release validation and tag creation, watches the formal release workflow, and reports release and deployment status. When invoked by itself it intentionally does **not** deploy production. `make deploy` remains the guarded production-deployment primitive, while `make deploy-finish` is the recovery/resume stage that deploys an already released `main`, synchronizes `main` back to `dev`, and performs final verification. The high-level `make ship` workflow intentionally composes these guarded stages and is therefore the explicit end-to-end path that crosses the production boundary.
 
 `make check` runs the standard fast local pre-pull-request validation suite, including tests, race detection, build, formatting and whitespace checks, documentation contracts, correctness-oriented Go static analysis through `make lint`, and frontend architecture auditing through `make frontend-audit`, which enforces semantic theme and frontend diagnostic ownership contracts. The lint policy uses a pinned golangci-lint release and deliberately emphasizes correctness-oriented analyzers rather than style-only churn.
 
-`make validate` is the authoritative comprehensive release-gate validation and extends `make check` with deterministic browser regression testing through `make frontend-check`, visual QA contract validation through `make visual-check`, and Go vulnerability analysis through `make vuln`.
+`make validate` is the authoritative comprehensive release-gate validation and extends `make check` with deterministic browser regression testing through `make frontend-check`, visual QA contract validation through `make visual-check`, and Go vulnerability analysis through `make vuln`. It then runs `make config-editor-check` using the same browser runner with the editor fixture. Serial execution keeps the runner’s test port and cleanup isolated. `make config-editor-docker-check` separately qualifies Docker bind mounts and Caddy for environments that provide them.
+
+For ordinary browser qualification without provider credentials, set
+`ATMOSPORE_API_KEY=visual-synthetic-placeholder` and
+`GITHUB_TOKEN=visual-synthetic-placeholder` in the test command environment.
+The ordinary fixture needs both variables to resolve its configuration. Tests
+use local fixture services and can tolerate unsuccessful live provider fetches.
+The editor gallery and registry use their own synthetic profile fixtures.
+
+`make config-editor-ux-check` exercises a synthetic Hearth-style page with
+three medium columns, uneven widget density, nested groups, stacks, a split
+column, and an empty column. It verifies the workspace in both themes at six
+viewport sizes, keyboard pane resizing, pane restoration, column focus,
+readable composition, contextual actions, draft undo and redo, ungrouping and atomic movement. Set
+`GLANCE_EDITOR_SCREENSHOTS` to capture its review images. The target also runs
+as part of `make validate`. The full editor gallery and registry remain
+available through `make config-editor-gallery` and
+`make config-editor-registry-check`.
+
+Use `make config-editor-refinement-check` for draft recovery after interrupted
+capability requests, scoped Layout expansion, mobile Settings navigation and
+large Bookmark and Monitor collections. Set `GLANCE_EDITOR_MEASURE_ONLY=1`
+with that target to measure scoped transitions and disclosure on the synthetic
+800-clock fixture. Set `GLANCE_EDITOR_RECORDINGS` to an output directory to
+record the editor, Hearth or refinement browser checks with Playwright.
 
 `make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, and Lighthouse analysis for deeper engineering analysis. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
 
@@ -400,6 +532,102 @@ Documentation screenshots use the same maintained browser-validation pages inste
 
 Production-runtime browser validation uses the same isolated port 18080 while preserving the running production container. The `test-prod-start` target builds the current source tree into a local test image carrying the current source revision and starts it using `TEST_RUNTIME_CONTAINER` as its runtime reference. This provides pre-commit validation of current local changes against the real production environment, configuration, assets, bind mounts, Docker networks, environment, and sysctls. `TEST_FRONTEND_DIAGNOSTICS=true` creates an isolated temporary copy of the production configuration with frontend diagnostics enabled, leaving the real production configuration unchanged; this supports production-representative browser telemetry, backend HTTP timing, typed diagnostic commands, and loopback-only Go profiling before a change is committed. The `test-prod-status` target reports container and HTTP status, while `test-prod-stop` removes the isolated container, temporary local image, and standard temporary diagnostic configuration.
 
+Run `make test-prod-config-refresh` to refresh the isolated configuration while
+the test container is running. It copies includes and other configuration
+files, reapplies the private `test-prod.yml` and existing Makefile overrides,
+then atomically replaces the prepared `glance.yml`. A preparation failure
+leaves the previous root in place. Includes are copied individually, so the
+watcher can observe include changes before the prepared root is published.
+
+`test-prod.yml` is an additive overlay. Add new root keys or add properties
+inside existing block mappings, using the same indentation as the target
+mapping. A scalar, sequence, null value, or flow mapping already present in the
+source cannot be replaced or extended by the overlay. Existing Makefile
+overrides for server booleans and resource-proxy still apply first. For example,
+to enable the inspector in the test container, add the following to the
+private overlay and put the desired grants under `auth.config-inspector`.
+
+```yaml
+server:
+  config-inspector:
+    enabled: true
+```
+
+See [Configuration inspector](configuration.md#configuration-inspector) for
+the grant format. Edit the overlay and run `make test-prod-config-refresh`
+after each grant change. Removing a grant from the overlay removes it from
+the prepared configuration on refresh.
+
+For live editor acceptance, use `make test-editor-start` or
+`make test-editor-restart`. Both enable editor isolation and proxy support
+on the production-derived test. Use `make test-editor-status` and
+`make test-editor-stop` for the same container. Keep the test site's
+HTTPS origin and explicit trusted proxy in the private overlay. Set
+`server.config-inspector.editor.recovery-directory` to
+`/app/config-editor-recovery` and give the selected local and verified OIDC
+accounts writer grants. These include inspector access. Give a writer a
+separate inspector grant to retain read-only access after writer revocation.
+This mode uses the invoking
+non-root UID and GID, private writable config and recovery directories, a
+private copy of the reference's separately mounted `.env`, and read-only
+reference assets and time settings. The test container keeps the same name,
+port, and networks. The protected recovery directory and generated config
+are removed by `test-prod-stop`.
+
+To exercise the production-derived editor, run `make test-editor-acceptance`
+while the isolated instance is running. The target reuses the test editor’s
+configured HTTPS route and the existing Playwright browser. Set these values
+in the private `.env.test` file:
+
+```makefile
+TEST_EDITOR_URL = https://editor-test.example
+TEST_EDITOR_USERNAME = local-test-writer
+TEST_EDITOR_PASSWORD = private local test password
+```
+
+Use a local account with a writer grant in the isolated configuration. The
+acceptance tool signs in through the verified published loopback port and
+uses the issued session in memory. It compares the HTTPS and loopback accepted
+snapshot revisions before editing. The default live status bar page is
+`News`. Set `TEST_EDITOR_NEWS_PAGE` if your private configuration names it
+differently. The isolated instance must already be running, so the target can
+preserve the current private config and reuse the existing Caddy route.
+
+Acceptance opens the management menus and creation pickers, stages and
+discards a draft, and applies a uniquely named clock micro-widget. The runner
+extracts that clock into a new include, verifies the new file and original
+source bytes, and inlines the reference while preserving the fragment. It
+then cleans up the disposable fragment and removes the clock. It checks
+activated revisions, original status bar ordering, and exact restoration of
+the isolated configuration bytes and permissions. On a browser failure it
+retries removal only when it can prove the remaining change is the disposable
+clock insertion. It retains the isolated instance for investigation if cleanup
+cannot be verified. The emitted diagnostic report contains stage results,
+counts, timings and fixed reasons. The report contains no browser trace,
+screenshots, configuration values or session state.
+
+Portable fixture checks remain in `make validate`. Run `make test-editor-stop`
+before the fixture suite uses the shared test port.
+
+For an isolated editor test, refresh reapplies the private overlay to the
+staged root baseline under the editor lock and preserves edited include
+files. Refresh resets edits made to the generated root file. Use
+`TEST_PROD_PROXIED=true` on refresh as on start. Restart with the same
+isolation flag to take a fresh copy of the reference.
+
+The helper uses Glance's YAML parser to locate mappings and verify the
+prepared result. It preserves source comments, formatting, line endings,
+includes, and variable references outside the explicit overrides and
+additions. New entries retain their YAML spelling. The helper checks the YAML
+before Glance resolves variables and includes. It rejects duplicate keys,
+aliases and tags in the overlay, and edited mappings with ambiguous ownership,
+including merge keys, variable-driven keys, or an include that can supply keys
+at that mapping level. This includes an unindented include at the document
+root. Includes confined to an unrelated subtree remain in place. The helper
+rejects a splice if reparsing changes the meaning of an existing or added
+value. The Makefile builds the helper with the project's Go toolchain and
+reuses the binary across refreshes until its build inputs change.
+
 Performance investigation is supported by `make benchmark`, which executes the maintained Go benchmark suite with memory and allocation reporting, and by `make pprof-capture` and `make pprof-summary` for controlled Go profile collection and inspection against a diagnostics-enabled runtime. These tools complement `make frontend-check` and `make frontend-coverage`: benchmarks and profiles measure backend/runtime behavior, while frontend diagnostics provide browser and end-to-end timing evidence. They are diagnostic and regression-measurement tools rather than additional release gates unless a particular change requires their evidence.
 
 Reliability and performance regression coverage also includes controlled scheduler and failure/recovery soak tests, a provider failure-contract matrix covering cancellation, deadlines, network timeouts, authentication and authorization failures, request failures, rate limiting, server failures, malformed JSON and XML, oversized responses, partial content, and successful recovery, plus Custom API regular-expression cache benchmarks. Refresh fanout is benchmarked through the real scheduler path at 1, 10, 50, 100, and 175 simultaneously due widgets. The maintained 175-widget benchmark remains well below one millisecond per dispatch cycle with about 17 KB allocated, providing evidence that the existing bounded-concurrency scheduler remains appropriate at the fork's current production scale. Regular-expression measurements likewise provide a baseline for cached and continuously changing patterns; no cache-eviction mechanism is introduced without evidence that real template workloads require one.
@@ -409,6 +637,90 @@ After changes have integrated into `dev`, `test-container-start` validates the p
 The canonical source test, local production-runtime test, and published-development-image test intentionally share port 18080 and are used mutually exclusively. Together they provide source-level validation against real providers and explicit deterministic fixtures where needed, pre-commit validation against the real dashboard, and post-integration validation of the exact published development artifact.
 
 `make test-all-stop` is the aggregate cleanup target for all Makefile-managed development and test runtimes. It delegates to the existing source-test, production-runtime-test, and published-development-image stop targets rather than duplicating their cleanup logic, preserving each lifecycle's ownership semantics. The aggregate target is safe to run when one or more managed runtimes are already absent.
+
+### Phase 4 configuration editor backlog
+
+Use `make config-editor-coverage COVERAGE_FILE=/tmp/glance-editor-coverage.json`
+to compare generated property inventories. The inventory classifies schema paths,
+including those restricted by canonical validation, source ownership, or policy.
+Reflected scalar probes cover discovery and encoding. Candidate mutation tests
+compile representative edited sources. Persistence and runtime activation tests
+exercise actual writes and accepted configuration generations.
+
+The shared scalar control policy recognizes canonical custom icon fields and
+explicitly annotated browser-navigation URLs. Creation and mutation share
+these codecs; the metadata does not permit server request destinations.
+Optional creation values distinguish omission from an explicit override.
+Existing inspector redactions and single-source transaction checks remain
+in effect. Nested forms use bounded typed field/value pairs for mappings and
+structured collections, including optional and embedded pointers. Shared choice
+metadata supplies finite choices to validators and controls. Configured named
+theme presets expose their existing child settings, and missing block parents
+can be inserted or reset when the source proof permits it. These mechanisms do
+not imply complete creation or arbitrary map support. The editor now enumerates
+capabilities in the selected Global, dashboard, or page context before applying
+the existing budgets. Navigation retains only the current bounded response and
+handles for staged edits in the same session and accepted revision; aggregate
+requests remain available for diagnostics. Oversized individual contexts still
+report truncation.
+
+- Registry-backed nested widget and micro-widget lists use shared catalog references
+  and the same typed creation form for append and add-after. A complete ordinary
+  literal subtree can be removed when the physical source proof succeeds. More
+  complex conditional required inputs, particularly protected request and template
+  settings, still need explicit policy and validation metadata.
+- Refine broad protected-property rules at each field’s actual security boundary;
+  broader URL and other semantic controls require distinct validation policies.
+- Ordinary scalar-list creation, insertion and reset share the existing typed
+  codecs and source proofs. Registered widget-default mappings can be inserted
+  by setting a leaf. Named preset creation/removal requires verified block
+  mapping boundaries and excludes built-in names and protected definitions.
+  Explicitly annotated ordinary Custom API table, chart and column maps use the
+  same named-entry planner. Arbitrary request, template and unknown map shapes
+  remain excluded; compact micro-widget presentation maps are canonical-invalid.
+  Coverage reporting retains security-protected classifications for credentials
+  and executable fields, even within an excluded compact configuration.
+  IFrame browser destinations use the strict URL codec. Required media server,
+  DNS, ICS and compact collection inputs are reflected in creation forms;
+  protected input requirements remain unavailable rather than exposing secrets
+  or server request destinations. Compact Custom API requires a primary URL;
+  missing requests are recoverable widget errors, not initialization panics.
+  HTTP defaults do not dereference an absent primary request on ordinary
+  template-only widgets. Nested invalid micro-widgets now contribute source-aware
+  recoverable diagnostics to strict validation, just like footer children.
+- Global Decorations and footer capacity use the same typed source proofs as
+  widget fields and collections. Cache schedules use the canonical cron parser;
+  local theme background images and decoration icons use bounded semantic
+  codecs. Footer removal accepts only a verified literal generated position,
+  not a user-supplied position in the creation form. Registry creation regression
+  tests exercise all ordinary and micro-widget types in their respective
+  destinations, including inverse source restoration of accepted candidates.
+  Alternative required inputs remain subject to canonical validation.
+  Analytics, arbitrary provider request maps, filesystem mountpoint keys,
+  arbitrary Docker metadata maps, executable templates and resource-proxy
+  destinations are not opened by these presentation controls. Route identity
+  and security changes retain dedicated policies.
+- Verify dense individual-context limits as the supported surface grows, and
+  extend creation regression contracts. The inventory protects the 1,729
+  previously host-validated supported paths as a regression floor; it is not
+  an independent schema or proof that every path is source-writable.
+- Expand canonical mutation fixtures by shared validation rules and accepted
+  runtime outcomes. Cover valid defaults, rejected values, and protected inputs
+  together.
+
+### Bounded multi-source configuration transactions
+
+Existing-source transactions use the shared physical splice planner and one
+canonical compile. Ordinary drafts may span eight verified sources; structural
+operations remain exclusive, including cross-file column moves and page
+membership updates. A version-2 recovery journal retains the complete batch
+with per-file identities, preimages and metadata. Same-directory verified
+exchanges retain original inodes for safe rollback; the runtime coordinator
+publishes only the complete verified candidate. Version-1 records and the
+single-file persistence path are retained. Recovery never attempts to guess
+an external change. The implicit Default can be materialized when every page
+identity and the root insertion point are source-proven. This mechanism does
+not authorize include graph changes or executable template authoring.
 
 ## Security and dependency maintenance
 

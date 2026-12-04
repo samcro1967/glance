@@ -18,6 +18,7 @@
   - [Config schema](#config-schema)
 - [Authentication](#authentication)
 - [Server](#server)
+- [Configuration inspector](#configuration-inspector)
 - [Analytics](#analytics)
 - [Document](#document)
 - [Branding](#branding)
@@ -524,7 +525,7 @@ OIDC should be exposed through HTTPS so authentication cookies can be handled se
 
 Client secrets and the Glance authentication secret should not be committed directly to configuration files. Glance configuration variable substitution can be used, as shown above, to provide them through the environment or another supported secret mechanism.
 
-OIDC configuration participates in normal Glance configuration reloads. Changes such as updating `allowed-users` apply to new authentication attempts without restarting Glance. Removing an identity from `allowed-users` does not revoke a Glance session that was already established; existing sessions remain valid until their normal expiration or invalidation. Rotating `secret-key` invalidates existing Glance sessions globally.
+OIDC configuration participates in normal Glance configuration reloads. Glance checks `allowed-users` at sign-in and on subsequent requests from existing OIDC sessions. After an accepted reload, an OIDC session whose identity is absent from a nonempty allowlist loses access on its next request. Older OIDC sessions without a verified email must sign in again to use a nonempty allowlist. Rotating `secret-key` invalidates existing Glance sessions globally.
 
 ### Guest dashboard access (fork feature)
 
@@ -597,7 +598,7 @@ Authorization preserves the existing dashboard routing topology. Granting access
 
 After authentication, requests for unauthorized dashboards and pages return HTTP 404 so their existence is not advertised through normal dashboard routing. Unauthenticated requests continue to use the normal authentication flow.
 
-Dashboard authorization participates in normal Glance configuration reloads. A successfully reloaded policy is used for subsequent requests from existing authenticated sessions; changing dashboard grants therefore does not require those users to sign in again. This differs from `oidc.allowed-users`, which controls admission when an OIDC authentication is established rather than continuously revoking existing sessions.
+Dashboard authorization participates in normal Glance configuration reloads. A successfully reloaded policy is used for subsequent requests from existing authenticated sessions; changing dashboard grants therefore does not require those users to sign in again. Glance also continues to enforce the separate `oidc.allowed-users` policy for OIDC sessions.
 
 These rules protect dashboard and page access through the Glance UI and normal page routes. They are not a general resource-level or multi-tenant security boundary: widgets do not have independent ACLs. Guest sessions have additional page-aware widget-content and live-update restrictions, but static assets and other underlying resources are not a general multi-tenant isolation boundary. Do not rely on dashboard authorization to protect secrets that those resources themselves expose.
 
@@ -636,7 +637,7 @@ server:
 
 When set to `true`, Glance can use `X-Forwarded-For` to determine the original client address. When `trusted-proxies` is configured, Glance walks the forwarded chain from the direct peer toward the client, skips only explicitly trusted proxy hops, and uses the first untrusted address. Legacy `proxied: true` configurations without `trusted-proxies` retain the historical rightmost-forwarded-address behavior, so the reverse proxy must continue to normalize the header safely.
 
-For additional protection against spoofed forwarding headers, configure `trusted-proxies` with the IP addresses or CIDR ranges of the reverse proxies that connect directly to Glance. When configured, forwarding headers from other peers are ignored.
+For additional protection against spoofed forwarding headers, configure `trusted-proxies` with the hostnames, IP addresses or CIDR ranges of the reverse proxies that connect directly to Glance. When configured, forwarding headers from other peers are ignored.
 
 ## Server
 Server configuration is done through a top level `server` property. Example:
@@ -660,6 +661,7 @@ server:
 | personal-state | object | no | disabled |
 | resource-proxy | object | no | disabled |
 | frontend-diagnostics | boolean | no | false |
+| config-inspector | object | no | [disabled](#configuration-inspector) |
 
 #### `host`
 The address which the server will listen on. Setting it to `localhost` means that only the machine that the server is running on will be able to access the dashboard. By default it will listen on all interfaces. Changing this property while Glance is running requires a manual restart; an automatic configuration reload that changes it is rejected while the existing application continues running.
@@ -693,9 +695,11 @@ Personal state is keyed by authenticated identity, widget type, and widget `id`;
 Set to `true` if you're using a reverse proxy in front of Glance. This will make Glance use the `X-Forwarded-*` headers to determine the original request details.
 
 #### `trusted-proxies`
-An optional list of IP addresses or CIDR ranges for reverse proxies that connect directly to Glance. When configured, Glance only trusts `X-Forwarded-*` headers when the direct peer matches one of these addresses or ranges. This prevents an untrusted client that can connect directly to Glance from spoofing forwarded request information.
+An optional list of hostnames, IP addresses or CIDR ranges for reverse proxies that connect directly to Glance. When configured, Glance only trusts `X-Forwarded-*` headers when the direct peer matches a configured address, range or resolved hostname. This prevents an untrusted client that can connect directly to Glance from spoofing forwarded request information.
 
-Individual IPv4 and IPv6 addresses and CIDR ranges are supported. This property requires `proxied` to be `true`. If omitted, `proxied: true` retains the existing behavior for backward compatibility.
+Individual IPv4 and IPv6 addresses, CIDR ranges, local hostnames, fully qualified domain names and Docker service names are supported. These may be mixed in the same list. This property requires `proxied` to be `true`. If omitted, `proxied: true` retains the existing behavior for backward compatibility.
+
+Hostnames use the system resolver, including Docker DNS. Results are cached for 15 seconds and refreshed on demand with a two-second resolution deadline. Address changes require no restart or reload. Expired answers are replaced, and failed or empty answers do not grant trust. Numeric addresses remain independent of DNS failures. Unresolved names never enable legacy unrestricted trust. Only configure names whose DNS resolution and ownership you trust. Cached addresses may remain trusted until expiration; hostname trust is not cryptographic authentication.
 
 #### `base-url`
 The base URL that Glance is hosted under. No need to specify this unless you're using a reverse proxy and are hosting Glance under a directory. If that's the case then you can set this value to `/glance` or whatever the directory is called. Note that the forward slash (`/`) in the beginning is required unless you specify the full domain and path.
@@ -781,6 +785,784 @@ To be able to point to an asset from your assets path, use the `/assets/` path l
 icon: /assets/gitea-icon.png
 ```
 
+## Configuration inspector
+
+The configuration inspector is disabled by default. Enable it to give selected
+administrators a read-only view of dashboard membership, page and widget
+structure, supported properties, and include ownership. It uses the existing
+local or OIDC login. Writing requires separate editor enablement and grants.
+
+```yaml
+server:
+  config-inspector:
+    enabled: true
+auth:
+  config-inspector:
+    local-users: [admin]
+    oidc-users: [admin@example.com]
+```
+
+Use `local-users` for configured local accounts and `oidc-users` for email
+addresses verified by the configured OIDC provider. OIDC email matching uses
+the same exact, case-insensitive comparison as `auth.oidc.allowed-users` and
+ignores surrounding whitespace. Sessions without a verified email cannot use
+an email grant. The global OIDC allowlist and existing dashboard and page
+access rules still apply. Only explicitly granted users who can access every
+dashboard and page can open the inspector. Guests cannot use it.
+
+For a grant pinned to a specific provider account, use the optional
+`oidc-subjects` list under `auth.config-inspector`. Each entry contains the
+exact configured `issuer` and the provider-assigned `subject` (`sub`).
+`oidc-users` and `oidc-subjects` grant access independently. An email grant
+follows the address if the provider assigns it to another account. A subject
+grant stays with the original account if its email changes. Review email
+grants when addresses are reassigned or the configured provider changes.
+
+Accepted reloads apply grant and enablement changes to subsequent requests,
+including requests from a workspace opened earlier. Disable the inspector
+in the same change if removing its last grant.
+
+Select **Inspect config** in the dashboard switcher or the mobile
+navigation menu. Select a node in **Structure** or a card in **Layout**
+to inspect its properties. The layout displays structural placeholders for
+widgets. Use the arrow keys to move through the structure tree, Right and
+Left to expand or collapse a branch, and Enter or Space to select a node.
+On narrow screens, switch among **Structure**, **Layout**, and **Settings**
+using the panel buttons. On desktop, use **Panel widths** to give one panel
+more space.
+
+Inspect and Edit share the same workspace styling, structural presentation,
+search, pane controls and navigation. Inspect displays the already authorized
+snapshot values and never acquires writable capabilities or presents mutation
+controls. Choose **Global** in the Configuration selector for global settings
+and **Files & includes**. The read-only source inventory, diagnostics and widget
+reference remain available for inspection. A source definition can
+appear in more than one include occurrence. The inspector labels these with
+opaque numbers and marks protected or ambiguous ownership. Values are shown
+only for supported properties with safe provenance. Credentials, variable
+references, Custom API templates and other protected values remain hidden.
+Files reached through symlinks are protected, including links to files inside
+the configuration directory and links in parent directories. Includes reached
+through a protected source remain protected. Glance still loads these files
+normally. If the platform cannot verify a rooted lookup without symlinks, the
+inspector treats the source as protected.
+
+The inspector requires complete source ownership for exposed scalar values and
+their field names. A value near an include boundary may remain hidden if its
+end cannot be established from the YAML parser's source locations. Aliases
+and structure supplied by variable expansion can also leave parts of the
+snapshot opaque.
+
+Refresh the snapshot after a manual edit. If Glance rejected the reload, the
+inspector distinguishes the last accepted snapshot from the rejected source.
+
+The inspector supports up to 262,144 expanded YAML lines and 8 MiB of expanded
+YAML, subject to the independent source and snapshot limits. Source capture
+counts each include occurrence, including repeat reads of the same file, against
+256 occurrences and 4 MiB of source bytes. Expansion can exceed that byte count
+because it adds indentation. The inspector also bounds syntax traversal at
+65,536 nodes and depth 96, and bounds projection at 1,600 pages, 1,600 dashboards,
+1,600 widget and widget-default entries, 3,200 dashboard page memberships,
+24 widget nesting levels, and 4 MiB of snapshot JSON. If a nested include crosses
+the line budget, the displayed count reflects the completed root expansion.
+
+### Configuration editor API
+
+The editor is disabled by default. To enable its API, configure a dedicated
+private recovery directory and give each operator a writer grant. A writer
+grant also permits inspection. Use `auth.config-inspector` for readers and
+for writers who should retain inspection after their writer grant is
+removed. For example, an existing local account called `operator` can use
+this configuration.
+
+```yaml
+server:
+  config-inspector:
+    enabled: true
+    editor:
+      enabled: true
+      origin: https://glance.example.net
+      recovery-directory: /var/lib/glance/config-recovery
+      coordination: cooperative
+auth:
+  config-inspector-writers:
+    local-users: [operator]
+```
+
+Writer grants accept the same local usernames, verified OIDC emails and pinned
+subjects as inspector grants. Access still requires authority for every
+dashboard and page. The editor requires HTTPS at the configured origin. For
+Caddy or another TLS-terminating proxy, set `server.proxied`, explicitly list
+the proxy peer under `server.trusted-proxies`, and preserve the public Host and
+HTTPS scheme.
+
+On Docker, configure the reverse proxy service name (for example, caddy) under server.trusted-proxies when Glance and the proxy share a network with trusted DNS resolution. A reserved proxy IP address or dedicated trusted network CIDR can also be used, provided every member is trusted to assert forwarding headers. Leave the backend port unpublished.
+
+Open **Edit config** from a dashboard page. Use **Configuration** to select
+**Global** or a dashboard by name. Selecting a dashboard makes its **Page**
+picker available. **Structure** contains the selected page and its
+widgets, including page-owned status bars, or the global configuration areas.
+Structure and Layout share column width labels, group names and member counts.
+Both distinguish columns and nested containers with subtle shaded surfaces.
+Generated group names summarize the first two members and indicate additional
+members. Unnamed widgets use a source-verified inherited title when available,
+otherwise a readable type name. Protected titles remain redacted. Local asset
+and Unicode icon previews reuse verified editor controls; other icons retain
+the generic fallback. The configured YAML and source identities remain unchanged. Selecting an item in either pane reveals the corresponding
+selection in the other where available. Selecting a Layout item outside the
+Structure search results clears that search to reveal the item.
+On a narrow screen, selecting an item opens **Settings**. Use **Structure**
+to return to the configuration tree, or **Layout** to work on the page.
+Tablet layouts keep Settings alongside Structure or Layout. Desktop gives
+most space to Layout by default. Use the **Structure**, **Layout** and
+**Settings** buttons next to **Panel widths** to show or hide each panel
+independently. At least one available panel must remain visible. Resize the
+visible panels using the splitters or their arrow keys when a splitter is
+available. Layout also shows global settings, themes, widget defaults, footer, files
+and includes.
+Desktop panel visibility and sizing preferences apply only to this browser.
+The editor uses the active Glance theme, compact navigation actions,
+and subtle surfaces to distinguish columns and nested widget groups.
+On touch screens, controls retain larger hit targets; keyboard focus
+and system reduced-motion preferences are respected.
+
+Layout shows the configured order and size labels, including empty columns
+and the head and bottom widget areas. In the editor, side-by-side canvas
+columns start at equal widths. Drag a column divider or use its arrow keys
+to adjust adjacent columns. **Reset column widths** restores equal widths
+for that column count. The browser remembers these canvas widths locally.
+When there is too little space, the columns stack in configuration order.
+
+To change the dashboard itself, select the page or one of its columns and
+use **Dashboard column sizes** in Layout. The choices follow the page’s
+supported column combinations. Review and apply the change to update YAML
+and keep existing widgets in their columns. Use **Column 1**, **Column 2**,
+and the other column controls to focus a column, then choose **All columns**
+to show the page. Staging a structural operation shows the entire page so
+its effects and destination can be seen together.
+Groups list their members vertically. Split columns stay side by side where
+there is room. Use the disclosure beside a container heading to expand it;
+the number beside its name shows the member count. Selection and expansion
+are separate controls. Empty regions offer **Add widget** when the source
+permits creation.
+
+The Settings form shows the selected item’s own properties. Its context line
+identifies the enclosing configuration. Use Structure or Layout to select a
+different item. **Find properties** searches the current item when it has
+properties. **Show all settings** reveals additional eligible defaults and
+inherited settings. **Source** shows the verified relative filename, line when
+available, and shared usage as noninteractive text. Use Global **Files & includes**
+to manage eligible root include references.
+The dashboard link
+shows **Inspect config** when the session has read access and the editor
+cannot confirm writable fields. The workspace explains why editing is
+unavailable for an authorized writer. When an edit session expires, the
+workspace shows its read-only state next to **Refresh**. Use **Refresh** to
+start a new session and stage any discarded changes again. Controls follow
+the property type.
+The reset control (with the accessible label **Use default** or
+**Use inherited value**) removes an eligible override when applied. Boolean
+controls keep their native checkbox behavior, with a mixed state for
+values that are not explicitly set. **Review & apply** shows the
+staged changes and asks for confirmation when an operation removes an item or
+affects multiple dashboards. **Apply changes** submits the reviewed edits.
+You can stage up to 16 ordinary edits across at most eight verified source
+files in one Apply. Review groups changes under verified relative filenames,
+with a generic source label when a filename cannot be shown. **Undo** and
+**Redo** restore previous unapplied draft states in the current editing
+context. Switching configuration areas keeps the current draft, but clears
+undo history because obsolete handles may no longer be valid. Remove an
+individual change in review, or use **Discard** and confirm to clear the
+draft. Use the layout controls to switch between a staged structural preview
+and the accepted layout. The preview does not write YAML, activate widgets,
+or run templates.
+After a conflict, review the refreshed
+configuration before staging again. If the Apply response is interrupted,
+use **Check apply status** to retrieve its outcome.
+
+#### Structural editing
+
+Structure is a read-only navigator in both Inspect and Edit. Select any
+page, column, region, widget or collection member there to synchronize its
+selection with Layout. All management controls are in **Layout**. Select a
+card to reveal its verified **Add**, **Remove**, **Move up**, **Move down**,
+include and other eligible same-container actions. Dismiss an item menu
+with Escape or by clicking outside. **Settings** shows only scalar and
+template properties of the selected item, with reset/default and inheritance
+information; child properties and management controls never appear there.
+Column insertion must satisfy the page width and grid constraints. Remove
+widgets from a nonempty column before removing the column.
+
+**Duplicate**, **Duplicate to**, **Move to another location**, and
+multi-widget cross-container transfers are retired. Existing same-container
+item reordering stays available, including inside nested property collections.
+The editor never offers retired operations or accepts them through a forged
+or stale write selector.
+
+Create groups through the widget library and add compatible widgets
+inside them. **Ungroup** removes an eligible group wrapper and keeps its
+children in order. Ungrouping requires literal, contiguous entries in a
+verified source.
+Group wrappers with settings other than the title and member list remain
+operator-managed for ungrouping. Shared includes, incompatible container
+types, invalid last-child removals, and protected settings may limit the
+actions. A structural operation is staged as one transaction. Apply,
+discard, or undo it before staging a different structural operation.
+
+The editor retrieves capabilities for the selected Global or page/dashboard
+context. It checks at most 12,000 candidate controls and returns at most 4,096
+write handles per context, so an unrelated page cannot consume the selected
+page's budget. Direct page settings and structural controls are prioritized.
+An individual context can still exceed its limits; the editor identifies this
+condition and does not imply that missing controls were checked. Navigation
+keeps the same edit revision, expiry and file grouping, retaining at most the
+16 handles for a staged draft in addition to the current context's handles.
+If the context or its draft can no longer be verified, editing stops and the
+workspace explains that the draft needs to be staged again. Simultaneous
+workspaces for the same writer share the existing session context and may
+invalidate each other's draft handles; use one workspace for a staged edit.
+All available controls still use the same source and transaction safeguards.
+
+The writable profile requires a local Linux ext filesystem with writable
+configuration directories. Individual-file mounts, symlinks, hardlinks and
+unverified metadata leave the affected sources read-only. An Apply may change
+at most eight physical sources, with at most 4 MiB of captured preimages and
+4 MiB of replacement bytes across the batch. Ordinary supported settings are discovered from Glance's
+configuration definitions, including settings in existing nested objects and
+list items. Omitted fields can be set in an eligible block mapping. Glance can
+remove overrides on their own lines when the edit preserves comments. A shared
+page setting shows the affected dashboard count before Apply. Configuration
+with ambiguous ownership remains protected.
+
+The **Add** control for an eligible destination in Layout opens its
+creation form. Destinations include page regions, columns, nested widget groups,
+footer regions, status bars, and supported collections. Add can append a widget
+to a proven block list, fill an explicit empty list, or
+create an omitted list when the surrounding mapping has a verified insertion
+point. The footer and status bar use the micro-widget catalog. Footer additions
+use the first available position on that side. Required widget settings still
+have to pass Glance's normal validation. The generated form can select nested
+widget types from the same registry catalog (for example, a new status bar
+with its required micro-widget list). Supported named mappings, including
+Custom API charts and Docker display labels, can be supplied in the same
+creation form. Add-after uses the same typed form and
+placement rules as append. Removing a nested definition requires the complete
+literal subtree and physical source extent to be proved; protected, commented,
+flow-style or ambiguous definitions can remain read-only.
+
+For optional creation settings, **Set** distinguishes an explicitly configured
+value from omission, including false, zero and empty values. Changing the
+control selects Set; clearing Set restores its initial display and omits the
+setting. Required creation fields are submitted even when optional settings
+are omitted.
+
+Ordinary navigation-link settings with an explicit browser-link policy can
+use the URL control. It accepts absolute HTTP(S) links without credentials,
+query strings, fragments or substitutions. Server request destinations remain
+restricted. The icon control retains the configured shorthand, extension and
+`auto-invert` modifier. Known icon libraries, approved `/assets/` image paths
+and eligible HTTPS images are supported; HTTP proxy sources, expressions and
+unproven values remain restricted. Omitted link and icon overrides do not
+reveal potentially derived effective values. Existing inspector redactions
+remain in place.
+
+Select a widget in Layout to see its available removal and same-container ordering
+actions. Reordering moves a verified nested block together with the source
+it owns. Sibling entries can also be reordered through a common writable
+include parent when each moved reference represents exactly one complete item.
+The included files remain unchanged. Removal can also detach a complete,
+verified include occurrence from its writable parent (including a shared
+included file), without modifying or deleting that file. This applies to
+widgets, eligible collection items, empty columns and page membership;
+existing last-child and protected-setting restrictions still apply. A
+uniquely owned multi-item include can still be edited at its proven inline
+entry. Partial includes, ambiguous source ranges,
+and substituted or shared source definitions remain restricted. Creation controls support compatible head, bottom, column, group, stack and split-column lists. New items are created in their chosen container; existing items can only
+be reordered inside that container. Cross-page movement and duplication are
+not writable operations. Protected settings retain their existing redaction
+and ownership policy during same-container reordering.
+An empty column can be
+removed when the remaining layout is valid. Stage one structural action per
+Apply.
+
+Use the selected dashboard or page in **Layout** to create, rename,
+reorder or remove pages where the source permits. A page rename preserves its route and dashboard references.
+**Change page route** updates the page slug and its dashboard references in one
+transaction. Use lowercase letters, digits and single hyphens. Existing URLs may
+stop working after Apply. To migrate a page referenced by explicit access or
+guest rules, an operator must enable
+`server.config-inspector.editor.access-rule-migration` and grant the writer
+through `auth.config-editor-route-writers`. This grant uses the same
+`local-users`, `oidc-users`, and `oidc-subjects` forms as editor writer grants.
+The writer must also retain ordinary editor access. The review lists the
+affected source files and asks for confirmation. Apply updates verified literal
+page references in those rules alongside the page definition and dashboard
+membership.
+Select a dashboard in Structure to manage its membership in Layout.
+Use **Add page** to create a definition. On named dashboards other than
+Default, **Reference existing page** adds an existing definition. Default
+can create pages but cannot attach an existing definition through the editor;
+restoring an existing page to Default requires an operator-managed source edit.
+Each page's ellipsis offers the verified membership
+ordering and removal actions, including pages other than the currently open page.
+Block membership lists may contain standalone comments, including disabled page
+references. Moving a membership leaves these comments in their original gaps;
+inline comments move with their page. Removing a membership leaves standalone
+comments and page definitions intact.
+Literal single-line membership lists support the same actions without converting
+them to block lists.
+**Reference existing page** adds membership. **Remove from dashboard** keeps
+the definition. **Delete page definition** removes the definition and all
+affected references, so all affected source files must be writable within the
+batch limits.
+An inline page can be created beside existing includes if the `pages:` key and
+dashboard membership are in the same file. A verified included page definition
+can instead be extended together with its dashboard membership in another file. Existing include directives and
+their files are preserved. Duplicating a page requires a complete safe copy
+of its layout and widgets.
+
+Named dashboards can be added from the selected page, renamed, removed,
+and reordered where the source is verified. New dashboards require compatible
+access rules. Renaming or removing a dashboard that appears in a guest or named access rule would also
+require a policy edit. The dashboard menu shows **Remove dashboard** for every
+named dashboard other than Default; the action is disabled with an explanation
+when access rules or source verification prevent removal. **Default** cannot
+be renamed or removed. For an omitted dashboard mapping, **Add dashboard**
+can materialize Default with all existing page routes in their original order
+and create a named dashboard from the selected page. It requires literal page
+identities (at most 256 pages) and a verified top-level insertion point in the
+root configuration.
+Removal preserves all page definitions and can detach a complete dashboard
+include or its member-list includes. Verified dashboard membership blocks can
+contain standalone comments, blank lines or multiline flow lists; removal
+preserves standalone comments and blank lines in the physical owner. Literal
+single-line dashboard mappings also support removal without reserializing
+remaining entries. The editor
+never removes or rewrites a guest or named access rule to enable removal.
+Explicit empty or ambiguous mappings remain restricted.
+
+Entries with ambiguous comment ownership remain unavailable. Glance validates
+the entire candidate with the same rules as `config:validate`.
+
+#### Include management
+
+Select **Files & includes** under **Global**, then use Layout to see the root
+file and its direct includes in configuration order. Filenames are noninteractive; protected paths
+stay hidden. The file inventory and include relationships remain available to
+source verification internally.
+
+For a verified direct include supplying a single page under the root
+`pages:` list, its contextual menu can move it up or down among adjacent page
+includes or **Remove from configuration**. The root controls add an existing
+page file or create a page file. Source order is separate from the tab order
+of explicit dashboards. Removal keeps the file on disk, and Review lists any
+dashboard memberships that will be removed with it. Memberships governed by
+access rules or unverifiable source stay protected. Changing the target is no
+longer offered in the editor; removing and adding a file may require restoring
+its dashboard memberships explicitly.
+
+New pages can be created under an existing writable `pages/` directory.
+Enter `pages/example.yml` as the filename. The editor can also add membership
+to an eligible dashboard in the same Apply. It will never overwrite a file.
+Adding an unreferenced existing page file accepts a single literal page
+without further includes or variable expressions. To open a page in the
+visual editor, give it membership in a dashboard.
+
+Select a page definition, widget or literal template and stage **Extract to
+new include** with a sibling filename ending in `.yml` or `.yaml`. One Apply
+creates the fragment with mode `0600` and installs its `$include:` directive.
+The name may contain ASCII letters, digits, underscores and hyphens before the
+extension, beginning with a letter or digit. The parent directory must already
+exist within the qualified configuration tree and outside served assets. Include extraction preserves the
+selected definition and changes only the verified parent range.
+
+**Attach existing include** uses a qualified sibling fragment that expands to
+the same definition. Page and widget add controls create definitions inline
+by default. When the insertion and any dashboard membership change belong to
+one verified source file, the form can instead create the definition directly
+in a new sibling include. **Inline and keep include file** removes one verified
+directive by restoring its definition inline. The referenced file and its other
+uses remain in place. Review identifies affected sources and shows dashboard
+sharing when confirmation is required.
+
+The editor needs a complete literal block with a proven source boundary.
+A leaf fragment that contains an entire eligible definition can be inlined.
+Nested directives inside the moved block, flow definitions, variable
+expressions, unsafe paths and linked files require an operator-managed edit.
+The editor cannot change the configuration outside the approved source tree.
+
+#### Browser navigation
+
+The editor supports the documented browser targets for Bookmarks and Search.
+Search engines and bangs, Hacker News and Reddit discussion links, and video
+links can use their documented placeholders in the path or as a complete
+query parameter value on a fixed HTTP(S) origin. Literal query values,
+credentials, and placeholders in the hostname remain outside the editor
+control. These settings affect browser navigation. Server-side suggestion
+and provider connectivity settings have their own configuration.
+
+#### Approved provider profiles
+
+An operator can configure a provider definition under
+`server.config-inspector.editor.provider-profiles`. Grant separately through
+`auth.config-editor-profile-writers`. The named principal must also have
+ordinary editor access and access to every dashboard and page.
+
+```yaml
+server:
+  config-inspector:
+    editor:
+      restricted-templates: true
+      provider-profiles:
+        service-summary:
+          type: custom-api
+          settings:
+            title: Service summary
+            url: https://monitor.example.org/summary
+            method: GET
+            headers:
+              Authorization: "${GLANCE_SUMMARY_AUTHORIZATION}"
+            template: <p>Service summary</p>
+auth:
+  config-editor-profile-writers:
+    local-users: [reviewer]
+```
+
+Add `micro: true` to target a footer or status-bar micro-widget. Each
+`settings` mapping uses the chosen widget's canonical YAML fields.
+Custom API profiles can carry request parameters, bodies, options and named
+subrequests. Template content still follows the existing restricted-template
+policy. Use complete operator-configured references for credentials and header
+values. Display fields, browser links and other settings require literal values.
+The editor sends the profile identifier to the browser and copies
+the approved source settings into the widget without writing resolved secrets.
+New copies carry `editor-provider-policy: isolated-v1`. This policy is
+compiled from the copied definition. Ordinary presentation defaults can
+apply. Operator request defaults for headers, basic authentication, timeouts,
+TLS overrides, proxies, limits and refresh schedules are excluded, including
+for child requests.
+Use a new approved definition to change a copied request.
+
+Copied providers use their configured HTTP(S) origins and the selected
+provider's built-in service endpoints. The scheme, host and effective port
+must match. Fixed provider paths still come from the provider implementation.
+The HTTP transport stops redirects, ignores deployment proxy variables and
+rejects alternate HTTP authorities for these copies. Custom API and Extension
+also persist `follow-redirects: false`, including Custom API named requests.
+Profiled Reddit uses official app authentication. Browser-driven RSS and
+Reddit retrieval, Reddit forward proxies and Reddit request relays remain
+operator-managed YAML modes. A Docker recipe must name the socket or endpoint.
+Image requests through Glance's resource proxy continue under its separately
+configured origin allowlist.
+
+Existing YAML without the marker keeps its prior request behavior. This
+includes earlier copies. Replacing an older definition from an approved
+profile applies the new policy. Before downgrading to a build that predates
+the policy, remove or disable affected widgets. Older builds can ignore the
+marker.
+
+An administrator can add a widget from a compatible preset, or replace a
+verified widget with a preset for the same type. Replacement changes its
+entire definition. Changing or removing the catalog entry, setting
+`disabled: true` on it, or revoking the profile grant changes future editor
+authorization. Existing widgets still use their own YAML and credential
+references. Removing runtime access requires removing or editing those
+definitions or revoking the credentials at their source. Disabled catalog
+entries still participate in ordinary configuration parsing and variable
+expansion.
+
+A granted profile writer can remove a source-proven marked widget after its
+recipe changes or disappears. For an earlier unmarked copy, a current matching
+recipe also permits removal. Operators can set
+`server.config-inspector.editor.allow-legacy-provider-removal: true` to permit
+granted profile writers to remove source-proven supported provider definitions
+without a matching recipe. This includes equivalent hand-written YAML because
+older copies have no provenance marker. Source ownership, last-child rules
+and transaction confirmation still apply.
+
+#### Approved stylesheets
+
+A writer with the separate profile grant can choose an operator-approved
+stylesheet for the global theme, an existing theme preset, or a page theme.
+Each profile uses a literal short label and a literal local `/assets/`
+stylesheet route. Keep the trusted stylesheets under the configured
+`server.assets-path`.
+
+```yaml
+server:
+  assets-path: /app/assets
+  config-inspector:
+    editor:
+      asset-profiles:
+        compact:
+          stylesheet: /assets/themes/compact.css
+auth:
+  config-editor-profile-writers:
+    local-users: [reviewer]
+```
+
+The profile editor shows the approved asset labels. A selection is
+available when the file is contained in the active assets directory and is a
+regular file. Apply checks containment and file type again. Keep the profile
+definitions and served stylesheets under operator control. Apply writes the
+selected asset route as that theme scope's `custom-css-file`.
+
+#### Approved local content files
+
+An operator can authorize individual Markdown and ICS files under a
+dedicated filesystem root. Use literal profile labels, kinds and relative
+paths. A compatible provider profile can select an approved file for
+Markdown, Calendar or ICS Events.
+
+```yaml
+server:
+  config-inspector:
+    editor:
+      file-profile-root: /app/content
+      file-profiles:
+        notice:
+          kind: markdown
+          path: announcements/notice.md
+        team-calendar:
+          kind: ics
+          path: team/calendar.ics
+      provider-profiles:
+        team-notice:
+          type: markdown
+          settings:
+            file-profile: notice
+        team-events:
+          type: calendar
+          settings:
+            sources:
+              - file-profile: team-calendar
+```
+
+The editor writes the file label into the widget. On Linux, each refresh
+opens the file within the operator root and requires a regular file up to
+4 MiB. Symlinks, hard links and mounts below the root are unavailable to
+these profiles. Keep the approved directory and files under operator
+control. Use the existing profile writer grant for application through
+the editor. Leave any `source`, `file` or `url` alternative unset on the
+same widget or event source. A Markdown provider profile with inline
+`source` accepts literal Markdown up to 32 KiB.
+
+#### Restricted template authoring
+
+An operator can opt in with
+`server.config-inspector.editor.restricted-templates: true`. This enables
+replacement of verified inline or included HTML widget source and ordinary
+Custom API templates, including expanded templates. It also enables static
+template input when creating these widgets. Existing template text remains
+private in the workspace. A missing template or an eligible inline literal
+block can be authored directly to a new sibling include. New content can use
+balanced text markup such as
+paragraphs, lists, emphasis and code. Tags with attributes, scripts, embedded
+resources, URL references and variable expressions are excluded.
+
+Ordinary Custom API templates may optionally place
+`{{ .EditorValue "public.name" }}` in the text. The operator must declare each
+exact path from the primary response on that widget, for example
+`editor-template-json-fields: [public.name]`. Grant only fields suitable for
+every dashboard viewer. Projections return escaped scalar JSON values. Objects,
+arrays, ungranted paths, request options, headers, subrequests, server request
+helpers and arbitrary template expressions are unavailable. The browser uses
+the same restricted validation for replacements, and Glance enforces declared
+paths at render time. Existing operator-authored templates retain their
+normal capabilities. Status bar Custom API widgets use their fixed JSON format.
+
+Ordered collection members inside widgets are individually selectable in
+Layout, including bookmark groups and links, feeds, monitored sites, search
+shortcuts, and Custom API subrequests. Select a member to view only its
+properties in Settings. Use Layout to add an entry, remove it, or move it
+up or down within the existing collection. The editor derives them from the collection's configuration
+type and the verified item range. Structured lists offer generated creation
+forms on eligible destinations. The forms use the same reflected scalar fields,
+choices and required-field metadata as editing, including typed nested mappings
+and lists of structured items or ordinary literal scalars. Scalar lists can be
+appended to when absent, explicitly empty, or populated, including within nested
+widget settings; supported inline lists retain their delimiters and spacing when adding, removing or reordering items.
+Removing a list item and resetting an entire list override are distinct operations.
+Opt in to optional parents and individual settings;
+explicit false, zero and empty overrides are different from omission. Creation
+is bounded to four nested levels, 16 items per collection and 256 value nodes.
+A declared required input that cannot be represented is shown as unavailable.
+Glance applies its normal defaults and validation to omitted fields. Required
+clock timezones accept validated IANA names, not arbitrary paths or expressions.
+Reordering can preserve literal protected fields without revealing their values.
+Additional controls appear only for operations the source and schema allow.
+
+The Global view includes Decorations and a Footer section with a widget list and Add action for each side alongside the capacity setting. Ordinary
+presentation fields, literal light-color lists and annual schedule entries use
+the same source-proven controls as widget collections. Canonical validation
+still requires valid colors, dates, non-overlapping schedules and complete
+custom designs. Dependent settings may need to be staged together; an invalid
+intermediate candidate cannot be applied. Footer icon values are restricted to
+supported library references and safe local assets. Theme background images and branding logo, favicon and app icon settings
+use existing safe `/assets/` image paths. Remote branding URLs and asset
+uploads remain operator-managed. The footer capacity cannot be reduced below existing placements.
+
+Cache schedules use the existing canonical five-field cron parser and wall-clock
+descriptors. Changing between `cache` and `cache-cron` at the same precedence
+level requires resetting one and setting the other in the same transaction.
+The editor does not execute cron commands, accept timezone prefixes, or accept
+`@every` as a cron schedule.
+
+Settings in existing configured theme presets appear in the Theme presets view.
+Built-in presets are not materialized by discovery. Ordinary missing parent
+mappings can be inserted with a setting when the raw and expanded sources both
+prove absence and a physical insertion point is verified. Resetting a final
+setting can remove a comment-free, single-child parent chain if doing so leaves
+the remaining mapping valid; it does not delete a named preset. Existing flow
+mappings, ambiguous comments, aliases and unproven boundaries remain restricted.
+The Theme presets view also offers typed creation and removal of eligible named
+presets. Names must be lowercase ASCII letters, digits and hyphens, begin with
+a letter, and contain at most 64 characters. Built-in names and `default` are
+reserved. Removal requires a complete comment-free ordinary definition; the
+last removed entry may also remove empty parent mappings.
+
+Under Widget defaults, the tree lists configured definitions and always shows
+Global defaults. Choose **Add widget defaults** to find an eligible widget type
+and set its first defaults. The picker excludes configured types. You can reset
+individual verified properties or remove an eligible definition. Explicit
+widget settings keep precedence.
+
+Choose **Page theme** under a page to configure supported theme
+settings. Unset values inherit the active theme. Use **Use inherited** to reset
+a property or **Remove page theme override** to remove a verified definition.
+Both actions go through staged review and source checks.
+
+The Server pane shows the reverse proxy setting when it is safe to read.
+Server and authentication changes are operator-managed. Protected authentication
+and security values are hidden.
+
+The same named-settings mechanism supports typed
+Custom API table, chart and column definitions on ordinary widgets, with
+canonical presentation choices and bounded literal names. Resetting a scalar
+must not implicitly delete a named definition; remove that definition explicitly
+when its source can be proved. Compact micro-widget presentation maps, arbitrary
+request data and existing flow mappings remain restricted. Use the separate
+restricted template controls for eligible template replacements.
+
+Provision the recovery directory outside the configuration tree and served
+assets. It must belong to the Glance process UID with mode `0700`. It holds a
+stable `transaction.lock`, at most one pending record, and one previously
+committed preimage. Recovery records have mode `0600` and can contain secrets.
+Keep the directory private. The browser API never serves recovery contents.
+
+The editor also writes a small per-root transaction witness beside `glance.yml`
+on the configuration filesystem. Keep this directory writable by the Glance UID
+when using the editor, and persist it across container replacement. In Docker,
+use separate persistent configuration and private recovery mounts. Keep the
+configuration mount path and root filename stable while a transaction is pending.
+The witness is created only for a write. It has mode `0600` and records a scope
+identity and a fingerprint of the corresponding journal. It contains no YAML,
+credentials or private recovery paths. Names starting with `.glance-edit-witness-`
+are reserved and excluded from configuration includes and served assets. A clean
+installation needs no witness provisioning. Existing deployments without the
+editor retain ordinary startup when there is no unresolved evidence.
+
+Glance checks unresolved records against the current source at startup, even
+if editing has since been disabled. A witness without its corresponding journal
+prevents runtime activation. Single-file version-1 records are checked against
+the live source and its identity before activation.
+For multiple existing files, a version-2 record holds the complete bounded
+preimages, replacement digests and physical identities, and the before/after
+configuration digests. Glance stages and syncs every replacement before
+publishing and syncing the private journal. It then writes and syncs the witness
+and its directory before the first live rename or exchange. An interruption
+before that point cannot change live files, but can leave stages or incomplete
+evidence. Each individual batch replacement exchanges two verified
+names in the same directory and retains the original inode until the complete
+batch is durable. Once a complete image has been verified and synchronized,
+Glance removes the witness, syncs the configuration directory, then retires
+the journal and syncs the recovery directory. An interruption during this final
+cleanup can leave only the journal, which remains sufficient to verify the
+complete image. The in-process coordinator prevents the watcher from publishing
+an intermediate editor transaction. Other filesystem readers can still see
+intermediate names during a multi-file edit.
+
+A version-3 journal records the absent preimage of a new fragment. Glance
+installs the fragment with an atomic no-replace rename before changing its
+reference. If publication fails partway, a verified rollback parks the new
+inode under its private staging name and cleans up that stage. A competing
+file at the new destination is preserved. Version 4 uses the same exchange
+and whole-graph verification for changes to existing include references.
+
+A verified interruption can roll back the exchanges in reverse order, retaining
+original file identities and metadata. At startup, readable version 2, 3 and 4 journals can be reconciled before an
+application generation starts. A mixed
+image must reproduce both complete, canonically valid source graphs before
+rollback is allowed. A complete preimage or postimage can retire the pending
+record without rewriting YAML. If any live or retained image differs from the
+journal, recovery preserves the evidence. While running, unresolved recovery
+blocks editor writes and automatic activation. Restore the original recovery
+mount, journal, configuration mount and stage files, and keep the original
+settings long enough to resolve the transaction. On Linux, if storage or pending
+evidence cannot be verified, startup serves the configuration recovery page.
+Reconcile with the original journal or restore a separately verified complete
+configuration and its matching recovery state while Glance and writers are
+stopped. Do not delete the witness, pending record or stage files as a way to
+force startup. The browser never returns journal bytes.
+
+For an upgrade, verify that the previous deployment has no pending or uncertain
+transactions before replacing either mount. The first edit on the new version
+creates the witness. Keep both mounts in backups and take a quiescent snapshot
+with Glance and external writers stopped, or while the coordination lock is held
+and you have confirmed there is no pending transaction. Restore a consistent
+pair. A pending transaction relies on the exact verified files and metadata,
+including filesystem identities. A file copy that changes those identities
+can require operator reconciliation. Glance cannot detect a missing transaction
+when both independent evidence locations are lost, or when an older deployment
+lost a journal before witnesses were introduced. Keep verified configuration
+backups for those cases.
+
+Schedule manual changes outside browser Apply operations or have external
+tools take an exclusive advisory `flock` on the same `transaction.lock` before
+editing any participating source. Keep the lock file in place and hold the lock
+until the complete update is ready. Glance leaves the last accepted generation
+active while the lock is held and retries with capped backoff. Releasing the lock
+is enough, even without another file event. The watcher reads, validates and
+publishes under the lock. A rejected final configuration keeps the previous
+accepted generation. This protects cooperating processes. Glance cannot infer
+the intended state of an external edit if the external writer exits after
+leaving a valid but incomplete update, or changes files without the lock.
+
+The JSON API lives under `/api/config-inspector/editor` and honors the configured
+base URL. A GET returns a short-lived edit revision, a CSRF token, and opaque
+handles for the eligible values. The workspace uses `?scope=global`,
+`?scope=page:<dashboard-index>:<page-index>` or
+`?scope=dashboard:<dashboard-index>` using the accepted snapshot's indexes.
+Subsequent scoped requests pass the current edit revision in
+`X-Glance-Config-Base` and a comma-separated list of staged handles (at most 16)
+in `X-Glance-Config-Retain`. Retained handles must already belong to that exact
+session and accepted revision. The response contains the requested `scope`;
+only its current fields and retained draft handles remain eligible for Apply.
+Capabilities identify affected physical source occurrences with `sources` and,
+for column movement choices, `optionSources`.
+An unscoped GET still returns the bounded aggregate view for diagnostics, not
+an inventory of all writable fields in a large configuration. Apply uses POST on `/transactions` with
+`Content-Type: application/json`, the `X-Glance-Config-CSRF` header, and a body
+containing `requestId`, `baseRevision`, and `operations` with a `handle` and
+`value` for each operation. Use the JSON type indicated by the capability,
+including a string from `options` when present. A removable override accepts
+`reset: true` in place of `value`. Dynamic forms submit a creation type
+followed by alternating field names and typed values in an array. Nested
+mappings contain another array of field/value pairs; collections contain arrays
+of item pair arrays. Each field and nested shape must be allowed by the server
+for that specific destination and type.
+Shared edits require `confirmShared: true` at
+the request level. Request IDs should be random and use 16–64
+ASCII letters, digits, hyphens or underscores. A current writer can check their
+transaction with GET on `/transactions/{id}`, using the client request ID or the
+returned transaction ID. An identical retry from the same session returns the
+recorded result while it remains available. Transaction receipts are retained
+for ten minutes, with at most 64 per writer and 512 across the process. At
+capacity, a new Apply is refused before persistence; existing unexpired receipts
+remain available for status checks and identical retries. The editor explains
+the limit and requests a fresh review after earlier receipts expire. A stale
+draft requires a fresh capability and review.
+
 ## Analytics
 
 Glance can optionally load a web analytics provider on dashboard pages. Analytics is disabled when the top-level `analytics` property is omitted.
@@ -831,6 +1613,9 @@ branding:
 | Name | Type | Required | Default |
 | ---- | ---- | -------- | ------- |
 | hide-footer | bool | no | false |
+| show-announcements | bool | no | true |
+| show-whats-new | bool | no | true |
+| show-github-star | bool | no | true |
 | custom-footer | string | no |  |
 | logo-text | string | no | G |
 | logo-url | string | no | |
@@ -841,6 +1626,51 @@ branding:
 
 #### `hide-footer`
 Hides the footer when set to `true`.
+
+#### `show-announcements`
+
+Shows **Announcements** below **Docs** in the dashboard menu. A dot marks
+unread entries on the menu trigger and the menu action. Open the dialog to
+see up to 20 applicable announcements with their titles, local publication
+times and Wiki links. **Mark as read** acknowledges one item. **Mark all as
+read** acknowledges the items displayed when you click it. Closing the
+dialog or following a link leaves read status unchanged.
+
+```yaml
+branding:
+  show-announcements: false
+```
+
+An omitted setting enables the feature. Disabling it stops retrieval and
+removes the announcement controls. The setting can be changed in the
+configuration editor. It is independent of **What's new**, which shows the
+installed release notes, and **Star on GitHub**.
+
+The server requests the public GitHub Wiki index around every six hours
+and revalidates its cache conditionally when GitHub provides an ETag.
+During an outage it can display the last valid index for up to 48 hours
+after successful validation. GitHub can see ordinary network connection
+metadata such as the public source IP. The index request sends no
+installation identifier, application version, user identity or read
+receipt. Glance only retrieves index metadata. Following a Wiki link is a
+separate browser navigation.
+
+Authenticated users with server personal state enabled use server-only
+acknowledgments. Others use browser-local IndexedDB scoped to the
+application and signed-in identity, or to the anonymous dashboard.
+Guests do not see project announcements. Each scope retains up to 512
+read identifiers. When full, new writes fail with a visible message and
+existing read status is preserved. This also preserves acknowledgment of
+withdrawn entries if they return with the same identifier.
+
+See the [Wiki publication workflow](fork.md#publishing-project-announcements)
+for the index format and audience rules.
+
+#### `show-whats-new`
+Shows installed formal release notes automatically until acknowledged using **Got it**, and provides a permanent What's new menu action. Closing without acknowledgment leaves the release eligible on a subsequent visit. Acknowledgments retain the highest acknowledged release, including across rollbacks. Authenticated users with server personal state enabled use server-only storage; other users use browser-local storage scoped to the application and identity. Development builds and unavailable notes are never announced automatically. This option is independent of footer visibility. Generated full-SHA changelogs omit commit hashes and internal shipping merge entries; other Markdown is preserved subject to safe rendering. The full original release remains linked on GitHub.
+
+#### `show-github-star`
+Shows a Star on GitHub menu action and a small invitation in the release dialog when enabled. No star counts, tracking, or additional GitHub API requests are used.
 
 #### `custom-footer`
 Specify custom HTML to use for the footer.
@@ -1081,7 +1911,7 @@ Uses the native Now Playing sessions and emits one compact item per returned ses
 
 ### Custom API
 
-Uses the same locked compact JSON contract documented for Status Bar Custom API usage. The compact contract is shared by both micro-widget containers; arbitrary Custom API templates, tables, charts, options, and subrequests are not accepted in micro mode.
+Uses the same locked compact JSON contract documented for Status Bar Custom API usage. A primary `url` is required; missing URLs produce a recoverable widget configuration error. The compact contract is shared by both micro-widget containers; arbitrary Custom API templates, tables, charts, options, and subrequests are not accepted in micro mode.
 
 Provider-backed Astronomy, Astrology, Custom API, DNS Stats, Docker, Environment, Markets, Monitor, Now Playing, Releases, Repository, RSS, Server Stats, and Weather micro-widgets reuse their canonical widget initialization, provider, refresh, recovery, defaults, and live-update behavior. Bookmark, Clock, and Link remain lightweight and require no provider refresh. See [Adding a micro-widget](adding-a-micro-widget.md) for the shared registry and implementation contract.
 

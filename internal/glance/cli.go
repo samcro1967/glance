@@ -22,6 +22,7 @@ const (
 	cliIntentMountpointInfo
 	cliIntentSecretMake
 	cliIntentPasswordHash
+	cliIntentReleaseNotesPreview
 )
 
 type cliOptions struct {
@@ -55,6 +56,7 @@ func parseCliOptions() (*cliOptions, error) {
 		fmt.Println("  sensors:print         List all sensors")
 		fmt.Println("  mountpoint:info       Print information about a given mountpoint path")
 		fmt.Println("  diagnose              Run diagnostic checks")
+		fmt.Println("  release-notes:preview [file] Preview a Markdown draft or formal release JSON from standard input")
 	}
 
 	configPath := flags.String("config", "glance.yml", "Set config path")
@@ -78,13 +80,17 @@ func parseCliOptions() (*cliOptions, error) {
 			intent = cliIntentSensorsPrint
 		} else if args[0] == "diagnose" {
 			intent = cliIntentDiagnose
+		} else if args[0] == "release-notes:preview" {
+			intent = cliIntentReleaseNotesPreview
 		} else if args[0] == "secret:make" {
 			intent = cliIntentSecretMake
 		} else {
 			return nil, unknownCommandErr
 		}
 	} else if len(args) == 2 {
-		if args[0] == "password:hash" {
+		if args[0] == "release-notes:preview" {
+			intent = cliIntentReleaseNotesPreview
+		} else if args[0] == "password:hash" {
 			intent = cliIntentPasswordHash
 		} else if args[0] == "mountpoint:info" {
 			intent = cliIntentMountpointInfo

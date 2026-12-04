@@ -11,7 +11,7 @@ var icsEventsWidgetTemplate = mustParseTemplate("ics-events.html", "widget-base.
 type icsEventsWidget struct {
 	widgetBase `yaml:",inline"`
 
-	Sources       []icsEventSource `yaml:"sources"`
+	Sources       []icsEventSource `yaml:"sources" editor-required:"true"`
 	DaysAhead     int              `yaml:"days-ahead"`
 	Limit         int              `yaml:"limit"`
 	CollapseAfter int              `yaml:"collapse-after"`
@@ -89,11 +89,11 @@ func (widget *icsEventsWidget) fetchEvents(ctx context.Context) ([]icsEvent, err
 	windowStart := widget.now()
 	windowEnd := windowStart.AddDate(0, 0, widget.DaysAhead)
 
-	return fetchICSResources(ctx, widget.Sources, widget.cachedSources, windowStart, windowEnd)
+	return fetchICSResources(ctx, widget.Sources, widget.cachedSources, windowStart, windowEnd, widget.Providers)
 }
 
 func (widget *icsEventsWidget) fetchSource(ctx context.Context, source icsEventSource) ([]byte, error) {
-	return fetchICSSource(ctx, source, widget.cachedSources)
+	return fetchICSSource(ctx, source, widget.cachedSources, widget.Providers)
 }
 
 func (widget *icsEventsWidget) parseSource(body []byte, source icsEventSource) ([]icsEvent, error) {

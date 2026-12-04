@@ -113,7 +113,7 @@ Optional text displayed beneath the site title in the standard monitor style. It
 
 `url`
 
-The URL of the monitored service, which must be reachable by Glance, and will be used as the link to go to when clicking on the title. If `check-url` is not specified, this is used as the status check.
+The browser destination when a user clicks the site title. Glance uses this address for the status check when `check-url` is omitted. The configuration editor exposes this link for existing sites with a separate, literal `check-url`.
 
 `check-url`
 
@@ -134,6 +134,26 @@ How long to wait for a response from the server before considering it unreachabl
 `allow-insecure`
 
 Whether to ignore invalid/self-signed certificates.
+
+`headers`
+
+Optional HTTP headers sent with the server-side health check to `check-url`, or `url` when no check URL is configured. Headers can be inherited through hierarchical widget defaults and overridden per site. Use environment variable substitution for secrets.
+
+```yaml
+- type: monitor
+  sites:
+    - title: Protected Service
+      url: https://service.example.com
+      headers:
+        Authorization: "Bearer ${SERVICE_TOKEN}"
+    - title: Internal Service
+      url: https://service.example.com
+      check-url: http://192.168.1.100/health
+      headers:
+        Host: service.example.com
+```
+
+The `Host` header is recognized case-insensitively and overrides the HTTP request host, not the connection destination, TLS server name, or browser link. Use one spelling of `Host` across inherited defaults and site headers; conflicting values with different capitalization are rejected. A Host override differing from the URL host is subject to shared cross-origin redirect protection. Configured `basic-auth` credentials take precedence over an explicit `Authorization` header.
 
 `same-tab`
 

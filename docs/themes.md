@@ -185,7 +185,10 @@ Do not include commas, `hsl()`, or percent signs.
 `disable-picker` and `presets` are top-level theme-management settings.
 `custom-css-file` is also valid inside named presets and page-level
 `theme` blocks. These stylesheets remain independent cascade layers
-rather than being merged into semantic theme properties.
+rather than being merged into semantic theme properties. When the resolved
+theme uses the light scheme and supplies no background or primary color, Glance
+uses a light background and a darker primary color. Colors supplied by the
+resolved theme retain precedence.
 
 ## Typography
 

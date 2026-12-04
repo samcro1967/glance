@@ -16,6 +16,12 @@ var (
 	themePresetPreviewTemplate = mustParseTemplate("theme-preset-preview.html")
 )
 
+// The names are shared by the built-in registry and the editor identity policy.
+const (
+	builtInDarkThemeKey  = "glance-dark"
+	builtInLightThemeKey = "glance-light"
+)
+
 func (a *application) handleThemeChangeRequest(w http.ResponseWriter, r *http.Request) {
 	themeKey := r.PathValue("key")
 
@@ -74,17 +80,17 @@ func (p *themeConfiguredProperties) captureConfiguredFields(node *yaml.Node) {
 
 type themeHeadingProperties struct {
 	themeConfiguredProperties `yaml:"-"`
-	FontFamily                string         `yaml:"font-family"`
-	FontSize                  string         `yaml:"font-size"`
-	FontWeight                string         `yaml:"font-weight"`
+	FontFamily                string         `yaml:"font-family" config-choices:"default,system,sans-serif,serif,monospace"`
+	FontSize                  string         `yaml:"font-size" config-choices:"small,medium,large"`
+	FontWeight                string         `yaml:"font-weight" config-choices:"normal,medium,semibold,bold"`
 	TextColor                 *hslColorField `yaml:"text-color"`
 }
 
 type themeTypographyProperties struct {
 	themeConfiguredProperties `yaml:"-"`
-	FontFamily                string                 `yaml:"font-family"`
-	FontSize                  string                 `yaml:"font-size"`
-	FontWeight                string                 `yaml:"font-weight"`
+	FontFamily                string                 `yaml:"font-family" config-choices:"default,system,sans-serif,serif,monospace"`
+	FontSize                  string                 `yaml:"font-size" config-choices:"small,medium,large"`
+	FontWeight                string                 `yaml:"font-weight" config-choices:"normal,medium,semibold,bold"`
 	TextColor                 *hslColorField         `yaml:"text-color"`
 	SecondaryTextColor        *hslColorField         `yaml:"secondary-text-color"`
 	MutedTextColor            *hslColorField         `yaml:"muted-text-color"`
@@ -99,12 +105,12 @@ type themePageOverlayProperties struct {
 
 type themePageProperties struct {
 	themeConfiguredProperties `yaml:"-"`
-	BackgroundImage           string                     `yaml:"background-image"`
-	BackgroundPosition        string                     `yaml:"background-position"`
-	BackgroundSize            string                     `yaml:"background-size"`
-	BackgroundRepeat          string                     `yaml:"background-repeat"`
-	BackgroundAttachment      string                     `yaml:"background-attachment"`
-	AmbientAccent             string                     `yaml:"ambient-accent"`
+	BackgroundImage           string                     `yaml:"background-image" editor-semantic:"theme-background-image"`
+	BackgroundPosition        string                     `yaml:"background-position" config-choices:"center,top,bottom,left,right,top-left,top-right,bottom-left,bottom-right"`
+	BackgroundSize            string                     `yaml:"background-size" config-choices:"auto,cover,contain"`
+	BackgroundRepeat          string                     `yaml:"background-repeat" config-choices:"no-repeat,repeat,repeat-x,repeat-y"`
+	BackgroundAttachment      string                     `yaml:"background-attachment" config-choices:"scroll,fixed"`
+	AmbientAccent             string                     `yaml:"ambient-accent" config-choices:"none,subtle,medium,strong"`
 	Overlay                   themePageOverlayProperties `yaml:"overlay"`
 }
 
@@ -112,11 +118,11 @@ type themeSurfaceProperties struct {
 	themeConfiguredProperties `yaml:"-"`
 	BackgroundColor           *hslColorField `yaml:"background-color"`
 	BorderColor               *hslColorField `yaml:"border-color"`
-	Radius                    string         `yaml:"radius"`
-	Shadow                    string         `yaml:"shadow"`
-	Blur                      string         `yaml:"blur"`
-	FontSize                  string         `yaml:"font-size"`
-	FontWeight                string         `yaml:"font-weight"`
+	Radius                    string         `yaml:"radius" config-choices:"none,small,medium,large"`
+	Shadow                    string         `yaml:"shadow" config-choices:"none,subtle,medium,strong"`
+	Blur                      string         `yaml:"blur" config-choices:"none,subtle,medium,strong"`
+	FontSize                  string         `yaml:"font-size" config-choices:"small,medium,large"`
+	FontWeight                string         `yaml:"font-weight" config-choices:"normal,medium,semibold,bold"`
 }
 
 type themeHeaderProperties struct {
@@ -124,17 +130,17 @@ type themeHeaderProperties struct {
 	BackgroundColor           *hslColorField `yaml:"background-color"`
 	TextColor                 *hslColorField `yaml:"text-color"`
 	BorderColor               *hslColorField `yaml:"border-color"`
-	Radius                    string         `yaml:"radius"`
-	Shadow                    string         `yaml:"shadow"`
-	Blur                      string         `yaml:"blur"`
+	Radius                    string         `yaml:"radius" config-choices:"none,small,medium,large"`
+	Shadow                    string         `yaml:"shadow" config-choices:"none,subtle,medium,strong"`
+	Blur                      string         `yaml:"blur" config-choices:"none,subtle,medium,strong"`
 }
 
 type themeCardProperties struct {
 	themeConfiguredProperties `yaml:"-"`
 	BackgroundColor           *hslColorField `yaml:"background-color"`
 	BorderColor               *hslColorField `yaml:"border-color"`
-	Radius                    string         `yaml:"radius"`
-	Shadow                    string         `yaml:"shadow"`
+	Radius                    string         `yaml:"radius" config-choices:"none,small,medium,large"`
+	Shadow                    string         `yaml:"shadow" config-choices:"none,subtle,medium,strong"`
 }
 
 type themeNavigationProperties struct {
@@ -143,8 +149,8 @@ type themeNavigationProperties struct {
 	HoverColor                *hslColorField `yaml:"hover-color"`
 	ActiveColor               *hslColorField `yaml:"active-color"`
 	AccentColor               *hslColorField `yaml:"accent-color"`
-	FontSize                  string         `yaml:"font-size"`
-	FontWeight                string         `yaml:"font-weight"`
+	FontSize                  string         `yaml:"font-size" config-choices:"small,medium,large"`
+	FontWeight                string         `yaml:"font-weight" config-choices:"normal,medium,semibold,bold"`
 }
 
 type themeWidgetHeaderProperties struct {
@@ -153,8 +159,8 @@ type themeWidgetHeaderProperties struct {
 	TextColor                 *hslColorField `yaml:"text-color"`
 	AccentColor               *hslColorField `yaml:"accent-color"`
 	BorderColor               *hslColorField `yaml:"border-color"`
-	FontSize                  string         `yaml:"font-size"`
-	FontWeight                string         `yaml:"font-weight"`
+	FontSize                  string         `yaml:"font-size" config-choices:"small,medium,large"`
+	FontWeight                string         `yaml:"font-weight" config-choices:"normal,medium,semibold,bold"`
 }
 
 type themeGroupProperties struct {
@@ -180,7 +186,7 @@ type themeControlProperties struct {
 	MutedColor                *hslColorField        `yaml:"muted-color"`
 	BorderColor               *hslColorField        `yaml:"border-color"`
 	FocusColor                *hslColorField        `yaml:"focus-color"`
-	Radius                    string                `yaml:"radius"`
+	Radius                    string                `yaml:"radius" config-choices:"none,small,medium,large"`
 	Button                    themeButtonProperties `yaml:"button"`
 }
 
@@ -190,8 +196,8 @@ type themeFooterProperties struct {
 	TextColor                 *hslColorField `yaml:"text-color"`
 	AccentColor               *hslColorField `yaml:"accent-color"`
 	BorderColor               *hslColorField `yaml:"border-color"`
-	FontSize                  string         `yaml:"font-size"`
-	FontWeight                string         `yaml:"font-weight"`
+	FontSize                  string         `yaml:"font-size" config-choices:"small,medium,large"`
+	FontWeight                string         `yaml:"font-weight" config-choices:"normal,medium,semibold,bold"`
 }
 
 type themeElevatedSurfaceProperties struct {
@@ -203,7 +209,7 @@ type themeElevatedSurfaceProperties struct {
 
 type themeProperties struct {
 	CustomCSSFile            string         `yaml:"custom-css-file"`
-	Density                  string         `yaml:"density"`
+	Density                  string         `yaml:"density" config-choices:"compact,normal,comfortable,spacious"`
 	BackgroundColor          *hslColorField `yaml:"background-color"`
 	PrimaryColor             *hslColorField `yaml:"primary-color"`
 	PositiveColor            *hslColorField `yaml:"positive-color"`
@@ -217,10 +223,10 @@ type themeProperties struct {
 
 	Typography   themeTypographyProperties      `yaml:"typography"`
 	Page         themePageProperties            `yaml:"page"`
-	Header       themeHeaderProperties          `yaml:"header"`
+	Header       themeHeaderProperties          `yaml:"header" editor-semantic:"settings-container"`
 	Navigation   themeNavigationProperties      `yaml:"navigation"`
-	Widgets      themeSurfaceProperties         `yaml:"widgets"`
-	WidgetHeader themeWidgetHeaderProperties    `yaml:"widget-header"`
+	Widgets      themeSurfaceProperties         `yaml:"widgets" editor-semantic:"settings-container"`
+	WidgetHeader themeWidgetHeaderProperties    `yaml:"widget-header" editor-semantic:"settings-container"`
 	Cards        themeCardProperties            `yaml:"cards"`
 	Groups       themeGroupProperties           `yaml:"groups"`
 	Controls     themeControlProperties         `yaml:"controls"`
@@ -664,37 +670,33 @@ func validateThemeEnum(path string, value string, allowed ...string) error {
 }
 
 func (t *themeProperties) validateTypography(path string) error {
-	fontFamilies := []string{"default", "system", "sans-serif", "serif", "monospace"}
-	fontSizes := []string{"small", "medium", "large"}
-	fontWeights := []string{"normal", "medium", "semibold", "bold"}
-
 	if t.Typography.configuredFields["font-family"] {
-		if err := validateThemeEnum(path+".typography.font-family", t.Typography.FontFamily, fontFamilies...); err != nil {
+		if err := validateThemeEnum(path+".typography.font-family", t.Typography.FontFamily, configChoiceValues(&t.Typography, "font-family")...); err != nil {
 			return err
 		}
 	}
 	if t.Typography.configuredFields["font-size"] {
-		if err := validateThemeEnum(path+".typography.font-size", t.Typography.FontSize, fontSizes...); err != nil {
+		if err := validateThemeEnum(path+".typography.font-size", t.Typography.FontSize, configChoiceValues(&t.Typography, "font-size")...); err != nil {
 			return err
 		}
 	}
 	if t.Typography.configuredFields["font-weight"] {
-		if err := validateThemeEnum(path+".typography.font-weight", t.Typography.FontWeight, fontWeights...); err != nil {
+		if err := validateThemeEnum(path+".typography.font-weight", t.Typography.FontWeight, configChoiceValues(&t.Typography, "font-weight")...); err != nil {
 			return err
 		}
 	}
 	if t.Typography.Headings.configuredFields["font-family"] {
-		if err := validateThemeEnum(path+".typography.headings.font-family", t.Typography.Headings.FontFamily, fontFamilies...); err != nil {
+		if err := validateThemeEnum(path+".typography.headings.font-family", t.Typography.Headings.FontFamily, configChoiceValues(&t.Typography.Headings, "font-family")...); err != nil {
 			return err
 		}
 	}
 	if t.Typography.Headings.configuredFields["font-size"] {
-		if err := validateThemeEnum(path+".typography.headings.font-size", t.Typography.Headings.FontSize, fontSizes...); err != nil {
+		if err := validateThemeEnum(path+".typography.headings.font-size", t.Typography.Headings.FontSize, configChoiceValues(&t.Typography.Headings, "font-size")...); err != nil {
 			return err
 		}
 	}
 	if t.Typography.Headings.configuredFields["font-weight"] {
-		if err := validateThemeEnum(path+".typography.headings.font-weight", t.Typography.Headings.FontWeight, fontWeights...); err != nil {
+		if err := validateThemeEnum(path+".typography.headings.font-weight", t.Typography.Headings.FontWeight, configChoiceValues(&t.Typography.Headings, "font-weight")...); err != nil {
 			return err
 		}
 	}
@@ -703,24 +705,21 @@ func (t *themeProperties) validateTypography(path string) error {
 }
 
 func (t *themeProperties) validateSurfaceTreatments(path string) error {
-	radii := []string{"none", "small", "medium", "large"}
-	effects := []string{"none", "subtle", "medium", "strong"}
-
 	properties := []struct {
 		configured bool
 		path       string
 		value      string
 		allowed    []string
 	}{
-		{t.Header.configuredFields["radius"], path + ".header.radius", t.Header.Radius, radii},
-		{t.Widgets.configuredFields["radius"], path + ".widgets.radius", t.Widgets.Radius, radii},
-		{t.Cards.configuredFields["radius"], path + ".cards.radius", t.Cards.Radius, radii},
-		{t.Controls.configuredFields["radius"], path + ".controls.radius", t.Controls.Radius, radii},
-		{t.Header.configuredFields["shadow"], path + ".header.shadow", t.Header.Shadow, effects},
-		{t.Widgets.configuredFields["shadow"], path + ".widgets.shadow", t.Widgets.Shadow, effects},
-		{t.Cards.configuredFields["shadow"], path + ".cards.shadow", t.Cards.Shadow, effects},
-		{t.Header.configuredFields["blur"], path + ".header.blur", t.Header.Blur, effects},
-		{t.Widgets.configuredFields["blur"], path + ".widgets.blur", t.Widgets.Blur, effects},
+		{t.Header.configuredFields["radius"], path + ".header.radius", t.Header.Radius, configChoiceValues(&t.Header, "radius")},
+		{t.Widgets.configuredFields["radius"], path + ".widgets.radius", t.Widgets.Radius, configChoiceValues(&t.Widgets, "radius")},
+		{t.Cards.configuredFields["radius"], path + ".cards.radius", t.Cards.Radius, configChoiceValues(&t.Cards, "radius")},
+		{t.Controls.configuredFields["radius"], path + ".controls.radius", t.Controls.Radius, configChoiceValues(&t.Controls, "radius")},
+		{t.Header.configuredFields["shadow"], path + ".header.shadow", t.Header.Shadow, configChoiceValues(&t.Header, "shadow")},
+		{t.Widgets.configuredFields["shadow"], path + ".widgets.shadow", t.Widgets.Shadow, configChoiceValues(&t.Widgets, "shadow")},
+		{t.Cards.configuredFields["shadow"], path + ".cards.shadow", t.Cards.Shadow, configChoiceValues(&t.Cards, "shadow")},
+		{t.Header.configuredFields["blur"], path + ".header.blur", t.Header.Blur, configChoiceValues(&t.Header, "blur")},
+		{t.Widgets.configuredFields["blur"], path + ".widgets.blur", t.Widgets.Blur, configChoiceValues(&t.Widgets, "blur")},
 	}
 
 	for _, property := range properties {
@@ -758,11 +757,11 @@ func (t *themeProperties) validatePage(path string) error {
 		value      string
 		allowed    []string
 	}{
-		{t.Page.configuredFields["background-position"], path + ".page.background-position", t.Page.BackgroundPosition, []string{"center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"}},
-		{t.Page.configuredFields["background-size"], path + ".page.background-size", t.Page.BackgroundSize, []string{"auto", "cover", "contain"}},
-		{t.Page.configuredFields["background-repeat"], path + ".page.background-repeat", t.Page.BackgroundRepeat, []string{"no-repeat", "repeat", "repeat-x", "repeat-y"}},
-		{t.Page.configuredFields["background-attachment"], path + ".page.background-attachment", t.Page.BackgroundAttachment, []string{"scroll", "fixed"}},
-		{t.Page.configuredFields["ambient-accent"], path + ".page.ambient-accent", t.Page.AmbientAccent, []string{"none", "subtle", "medium", "strong"}},
+		{t.Page.configuredFields["background-position"], path + ".page.background-position", t.Page.BackgroundPosition, configChoiceValues(&t.Page, "background-position")},
+		{t.Page.configuredFields["background-size"], path + ".page.background-size", t.Page.BackgroundSize, configChoiceValues(&t.Page, "background-size")},
+		{t.Page.configuredFields["background-repeat"], path + ".page.background-repeat", t.Page.BackgroundRepeat, configChoiceValues(&t.Page, "background-repeat")},
+		{t.Page.configuredFields["background-attachment"], path + ".page.background-attachment", t.Page.BackgroundAttachment, configChoiceValues(&t.Page, "background-attachment")},
+		{t.Page.configuredFields["ambient-accent"], path + ".page.ambient-accent", t.Page.AmbientAccent, configChoiceValues(&t.Page, "ambient-accent")},
 	}
 
 	for _, property := range properties {
@@ -784,23 +783,20 @@ func (t *themeProperties) validatePage(path string) error {
 }
 
 func (t *themeProperties) validateComponentTypography(path string) error {
-	fontSizes := []string{"small", "medium", "large"}
-	fontWeights := []string{"normal", "medium", "semibold", "bold"}
-
 	properties := []struct {
 		configured bool
 		path       string
 		value      string
 		allowed    []string
 	}{
-		{t.Navigation.configuredFields["font-size"], path + ".navigation.font-size", t.Navigation.FontSize, fontSizes},
-		{t.Navigation.configuredFields["font-weight"], path + ".navigation.font-weight", t.Navigation.FontWeight, fontWeights},
-		{t.WidgetHeader.configuredFields["font-size"], path + ".widget-header.font-size", t.WidgetHeader.FontSize, fontSizes},
-		{t.WidgetHeader.configuredFields["font-weight"], path + ".widget-header.font-weight", t.WidgetHeader.FontWeight, fontWeights},
-		{t.Widgets.configuredFields["font-size"], path + ".widgets.font-size", t.Widgets.FontSize, fontSizes},
-		{t.Widgets.configuredFields["font-weight"], path + ".widgets.font-weight", t.Widgets.FontWeight, fontWeights},
-		{t.Footer.configuredFields["font-size"], path + ".footer.font-size", t.Footer.FontSize, fontSizes},
-		{t.Footer.configuredFields["font-weight"], path + ".footer.font-weight", t.Footer.FontWeight, fontWeights},
+		{t.Navigation.configuredFields["font-size"], path + ".navigation.font-size", t.Navigation.FontSize, configChoiceValues(&t.Navigation, "font-size")},
+		{t.Navigation.configuredFields["font-weight"], path + ".navigation.font-weight", t.Navigation.FontWeight, configChoiceValues(&t.Navigation, "font-weight")},
+		{t.WidgetHeader.configuredFields["font-size"], path + ".widget-header.font-size", t.WidgetHeader.FontSize, configChoiceValues(&t.WidgetHeader, "font-size")},
+		{t.WidgetHeader.configuredFields["font-weight"], path + ".widget-header.font-weight", t.WidgetHeader.FontWeight, configChoiceValues(&t.WidgetHeader, "font-weight")},
+		{t.Widgets.configuredFields["font-size"], path + ".widgets.font-size", t.Widgets.FontSize, configChoiceValues(&t.Widgets, "font-size")},
+		{t.Widgets.configuredFields["font-weight"], path + ".widgets.font-weight", t.Widgets.FontWeight, configChoiceValues(&t.Widgets, "font-weight")},
+		{t.Footer.configuredFields["font-size"], path + ".footer.font-size", t.Footer.FontSize, configChoiceValues(&t.Footer, "font-size")},
+		{t.Footer.configuredFields["font-weight"], path + ".footer.font-weight", t.Footer.FontWeight, configChoiceValues(&t.Footer, "font-weight")},
 	}
 
 	for _, property := range properties {
@@ -817,7 +813,7 @@ func (t *themeProperties) validateComponentTypography(path string) error {
 
 func (t *themeProperties) validate(path string) error {
 	if t.configuredFields["density"] {
-		if err := validateThemeEnum(path+".density", t.Density, "compact", "normal", "comfortable", "spacious"); err != nil {
+		if err := validateThemeEnum(path+".density", t.Density, configChoiceValues(t, "density")...); err != nil {
 			return err
 		}
 	}
@@ -1076,6 +1072,8 @@ func (t *themeProperties) init() error {
 
 	if t.BackgroundColor != nil {
 		t.BackgroundColorAsHex = t.BackgroundColor.ToHex()
+	} else if t.Light {
+		t.BackgroundColorAsHex = "#f3f4f7"
 	} else {
 		t.BackgroundColorAsHex = "#151519"
 	}

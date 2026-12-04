@@ -180,7 +180,11 @@ func (a *application) resolveResourceProxyURL(rawURL string) (string, error) {
 		return rawURL, nil
 	}
 
-	resourceID, err := a.resourceProxy.register(rawURL)
+	register := a.resourceProxy.register
+	if a.preparedProxyRegistrations != nil {
+		register = a.preparedProxyRegistrations.register
+	}
+	resourceID, err := register(rawURL)
 	if err != nil {
 		return "", errors.New("registering resource proxy URL")
 	}
@@ -274,21 +278,8 @@ func (p *resourceProxy) register(rawURL string) (string, error) {
 	defer p.mu.Unlock()
 
 	if id, exists := p.byURL[rawURL]; exists {
-		p.touchURLLocked(rawURL)
+		p.touchIDLocked(id)
 		return id, nil
-	}
-
-	if len(p.byID) >= resourceProxyRegistryLimit {
-		oldest := p.registrationOrder.Front()
-		if oldest != nil {
-			evictedURL := oldest.Value.(string)
-			p.registrationOrder.Remove(oldest)
-			delete(p.registrationElements, evictedURL)
-			if evictedID, exists := p.byURL[evictedURL]; exists {
-				delete(p.byURL, evictedURL)
-				delete(p.byID, evictedID)
-			}
-		}
 	}
 
 	for {
@@ -300,15 +291,31 @@ func (p *resourceProxy) register(rawURL string) (string, error) {
 			continue
 		}
 
-		p.byID[id] = rawURL
-		p.byURL[rawURL] = id
-		p.registrationElements[rawURL] = p.registrationOrder.PushBack(rawURL)
+		p.insertIDLocked(id, rawURL)
 		return id, nil
 	}
 }
 
-func (p *resourceProxy) touchURLLocked(rawURL string) {
-	if element, exists := p.registrationElements[rawURL]; exists {
+func (p *resourceProxy) insertIDLocked(id, rawURL string) {
+	if len(p.byID) >= resourceProxyRegistryLimit {
+		if oldest := p.registrationOrder.Front(); oldest != nil {
+			evictedID := oldest.Value.(string)
+			evictedURL := p.byID[evictedID]
+			p.registrationOrder.Remove(oldest)
+			delete(p.registrationElements, evictedID)
+			delete(p.byID, evictedID)
+			if p.byURL[evictedURL] == evictedID {
+				delete(p.byURL, evictedURL)
+			}
+		}
+	}
+	p.byID[id] = rawURL
+	p.byURL[rawURL] = id
+	p.registrationElements[id] = p.registrationOrder.PushBack(id)
+}
+
+func (p *resourceProxy) touchIDLocked(id string) {
+	if element, exists := p.registrationElements[id]; exists {
 		p.registrationOrder.MoveToBack(element)
 	}
 }
@@ -323,9 +330,70 @@ func (p *resourceProxy) lookup(id string) (string, bool) {
 
 	rawURL, exists := p.byID[id]
 	if exists {
-		p.touchURLLocked(rawURL)
+		p.touchIDLocked(id)
 	}
 	return rawURL, exists
+}
+
+type proxyRegistration struct {
+	id, url string
+}
+
+// Generation construction can resolve URLs without writing to the active
+// registry or changing its eviction order. The prepared URLs retain their IDs
+// when published, including when a concurrent refresh registered the same URL.
+type preparedProxyRegistrations struct {
+	proxy *resourceProxy
+	byURL map[string]string
+	order []proxyRegistration
+}
+
+func (prepared *preparedProxyRegistrations) register(rawURL string) (string, error) {
+	if id, ok := prepared.byURL[rawURL]; ok {
+		return id, nil
+	}
+	proxy := prepared.proxy
+	proxy.mu.Lock()
+	id := proxy.byURL[rawURL]
+	proxy.mu.Unlock()
+	if id == "" {
+		var err error
+		id, err = makeResourceProxyID()
+		if err != nil {
+			return "", err
+		}
+	}
+	prepared.byURL[rawURL] = id
+	prepared.order = append(prepared.order, proxyRegistration{id, rawURL})
+	return id, nil
+}
+
+func (prepared *preparedProxyRegistrations) publish() error {
+	if prepared == nil {
+		return nil
+	}
+	proxy := prepared.proxy
+	proxy.mu.Lock()
+	defer proxy.mu.Unlock()
+
+	ids := make(map[string]string, len(prepared.order))
+	for _, registration := range prepared.order {
+		if current, exists := proxy.byID[registration.id]; exists && current != registration.url {
+			return errors.New("prepared resource proxy registration conflicts")
+		}
+		if previous, duplicate := ids[registration.id]; duplicate && previous != registration.url {
+			return errors.New("prepared resource proxy registration conflicts")
+		}
+		ids[registration.id] = registration.url
+	}
+	for _, registration := range prepared.order {
+		if _, exists := proxy.byID[registration.id]; exists {
+			proxy.touchIDLocked(registration.id)
+		} else {
+			proxy.insertIDLocked(registration.id, registration.url)
+		}
+	}
+	return nil
 }
 
 func newResourceProxyPolicy(configuredOrigins []string) (*resourceProxyPolicy, error) {

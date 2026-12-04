@@ -13,11 +13,11 @@ type widgetDefaultsConfig struct {
 type widgetDefaultValues struct {
 	Title             *string            `yaml:"title"`
 	Icon              *customIconField   `yaml:"icon"`
-	TitleURL          *string            `yaml:"title-url"`
+	TitleURL          *string            `yaml:"title-url" editor-semantic:"navigation-url"`
 	HideHeader        *bool              `yaml:"hide-header"`
 	CSSClass          *string            `yaml:"css-class"`
 	Cache             *durationField     `yaml:"cache"`
-	CacheCron         *string            `yaml:"cache-cron"`
+	CacheCron         *string            `yaml:"cache-cron" editor-semantic:"cache-schedule"`
 	NewTab            *bool              `yaml:"new-tab"`
 	Limit             *int               `yaml:"limit"`
 	CollapseAfter     *int               `yaml:"collapse-after"`
@@ -101,20 +101,22 @@ func validateWidgetDefaultCacheSchedule(path string, values widgetDefaultValues)
 	return nil
 }
 
+func widgetDefaultAllowedGlobally(capability widgetCapability) bool {
+	for widgetType := range widgetRegistry {
+		if widgetSupportsCapability(widgetType, capability, widgetCapabilityScopeGlobal) {
+			return true
+		}
+	}
+	return false
+}
+
 func validateWidgetDefaults(defaults widgetDefaultsConfig) error {
 	if err := validateWidgetDefaultCacheSchedule("widget-defaults.global", defaults.Global); err != nil {
 		return err
 	}
 
 	for _, capability := range defaults.Global.configuredCapabilities() {
-		supported := false
-		for widgetType := range widgetRegistry {
-			if widgetSupportsCapability(widgetType, capability, widgetCapabilityScopeGlobal) {
-				supported = true
-				break
-			}
-		}
-		if !supported {
+		if !widgetDefaultAllowedGlobally(capability) {
 			return fmt.Errorf("widget-defaults.global.%s is not globally configurable", capability)
 		}
 	}
@@ -187,6 +189,21 @@ func resolveWidgetDefaultValues(widgetType string, defaults widgetDefaultsConfig
 		resolved = overlayWidgetDefaultValues(resolved, typeDefaults)
 	}
 
+	return resolved
+}
+
+func resolveWidgetInstanceDefaults(candidate widget, base *widgetBase, defaults widgetDefaultsConfig) widgetDefaultValues {
+	kind := widgetDefaultsType(candidate)
+	resolved := resolveWidgetDefaultValues(kind, defaults)
+	if base.EditorProviderPolicy == editorProviderIsolatedPolicy {
+		// Request transport, volume and cadence belong to the copied recipe.
+		// A presentation default can still apply to that widget.
+		builtin := builtinWidgetDefaults[kind]
+		resolved.Headers, resolved.BasicAuth = builtin.Headers, builtin.BasicAuth
+		resolved.AllowInsecure, resolved.Proxy = builtin.AllowInsecure, builtin.Proxy
+		resolved.Timeout, resolved.Limit = builtin.Timeout, builtin.Limit
+		resolved.Cache, resolved.CacheCron = builtin.Cache, builtin.CacheCron
+	}
 	return resolved
 }
 
@@ -266,7 +283,7 @@ func applyWidgetCapabilityDefaults(candidate widget, defaults widgetDefaultsConf
 		return nil
 	}
 
-	resolved := resolveWidgetDefaultValues(widgetDefaultsType(candidate), defaults)
+	resolved := resolveWidgetInstanceDefaults(candidate, base, defaults)
 
 	if base.configuredFields["cache"] && base.configuredFields["cache-cron"] {
 		return fmt.Errorf("cache and cache-cron cannot both be configured on the same widget")
@@ -370,7 +387,7 @@ func applyWidgetBaseDefaults(candidate widget, defaults widgetDefaultsConfig) {
 		return
 	}
 
-	resolved := resolveWidgetDefaultValues(widgetDefaultsType(candidate), defaults)
+	resolved := resolveWidgetInstanceDefaults(candidate, base, defaults)
 
 	if resolved.Title != nil && !base.configuredFields["title"] {
 		base.Title = *resolved.Title

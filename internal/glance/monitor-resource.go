@@ -95,8 +95,21 @@ func fetchMonitorSiteResourceUncached(ctx context.Context, request *SiteStatusRe
 		}, nil
 	}
 
+	var hostOverride string
+	var hostConfigured bool
 	for key, value := range request.Headers {
-		req.Header.Set(key, value)
+		if strings.EqualFold(key, "Host") {
+			// Host is stored separately from ordinary outbound headers.
+			if hostConfigured && hostOverride != value {
+				return siteStatus{Error: errors.New("conflicting monitor Host headers")}, nil
+			}
+			hostOverride, hostConfigured = value, true
+		} else {
+			req.Header.Set(key, value)
+		}
+	}
+	if hostConfigured {
+		req.Host = hostOverride
 	}
 
 	if request.BasicAuth.Username != "" || request.BasicAuth.Password != "" {

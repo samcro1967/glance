@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"strings"
 	"time"
 )
+
+var astronomySectionNames = []string{"sun", "moon", "planets", "stars", "events"}
 
 var astronomyWidgetTemplate = mustParseTemplate("astronomy.html", "widget-base.html")
 var astronomyWidgetExpandedTemplate = mustParseTemplate("astronomy-expanded.html")
@@ -14,12 +17,12 @@ var astronomyWidgetExpandedTemplate = mustParseTemplate("astronomy-expanded.html
 type astronomyWidget struct {
 	widgetBase  `yaml:",inline"`
 	Timeout     durationField     `yaml:"timeout"`
-	Location    string            `yaml:"location"`
+	Location    string            `yaml:"location" editor-semantic:"place-name"`
 	Latitude    *float64          `yaml:"latitude"`
 	Longitude   *float64          `yaml:"longitude"`
-	Timezone    string            `yaml:"timezone"`
+	Timezone    string            `yaml:"timezone" editor-semantic:"timezone"`
 	At          string            `yaml:"at"`
-	HourFormat  string            `yaml:"hour-format"`
+	HourFormat  string            `yaml:"hour-format" config-choices:"12h,24h" config-choice-default:"12h"`
 	Sections    []string          `yaml:"sections"`
 	ShowSun     bool              `yaml:"-"`
 	ShowMoon    bool              `yaml:"-"`
@@ -35,7 +38,7 @@ func (widget *astronomyWidget) initialize() error {
 	if widget.HourFormat == "" {
 		widget.HourFormat = "12h"
 	}
-	if widget.HourFormat != "12h" && widget.HourFormat != "24h" {
+	if !configChoiceAllowed(widget, "hour-format", widget.HourFormat) {
 		return errors.New("hour-format must be either 12h or 24h")
 	}
 	if widget.Location == "" && widget.Latitude == nil && widget.Longitude == nil && widget.Timezone == "" {
@@ -74,7 +77,7 @@ func (widget *astronomyWidget) initialize() error {
 		case "events":
 			widget.ShowEvents = true
 		default:
-			return fmt.Errorf("unknown astronomy section %q; valid sections are sun, moon, planets, stars, events", section)
+			return fmt.Errorf("unknown astronomy section %q; valid sections are %s", section, strings.Join(astronomySectionNames, ", "))
 		}
 	}
 

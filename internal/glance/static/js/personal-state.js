@@ -25,12 +25,13 @@ function personalStateEndpoint(namespace, id) {
     return `${pageData.baseURL}/api/personal-state/${encodeURIComponent(namespace)}/${encodeURIComponent(serverID)}`;
 }
 
-async function putPersonalState(endpoint, serialized, keepalive = false) {
+async function putPersonalState(endpoint, serialized, keepalive = false, headers = {}, timeout) {
     const response = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...headers, "Content-Type": "application/json" },
         body: serialized,
         keepalive,
+        signal: timeout ? AbortSignal.timeout(timeout) : undefined,
     });
 
     if (!response.ok) {
@@ -62,7 +63,8 @@ export function createPersonalState(namespace, id, options = {}) {
 
             try {
                 const response = await fetch(endpoint, {
-                    headers: { "Accept": "application/json" },
+                    headers: { ...options.headers, "Accept": "application/json" },
+                    signal: options.timeout ? AbortSignal.timeout(options.timeout) : undefined,
                 });
 
                 if (response.ok) {
@@ -93,22 +95,30 @@ export function createPersonalState(namespace, id, options = {}) {
             if (!enabled) {
                 try {
                     if (serverOnly) throw new Error("server personal state is not enabled");
-                    localStorage.setItem(key, serialized);
+                    if (options.mergeLocal) {
+                        const previous = readLocalValue(key, null, () => true);
+                        value = options.mergeLocal(previous.value, value);
+                    }
+                    localStorage.setItem(key, JSON.stringify(value));
+                    return true;
                 } catch (error) {
                     options.onError?.();
                     frontendDiagnosticError("personal_state_save_error", new Error("Personal state storage unavailable"));
+                    return false;
                 }
-                return;
             }
 
             writeQueue = writeQueue
-                .then(() => putPersonalState(endpoint, serialized, options.keepalive === true))
+                .then(() => putPersonalState(endpoint, serialized, options.keepalive === true, options.headers, options.timeout))
+                .then(() => true)
                 .catch(error => {
                     const detail = namespace === "search" ? new Error("Search history write failed") : error;
                     console.error(`Failed to save server-side ${namespace} state`, detail);
                     frontendDiagnosticError("personal_state_save_error", detail);
                     options.onError?.();
+                    return false;
                 });
+            return writeQueue;
         },
     };
 }

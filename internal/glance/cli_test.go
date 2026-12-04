@@ -101,6 +101,7 @@ func TestParseCliOptionsSingleArgumentCommands(t *testing.T) {
 			command: "diagnose",
 			intent:  cliIntentDiagnose,
 		},
+		{command: "release-notes:preview", intent: cliIntentReleaseNotesPreview},
 		{
 			command: "secret:make",
 			intent:  cliIntentSecretMake,

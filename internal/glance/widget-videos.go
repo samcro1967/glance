@@ -27,7 +27,7 @@ type videosWidget struct {
 	Timeout           durationField `yaml:"timeout"`
 	Videos            videoList     `yaml:"-"`
 	cachedVideoLists  sync.Map      `yaml:"-"`
-	VideoUrlTemplate  string        `yaml:"video-url-template"`
+	VideoUrlTemplate  string        `yaml:"video-url-template" editor-semantic:"video-link-template"`
 	Style             string        `yaml:"style"`
 	CollapseAfter     int           `yaml:"collapse-after"`
 	CollapseAfterRows int           `yaml:"collapse-after-rows"`

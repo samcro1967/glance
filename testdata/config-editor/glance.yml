@@ -1,0 +1,182 @@
+branding:
+  show-announcements: false
+
+server:
+  host: 127.0.0.1
+  port: 18080
+  proxied: true
+  trusted-proxies: [127.0.0.1]
+  assets-path: testdata/assets
+  config-inspector:
+    enabled: true
+    editor:
+      enabled: true
+      origin: https://localhost:18443
+      recovery-directory: ${GLANCE_EDITOR_BROWSER_RECOVERY}
+      coordination: cooperative
+      restricted-templates: true
+      access-rule-migration: true
+      allow-legacy-provider-removal: true
+      asset-profiles:
+        page-style:
+          stylesheet: /assets/theme-page.css
+      file-profile-root: /glance-fixture/approved-files
+      file-profiles:
+        fixture-note:
+          kind: markdown
+          path: private-approved-note.md
+      mountpoint-profiles:
+        archive:
+          path: /tmp
+        backup:
+          path: /var/tmp
+        remote-only:
+          path: /var/remote-fixture
+          agent-url: https://agent.example.test
+      provider-profiles:
+        fixture-file-note:
+          type: markdown
+          settings:
+            title: Approved file fixture
+            file-profile: fixture-note
+        fixture-presentation:
+          type: custom-api
+          settings:
+            title: Profile fixture
+            url: http://127.0.0.1:18089/custom-api-presentation
+            template: Profile content
+        fixture-presentation-extended:
+          type: custom-api
+          settings:
+            title: Extended profile fixture
+            url: http://127.0.0.1:18089/custom-api-presentation
+            method: POST
+            parameters:
+              view: expanded
+            body:
+              label: profile fixture
+            options:
+              limit: 4
+            subrequests:
+              details:
+                url: http://127.0.0.1:18089/custom-api-presentation
+                timeout: 5s
+            template: Extended profile content
+auth:
+  secret-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+  users:
+    fixture-writer: {password: editor-fixture-password}
+    fixture-layout-writer: {password: editor-fixture-password}
+    fixture-profile-writer: {password: editor-fixture-password}
+    fixture-reader: {password: editor-fixture-password}
+  config-inspector: {local-users: [fixture-reader]}
+  config-inspector-writers: {local-users: [fixture-writer, fixture-layout-writer, fixture-profile-writer]}
+  config-editor-profile-writers: {local-users: [fixture-profile-writer]}
+  config-editor-route-writers: {local-users: [fixture-layout-writer]}
+  guest:
+    enabled: true
+    dashboards:
+      Default: [second-fixture] # keep the page grant comment
+theme:
+  light: false
+  presets:
+    evening:
+      light: false
+    daylight:
+      light: true
+decorations:
+  enabled: false
+  theme: auto
+  schedule:
+    - theme: christmas
+      start: 12-01
+      end: 12-31
+widget-defaults:
+  types:
+    rss:
+      limit: 10
+footer-micro-widgets:
+  left: [] # keep the region comment
+pages:
+  - name: Editor fixture
+    width: default # preserve the width comment
+    center-vertically: false # preserve the page comment
+    columns:
+      - size: full
+        widgets:
+          $include: nested/stack.yml
+
+  - name: Second fixture
+    theme:
+      density: compact
+    head-widgets:
+      - type: status-bar
+        widgets:
+          - type: clock
+    columns:
+      - size: full
+        widgets:
+          - type: clock
+          - type: bookmarks
+            title: Project bookmarks
+            groups:
+              - title: Documentation
+                links: [] # keep while editing
+          - type: html
+            title: Fixture template
+            source: |
+              <p>Original fixture content</p>
+          - type: custom-api
+            title: Fixture JSON template
+            editor-template-json-fields: [public.name]
+            subrequests:
+              reports:
+                timeout: '4s'
+                headers:
+                  Authorization: synthetic-subrequest-private-value
+              single:
+                timeout: "9s"
+            template: |
+              <p>Fixture private template</p>
+          - type: search
+            title: Fixture search shortcuts
+          - type: docker-containers
+            title: Fixture container display
+            sock-path: /nonexistent/glance-editor-fixture.sock
+            containers: {} # keep container overrides here
+          - type: markets
+            title: Fixture market links
+          - type: server-stats
+            title: Fixture mountpoint labels
+            servers:
+              - type: local
+                hide-mountpoints-by-default: true
+                mountpoints:
+                  /private/editor-mountpoint:
+                    name: 'Archive disk' # keep
+                    hide: true
+          - type: monitor
+            title: Fixture monitor links
+            sites:
+              - title: Independent check
+                url: 'https://dashboard.example.test/old'
+                check-url: http://127.0.0.1:18089/visual-test-extension?fixture=protected-check
+              - title: Combined check and link
+                url: http://127.0.0.1:18089/visual-test-extension
+          - type: extension
+            title: Fixture extension fallback
+            url: http://127.0.0.1:18089/visual-test-extension-fallback
+          - type: extension
+            title: Fixture legacy orphan
+            url: http://127.0.0.1:18089/visual-test-extension
+
+  $include: ./pages/news.yml
+  # $include: ./pages/disabled.yml
+  $include: ./pages/status.yml
+
+dashboards:
+  Default:
+    - editor-fixture # first comment stays with this page
+    - second-fixture
+  Workbench: [second-fixture]
+  Included: [included-news]

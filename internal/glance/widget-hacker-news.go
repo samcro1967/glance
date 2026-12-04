@@ -18,7 +18,7 @@ type hackerNewsWidget struct {
 	SortBy              string        `yaml:"sort-by"`
 	ExtraSortBy         string        `yaml:"extra-sort-by"`
 	CollapseAfter       int           `yaml:"collapse-after"`
-	CommentsUrlTemplate string        `yaml:"comments-url-template"`
+	CommentsUrlTemplate string        `yaml:"comments-url-template" editor-semantic:"hacker-news-comments-template"`
 	ShowThumbnails      bool          `yaml:"-"`
 }
 

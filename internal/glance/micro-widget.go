@@ -182,6 +182,10 @@ func (items *microWidgets) UnmarshalYAML(node *yaml.Node) error {
 		if base, ok := widgetBaseOf(candidate); ok {
 			base.configuredFields = yamlMappingFields(&itemNode)
 			base.configLine = itemNode.Line
+			if err := base.configureEditorProviderPolicy(&itemNode); err != nil {
+				decoded = append(decoded, newInvalidMicroWidget(candidate, meta.Type, meta.Position, itemNode.Line, err))
+				continue
+			}
 		}
 		decoded = append(decoded, candidate)
 	}

@@ -22,14 +22,14 @@ var decorationThemesYAML []byte
 type decorationDesign struct {
 	Theme           string   `yaml:"theme"`
 	LightColors     []string `yaml:"light-colors"`
-	FooterLeftIcon  string   `yaml:"footer-left-icon"`
-	FooterRightIcon string   `yaml:"footer-right-icon"`
+	FooterLeftIcon  string   `yaml:"footer-left-icon" editor-semantic:"decoration-icon"`
+	FooterRightIcon string   `yaml:"footer-right-icon" editor-semantic:"decoration-icon"`
 }
 
 type decorationScheduleEntry struct {
-	decorationDesign `yaml:",inline"`
-	Start            string `yaml:"start"`
-	End              string `yaml:"end"`
+	decorationDesign `yaml:",inline" editor-required:"theme"`
+	Start            string `yaml:"start" editor-required:"true"`
+	End              string `yaml:"end" editor-required:"true"`
 }
 
 type decorationsConfig struct {

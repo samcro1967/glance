@@ -2041,8 +2041,8 @@ func TestIsConfigStateValidTrustedProxies(t *testing.T) {
 		{
 			name:           "rejects malformed address",
 			proxied:        true,
-			trustedProxies: []string{"not-an-address"},
-			wantError:      `invalid trusted proxy "not-an-address": ParseAddr("not-an-address"): unable to parse IP`,
+			trustedProxies: []string{"not..an-address"},
+			wantError:      `invalid trusted proxy hostname "not..an-address"`,
 		},
 	}
 
