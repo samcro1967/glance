@@ -39,7 +39,8 @@ Use the actual slug printed by creation. Draft pages are public but are not
 indexed or linked in the sidebar until publication. Replace the placeholder
 body and retain the heading and return link. Publication defaults to `all`;
 optionally pass `AUDIENCE=stable` or `AUDIENCE=dev`. Publication and withdrawal
-update the index and sidebar in one Wiki commit. The tools use temporary
+update the index and sidebar in one Wiki commit. Withdrawal also deletes
+the announcement page in that same commit. The tools use temporary
 clones, existing Git authentication and the authenticated GitHub account's
 private noreply address. They never force-push or change application branches.
 After a successful push, the tools verify the remote Git revision and
@@ -50,8 +51,8 @@ inspect the public Wiki before retrying.
 
 Repeated publication with the same audience and repeated withdrawal are
 safe no-ops. Publication with a conflicting audience is rejected. Withdrawn
-announcement identifiers cannot be published again; their pages remain
-available as historical records. Create a new announcement with a new
+announcement identifiers cannot be published again; deleted pages remain
+recoverable through Wiki Git history. Create a new announcement with a new
 identifier when another notice is needed.
 
 Quote command-line titles appropriately for the shell. The Makefile preserves
@@ -82,9 +83,10 @@ Use RFC 3339 UTC timestamps with `Z`. Use `all` for all builds, `stable` for
 formal fork releases, and `dev` for published or locally built development
 images. The relative slug [identifies the announcement](https://github.com/samcro1967/glance/wiki/Announcements)
 permanently. Editing the title or body keeps existing read acknowledgments.
-Remove the row to withdraw a notice from Glance. Keep the table heading and
-separator even when all rows have been removed. Individual pages can stay
-in the Wiki as history. Never reuse a slug for a different announcement.
+For manual withdrawal, remove the row, its sidebar link and its Wiki page.
+Keep the table heading and separator even when all rows have been removed.
+Deleted pages remain recoverable through Wiki Git history. Never reuse a
+slug for a different announcement.
 
 Type date-based slugs as plain lowercase ASCII letters, digits and ASCII
 hyphens (U+002D). The Wiki editor previously retained Unicode hyphens

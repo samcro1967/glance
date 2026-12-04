@@ -66,10 +66,41 @@ class PublishingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'previously published and withdrawn'):
             tool.operate(self.root, 'publish', slug=slug)
         self.assertEqual(before, (self.index.read_bytes(), self.sidebar.read_bytes()))
-        self.assertTrue((self.root / (slug + '.md')).exists())
+        self.assertFalse((self.root / (slug + ".md")).exists())
+        self.assertTrue(tool.run("git", "log", "--all", "--format=%H",
+                                 "--", slug + ".md", cwd=self.root))
         self.assertEqual(tool.operate(self.root, 'withdraw', slug=slug)[0], [])
         with self.assertRaises(ValueError):
             self.draft()
+
+    def test_withdraw_last_announcement(self):
+        files, slug = tool.operate(self.root, "withdraw", slug="welcome")
+        self.assertEqual(set(files), {"Announcements.md", "_Sidebar.md", "welcome.md"})
+        self.assertFalse((self.root / "welcome.md").exists())
+        self.assertEqual(tool.parse_index(self.index.read_bytes())[1], {})
+        self.assertEqual(self.sidebar.read_text(),
+                         "- [Home](Home)\n- [Announcements](Announcements)\n- [Other](Other)\n")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            tool.operate(self.root, "list")
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(tool.operate(self.root, "withdraw", slug=slug)[0], [])
+
+    def test_withdraw_preserves_unpublished_draft(self):
+        slug = self.draft()
+        page = self.root / (slug + ".md")
+        before = page.read_bytes()
+        self.assertEqual(tool.operate(self.root, "withdraw", slug=slug)[0], [])
+        self.assertEqual(page.read_bytes(), before)
+
+    def test_withdraw_rejects_unsafe_page(self):
+        page = self.root / "welcome.md"
+        page.unlink()
+        page.symlink_to(self.index)
+        before = self.index.read_bytes(), self.sidebar.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Missing or unsafe Wiki file"):
+            tool.operate(self.root, "withdraw", slug="welcome")
+        self.assertEqual(before, (self.index.read_bytes(), self.sidebar.read_bytes()))
+        self.assertTrue(page.is_symlink())
 
     def test_invalid_inputs(self):
         for title in ('', 'Bad | title', 'Bad [title]', 'x'*241, 'bad\nline'):
@@ -100,6 +131,18 @@ class PublishingTests(unittest.TestCase):
         tool.workflow('publish', slug=pages[0].stem, remote=self.remote, identity=('Test', 'test@example.invalid'))
         tool.run('git', 'pull', '--ff-only', 'origin', 'HEAD', cwd=self.root)
         self.assertIn(pages[0].stem, self.index.read_text())
+        before = tool.run("git", "rev-parse", "HEAD", cwd=self.root)
+        tool.workflow("withdraw", slug=pages[0].stem, remote=self.remote,
+                      identity=("Test", "test@example.invalid"))
+        tool.run("git", "pull", "--ff-only", "origin", "HEAD", cwd=self.root)
+        self.assertFalse(pages[0].exists())
+        self.assertNotIn(pages[0].stem, self.index.read_text())
+        self.assertNotIn(pages[0].stem, self.sidebar.read_text())
+        self.assertEqual(tool.run("git", "rev-list", "--count",
+                                  before + "..HEAD", cwd=self.root), "1")
+        self.assertEqual(set(tool.run("git", "diff", "--name-only",
+                                      before, "HEAD", cwd=self.root).splitlines()),
+                         {"Announcements.md", "_Sidebar.md", pages[0].name})
 
     def test_concurrent_push_rejected(self):
         original = tool.run
@@ -160,6 +203,35 @@ class PublishingTests(unittest.TestCase):
             with patch.object(tool.time, "sleep"):
                 with self.assertRaisesRegex(ValueError, "public verification remains incomplete"):
                     tool.verify_public(self.root, ["Announcements.md"], "welcome")
+
+    def test_public_verification_withdrawal(self):
+        files, slug = tool.operate(self.root, "withdraw", slug="welcome")
+        raw = "https://raw.githubusercontent.com/wiki/samcro1967/glance/"
+
+        def fetch(request, timeout):
+            url = request.full_url
+            if url == raw + "welcome.md":
+                raise tool.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            self.assertIn(url, (raw + "Announcements.md", raw + "_Sidebar.md"))
+            return self.public_response(url, (self.root / url.rsplit("/", 1)[1]).read_bytes())
+
+        with patch.object(tool.urllib.request, "urlopen", side_effect=fetch) as fetcher:
+            tool.verify_public(self.root, files, slug)
+            self.assertEqual(fetcher.call_count, 3)
+
+    def test_public_verification_rejects_remaining_page(self):
+        files, slug = tool.operate(self.root, "withdraw", slug="welcome")
+
+        def fetch(request, timeout):
+            url = request.full_url
+            name = url.rsplit("/", 1)[1]
+            content = b"stale page" if name == "welcome.md" else (self.root / name).read_bytes()
+            return self.public_response(url, content)
+
+        with patch.object(tool.urllib.request, "urlopen", side_effect=fetch):
+            with patch.object(tool.time, "sleep"):
+                with self.assertRaisesRegex(ValueError, "Withdrawn page remains public"):
+                    tool.verify_public(self.root, files, slug)
 
     def test_authentication_failure_and_cleanup(self):
         original = tool.run

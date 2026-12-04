@@ -10,6 +10,7 @@ import tempfile
 import unicodedata
 import time
 import urllib.request
+import urllib.error
 
 REMOTE = 'https://github.com/samcro1967/glance.wiki.git'
 URL = 'https://github.com/samcro1967/glance/wiki/'
@@ -154,20 +155,28 @@ def operate(root, action, title='', slug='', audience='all', now=None):
             lines[end-1] += '\n'
         lines.insert(end, f'| {stamp} | [{title}]({slug}) | {audience} |\n')
     else:
+        page_to_delete = regular(root, slug + ".md")
         del lines[rows[slug][0]]
     replacement = ''.join(lines).encode()
     parse_index(replacement)
     navigation = sidebar_edit(sidebar.read_bytes(), slug, title, action == 'publish')
     index.write_bytes(replacement)
     sidebar.write_bytes(navigation)
-    return ['Announcements.md', '_Sidebar.md'], slug
+    files = ["Announcements.md", "_Sidebar.md"]
+    if action == "withdraw":
+        page_to_delete.unlink()
+        files.append(page_to_delete.name)
+    return files, slug
 
 
 def verify_public(root, files, slug):
     raw_url = "https://raw.githubusercontent.com/wiki/samcro1967/glance/"
+    deleted_page = slug + ".md"
+    withdrawing = deleted_page in files and not (root / deleted_page).exists()
     destinations = [(raw_url + name, (root / name).read_bytes())
-                    for name in files]
-    destinations.append((URL + slug, None))
+                    for name in files if not withdrawing or name != deleted_page]
+    if not withdrawing:
+        destinations.append((URL + slug, None))
     last_error = None
 
     for attempt in range(6):
@@ -182,6 +191,17 @@ def verify_public(root, files, slug):
                     if expected is not None:
                         require(response.read(len(expected) + 1) == expected,
                                 f"Public content not yet current: {url}")
+            if withdrawing:
+                deleted_url = raw_url + deleted_page
+                request = urllib.request.Request(
+                    deleted_url, headers={"Cache-Control": "no-cache",
+                                          "User-Agent": "Glance-announcement-tool"})
+                try:
+                    with urllib.request.urlopen(request, timeout=15):
+                        raise ValueError(f"Withdrawn page remains public: {deleted_url}")
+                except urllib.error.HTTPError as error:
+                    require(error.code == 404 and error.geturl() == deleted_url,
+                            f"Unexpected deleted page response: {error}")
             return
         except (OSError, ValueError) as error:
             last_error = error
@@ -218,7 +238,8 @@ def workflow(action, title='', slug='', audience='all', remote=REMOTE, identity=
         require(remote_head and remote_head[0] == head, 'Push completed but remote verification differs; inspect Wiki before retrying')
         if remote == REMOTE:
             verify_public(root, files, slug)
-        print(f'{action.capitalize()} complete: {URL}{slug}')
+        destination = URL + ("Announcements" if action == "withdraw" else slug)
+        print(f"{action.capitalize()} complete: {destination}")
         if action == 'new':
             print(f'Edit: {URL}{slug}/_edit\nPublish: make announcement-publish SLUG={slug}')
 
