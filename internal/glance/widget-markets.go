@@ -20,8 +20,8 @@ type marketsWidget struct {
 	Timeout            durationField   `yaml:"timeout"`
 	StocksRequests     []marketRequest `yaml:"stocks"`
 	MarketRequests     []marketRequest `yaml:"markets"`
-	ChartLinkTemplate  string          `yaml:"chart-link-template"`
-	SymbolLinkTemplate string          `yaml:"symbol-link-template"`
+	ChartLinkTemplate  string          `yaml:"chart-link-template" editor-semantic:"market-link-template"`
+	SymbolLinkTemplate string          `yaml:"symbol-link-template" editor-semantic:"market-link-template"`
 	Sort               string          `yaml:"sort-by"`
 	Markets            marketList      `yaml:"-"`
 }
@@ -75,9 +75,9 @@ func (widget *marketsWidget) RenderExpanded() template.HTML {
 
 type marketRequest struct {
 	CustomName string `yaml:"name"`
-	Symbol     string `yaml:"symbol"`
-	ChartLink  string `yaml:"chart-link"`
-	SymbolLink string `yaml:"symbol-link"`
+	Symbol     string `yaml:"symbol" editor-required:"true"`
+	ChartLink  string `yaml:"chart-link" editor-semantic:"navigation-url"`
+	SymbolLink string `yaml:"symbol-link" editor-semantic:"navigation-url"`
 }
 
 type market struct {

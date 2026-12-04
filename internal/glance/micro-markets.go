@@ -11,7 +11,7 @@ const defaultMicroMarketSymbolLinkTemplate = "https://finance.yahoo.com/quote/{S
 var microMarketsTemplate = mustParseTemplate("footer-micro-markets.html")
 
 type microMarkets struct {
-	marketsWidget `yaml:",inline"`
+	marketsWidget `yaml:",inline" editor-required:"markets"`
 	Position      int  `yaml:"position"`
 	SameTab       bool `yaml:"same-tab"`
 }

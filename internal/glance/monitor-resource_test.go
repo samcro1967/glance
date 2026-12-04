@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -430,5 +431,62 @@ func TestMonitorResourcePreservesInvalidRequestURLInStatus(t *testing.T) {
 	}
 	if status.Error == nil {
 		t.Fatalf("status error = nil, want invalid URL error")
+	}
+}
+
+func TestMonitorResourceSendsHostOverride(t *testing.T) {
+	resetMonitorResourceCache(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Host {
+		case "first.example.invalid":
+			w.WriteHeader(http.StatusOK)
+		case "second.example.invalid":
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+
+	for _, tt := range []struct {
+		name    string
+		headers map[string]string
+		want    int
+	}{
+		{"default", nil, http.StatusNoContent},
+		{"first", map[string]string{"Host": "first.example.invalid"}, http.StatusOK},
+		{"second", map[string]string{"Host": "second.example.invalid"}, http.StatusAccepted},
+		{"lowercase", map[string]string{"host": "second.example.invalid"}, http.StatusAccepted},
+		{"mixed case", map[string]string{"hOsT": "first.example.invalid"}, http.StatusOK},
+		{"matching duplicates", map[string]string{"Host": "first.example.invalid", "host": "first.example.invalid"}, http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, err := fetchMonitorSiteResource(context.Background(), &SiteStatusRequest{
+				DefaultURL: server.URL,
+				Headers:    tt.headers,
+			})
+			if err != nil || status.Error != nil || status.Code != tt.want {
+				t.Fatalf("status = %#v, err = %v, want code %d", status, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestMonitorResourceRejectsConflictingHostHeaders(t *testing.T) {
+	resetMonitorResourceCache(t)
+	var calls atomic.Int32
+	wave3Transport(t, func(request *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return monitorResourceTestResponse(request), nil
+	})
+	status, err := fetchMonitorSiteResource(context.Background(), &SiteStatusRequest{
+		DefaultURL: "https://example.invalid/status",
+		Headers: map[string]string{
+			"Host": "first.example.invalid",
+			"host": "second.example.invalid",
+		},
+	})
+	if err != nil || status.Error == nil || status.Error.Error() != "conflicting monitor Host headers" || calls.Load() != 0 {
+		t.Fatalf("status = %#v, err = %v, calls = %d", status, err, calls.Load())
 	}
 }

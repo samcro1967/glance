@@ -32,7 +32,7 @@ const (
 var defaultHTTPTransport = &http.Transport{
 	MaxIdleConnsPerHost: 10,
 	IdleConnTimeout:     90 * time.Second,
-	Proxy:               http.ProxyFromEnvironment,
+	Proxy:               editorProviderProxy,
 }
 
 var defaultInsecureHTTPTransport = func() *http.Transport {
@@ -59,6 +59,12 @@ func newHTTPClient(timeout durationField, allowInsecure bool) *http.Client {
 	client.CheckRedirect = checkHTTPRequestRedirect
 
 	return &client
+}
+
+// Keep the original response available without issuing a new request or
+// allowing a redirect to change its destination or method.
+func stopHTTPRequestRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 type requestDoer interface {

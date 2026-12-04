@@ -418,7 +418,7 @@ Pull requests targeting protected branches are validated through the repository'
 
 For incremental work, a feature merge into `dev` completes the normal feature-integration stage. Promotion to `main`, formal release creation, production deployment, and main-to-dev synchronization remain separate explicit lifecycle stages and should not be performed merely because the preceding stage succeeded.
 
-When the complete lifecycle has explicitly been requested, `make ship` is the established high-level workflow and intentionally proceeds through its documented feature integration, promotion, release, production deployment, synchronization, and final-verification stages unless a validation, safety check, or other failure stops it. Do not artificially split an explicitly requested `make ship` workflow into manual lifecycle stages.
+When the complete lifecycle has explicitly been requested, `make ship` is the established high-level workflow. Supply approved Markdown through `RELEASE_NOTES_FILE` separately from the detailed PR description in `BODY_FILE`. See the [reviewed release notes workflow](docs/fork.md#reviewed-release-notes) for the preview, tag recovery and published-body verification steps.
 
 For qualifying non-runtime changes, use the documented `make ship-nonruntime` workflow rather than creating an unnecessary formal runtime release or production deployment.
 

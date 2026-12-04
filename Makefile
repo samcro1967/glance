@@ -6,7 +6,10 @@ export GH_PAGER := cat
 export GIT_EDITOR := true
 export GIT_MERGE_AUTOEDIT := no
 
-.PHONY: parked export help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
+.PHONY: parked export export-dirty help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-notes-preview release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
+
+export RELEASE_NOTES_TAG ?=
+export RELEASE_NOTES_FILE ?=
 
 COUNT ?= 10
 FUZZTIME ?= 30s
@@ -41,6 +44,7 @@ TEST_PROD_PROXIED ?= false
 TEST_PROD_EXTRA_ENV ?= GLANCE_OIDC_CLIENT_ID GLANCE_OIDC_CLIENT_SECRET
 TEST_PROD_CONFIG_APPEND_FILE ?= test-prod.yml
 TEST_PROD_CONFIG_DIR ?= .glance-prod-test-config
+TEST_PROD_EDITOR_ISOLATION ?= false
 PPROF_DIR ?= .pprof
 PROFILE ?= heap
 PPROF_SECONDS ?= 30
@@ -82,7 +86,8 @@ DEPLOY_IMAGE ?= ghcr.io/samcro1967/glance:latest
 DEPLOY_DEV_IMAGE ?= ghcr.io/samcro1967/glance:dev
 DEPLOY_CONTAINER ?= glance
 DEPLOY_SERVICE ?= glance
-DEPLOY_DIR ?= ..
+DEPLOY_DIR ?= ../docker-compose
+DEPLOY_PROJECT_NAME ?= docker
 DEPLOY_COMPOSE_FILE ?= docker-compose.yml
 DEPLOY_URL ?= http://127.0.0.1:8092/
 DEPLOY_RETRIES ?= 6
@@ -98,7 +103,7 @@ help:
 	@echo "                                Refuses branches containing feature-only commits"
 	@echo "  make park                     Return committed feature work to local dev without pushing"
 	@echo "  make parked                   Show commits parked locally on dev and their change summary"
-	@echo "  make ship TITLE='Description' [BODY_FILE=file]"
+	@echo "  make ship TITLE='Description' RELEASE_NOTES_FILE=file [BODY_FILE=file]"
 	@echo "                                Ship all parked local dev commits through PR -> main -> release"
 	@echo "                                -> production -> main/dev sync -> final verification"
 	@echo "                                Stops development/test runtimes before and after shipping"
@@ -107,6 +112,7 @@ help:
 	@echo "                                Complete guarded non-runtime workflow; no release or deployment"
 	@echo "  make workflow-status          Show repository, release, CI, image, and deployment state"
 	@echo "  make export [EXPORT_FILE=path] Export clean committed HEAD as a source ZIP"
+	@echo "  make export-dirty [EXPORT_FILE=path] Export current working tree as a source ZIP"
 	@echo
 	@echo "NORMAL ORDER:"
 	@echo "  1. make branch NEW_BRANCH=feature/name"
@@ -174,11 +180,17 @@ help:
 	@echo "                                  Resource-proxy test origins are loaded from .env.test"
 	@echo "                                  Browser frontend diagnostics are enabled by default"
 	@echo "                                  TEST_PROD_EXTRA_ENV='VAR1 VAR2' forwards additional env"
-	@echo "    make test-prod-config-refresh Re-copy production config + reapply test-prod.yml"
+	@echo "                                  TEST_PROD_EDITOR_ISOLATION=true isolates editor writes and recovery"
+	@echo "    make test-prod-config-refresh Refresh includes and atomically publish the prepared test config"
 	@echo "                                  Use after changing the local overlay while running"
 	@echo "    make test-prod-restart        Cleanly replace the production-runtime current-source test"
 	@echo "    make test-prod-status         Show isolated production-runtime container status"
 	@echo "    make test-prod-stop           Remove isolated container, image, and generated config"
+	@echo "    make test-editor-start        Build the editor test with isolated writes and proxy support"
+	@echo "    make test-editor-restart      Rebuild the isolated editor test"
+	@echo "    make test-editor-acceptance   Exercise the running isolated test editor through its HTTPS route"
+	@echo "    make test-editor-status       Show the editor test status"
+	@echo "    make test-editor-stop         Remove the editor test and generated config"
 	@echo
 	@echo "  PUBLISHED DEV-IMAGE TEST:"
 	@echo "    make test-container-start     Pull and run the published $(DEPLOY_DEV_IMAGE) artifact"
@@ -245,6 +257,12 @@ help:
 	@echo "  make frontend-unit            Run targeted frontend JavaScript unit tests"
 	@echo "  make frontend-check           Run frontend regression checks"
 	@echo "  make widget-loading-check     Check cold widget loading and late SSE delivery"
+	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
+	@echo "  make config-editor-registry-check  Exercise the generated widget creation registry in Chromium"
+	@echo "  make config-editor-gallery    Capture and verify a deterministic editor review gallery"
+	@echo "  make config-editor-ux-check   Qualify nested layout, draft history and contextual editing"
+	@echo "  make config-editor-coverage   Generate the configuration editor property inventory as JSON"
+	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
 	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
 	@echo "  make check                    Tests + race + build + format + whitespace + docs + lint + frontend audit"
 	@echo "  make lint                     Run correctness-oriented Go static analysis"
@@ -297,9 +315,20 @@ help:
 	@echo
 	@echo "RELEASES:"
 	@echo "  make release-status           Current upstream/fork release relationship"
-	@echo "  make release-check            Full guarded formal-release validation"
-	@echo "  make release                  Validate, tag, push next formal release"
-	@echo "  make release-finish           Create/recover release + watch + status; NEVER deploys"
+	@echo "  make release-notes-next       List changes since the previous formal fork release"
+	@echo "  make release-notes-preview [RELEASE_NOTES_TAG=tag | RELEASE_NOTES_FILE=file]"
+	@echo "                                Preview published or draft announcement content"
+	@echo "  make release-check RELEASE_NOTES_FILE=file   Full guarded formal-release validation"
+	@echo "  make release RELEASE_NOTES_FILE=file         Validate, tag, push next formal release"
+	@echo "  make release-finish [RELEASE_NOTES_FILE=file] Create or recover and verify; no deploy"
+	@echo "  make release-engineering-check Test note transport and guarded release workflows"
+	@echo "  make release-announcement-check Test announcement behavior in Chromium"
+	@echo "  make project-announcement-check Test Wiki announcement behavior in Chromium"
+	@echo "  make announcement-new TITLE=... Create public Wiki draft"
+	@echo "  make announcement-publish SLUG=... [AUDIENCE=all] Publish completed draft"
+	@echo "  make announcement-list List published notices"
+	@echo "  make announcement-withdraw SLUG=... Withdraw notice"
+	@echo "  make project-announcement-tooling-check Test Wiki publishing tools"
 	@echo
 	@echo "PRODUCTION -- EXPLICIT BOUNDARY:"
 	@echo "  make deploy-status            Source/Compose/images/running production"
@@ -317,6 +346,15 @@ goreleaser-check:
 
 test:
 	go test ./...
+
+.PHONY: test-yaml-parser
+test-yaml-parser:
+	go test -count=1 gopkg.in/yaml.v3
+
+# The inventory test also runs through test and test-race for every validation.
+.PHONY: config-editor-coverage
+config-editor-coverage:
+	@GLANCE_EDITOR_COVERAGE_PATH="$(abspath $(or $(COVERAGE_FILE),config-editor-coverage.json))" $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditorCoverageInventory$$'
 
 test-race:
 	go test -race ./...
@@ -362,7 +400,7 @@ fmt-check:
 		git ls-files --others --exclude-standard -- '*.go')"; \
 	files="$$(printf '%s\n' "$$files" | sort -u | sed '/^$$/d')"; \
 	if [ -n "$$files" ]; then \
-		unformatted="$$(printf '%s\n' "$$files" | xargs gofmt -l)"; \
+		unformatted="$$(printf '%s\n' "$$files" | while IFS= read -r file; do if [ -f "$$file" ]; then gofmt -l "$$file" || exit 1; fi; done)"; \
 		if [ -n "$$unformatted" ]; then \
 			echo "The following changed Go files require gofmt:"; \
 			printf '%s\n' "$$unformatted"; \
@@ -376,12 +414,12 @@ diff-check:
 staged-check:
 	git diff --cached --check
 
-docs-check:
+docs-check: .glance-test-prod-config-tool
 	python3 scripts/check_docs.py
 	python3 -m unittest discover -s scripts -p test_check_docs.py -v
 	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
 
-check: test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit
+check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check
 
 lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
@@ -395,6 +433,30 @@ lint:
 	fi
 
 validate: check frontend-check visual-check vuln
+	@$(MAKE) --no-print-directory config-editor-check
+	@$(MAKE) --no-print-directory config-editor-ux-check
+	@$(MAKE) --no-print-directory release-announcement-check
+	@$(MAKE) --no-print-directory project-announcement-check
+
+.PHONY: release-engineering-check release-announcement-check project-announcement-check
+.PHONY: announcement-new announcement-publish announcement-list announcement-withdraw project-announcement-tooling-check
+announcement-new announcement-publish announcement-list announcement-withdraw: override export TITLE := $(value TITLE)
+announcement-new announcement-publish announcement-list announcement-withdraw: override export SLUG := $(value SLUG)
+announcement-new announcement-publish announcement-list announcement-withdraw: override export AUDIENCE := $(if $(filter undefined,$(origin AUDIENCE)),all,$(value AUDIENCE))
+announcement-new announcement-publish announcement-list announcement-withdraw:
+	@python3 scripts/project_announcements.py $(@:announcement-%=%)
+
+project-announcement-tooling-check:
+	@python3 -m unittest discover -s scripts -p test_project_announcements.py -v
+
+release-engineering-check:
+	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
+
+release-announcement-check:
+	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
+
+project-announcement-check:
+	@GLANCE_PROJECT_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestProjectAnnouncementBrowser$$'
 
 validate-all: validate coverage frontend-coverage benchmark lighthouse performance-check
 
@@ -457,6 +519,15 @@ export:
 	if [ -e "$$file" ]; then echo "Refusing to overwrite existing archive: $$file"; exit 1; fi; \
 	git archive --format=zip --prefix="$$name/" --output="$$file" HEAD; \
 	echo "Exported HEAD $$sha to $$file"
+
+export-dirty:
+	@set -euo pipefail; \
+	sha=$$(git rev-parse --short HEAD); \
+	stamp=$$(date +%Y%m%d-%H%M%S); \
+	name=glance-source-$$sha-dirty-$$stamp; \
+	file="$(EXPORT_FILE)"; \
+	if [ -z "$$file" ]; then file="$$name.zip"; fi; \
+	python3 scripts/export-dirty.py "$$file" "$$name"
 
 status:
 	@echo "=== BRANCH ==="
@@ -1245,6 +1316,7 @@ release-retry:
 		echo "No formal fork release tag points at current $(STABLE_BRANCH) revision $$revision."; \
 		exit 1; \
 	fi; \
+	python3 scripts/release_notes.py check-tag "$$release_tag" "$$revision" "$(FORK_RELEASE_ID)"; \
 	echo "=== FIND FORMAL RELEASE RUN ==="; \
 	echo "Release=$$release_tag"; \
 	echo "Revision=$$revision"; \
@@ -1382,6 +1454,32 @@ verify-main:
 	@echo "=== MAIN VS UPSTREAM ==="
 	@git rev-list --left-right --count upstream/main...$(STABLE_BRANCH)
 
+release-notes-preview:
+	@set -euo pipefail; \
+	if [ -n "$$RELEASE_NOTES_FILE" ]; then \
+		if [ -n "$$RELEASE_NOTES_TAG" ]; then \
+			echo "Choose RELEASE_NOTES_FILE or RELEASE_NOTES_TAG." >&2; exit 1; \
+		fi; \
+		notes="$$(python3 scripts/release_notes.py stage "$$RELEASE_NOTES_FILE")"; \
+		trap 'rm -f -- "$$notes"' EXIT; \
+		go run . release-notes:preview "$$notes"; \
+		exit 0; \
+	fi; \
+	endpoint="repos/samcro1967/glance/releases/latest"; \
+	if [ -n "$$RELEASE_NOTES_TAG" ]; then \
+		if ! [[ "$$RELEASE_NOTES_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-samcro1967\.r[0-9]+$$ ]]; then \
+			echo "Invalid formal fork release tag." >&2; exit 1; \
+		fi; \
+		endpoint="repos/samcro1967/glance/releases/tags/$$RELEASE_NOTES_TAG"; \
+	fi; \
+	gh api "$$endpoint" | go run . release-notes:preview
+
+.PHONY: release-notes-next
+release-notes-next:
+	@git fetch origin --prune --tags
+	@git fetch upstream --prune --tags
+	@python3 scripts/release_notes.py next "$(STABLE_BRANCH)" "$(DEV_BRANCH)" "$(FORK_RELEASE_ID)" "$(REPO)"
+
 release-status:
 	@set -euo pipefail; \
 	echo "=== REFRESH RELEASE REFERENCES ==="; \
@@ -1416,6 +1514,10 @@ release-status:
 
 release-check:
 	@set -euo pipefail; \
+	if [ -z "$$RELEASE_NOTES_FILE" ]; then \
+		echo "RELEASE_NOTES_FILE is required for a new formal release." >&2; exit 1; \
+	fi; \
+	$(MAKE) --no-print-directory release-notes-preview >/dev/null; \
 	echo "=== RELEASE VALIDATION ==="; \
 	branch="$$(git branch --show-current)"; \
 	if [ "$$branch" != "$(STABLE_BRANCH)" ]; then \
@@ -1496,8 +1598,15 @@ release-check:
 	echo; \
 	echo "Release validation passed."
 
-release: release-check
+release:
 	@set -euo pipefail; \
+	notes="$$(python3 scripts/release_notes.py stage "$$RELEASE_NOTES_FILE")"; \
+	trap 'rm -f -- "$$notes"' EXIT; \
+	checked_revision="$$(git rev-parse HEAD)"; \
+	$(MAKE) release-check RELEASE_NOTES_FILE="$$notes"; \
+	if [ "$$(git rev-parse HEAD)" != "$$checked_revision" ]; then \
+		echo "Release revision changed during validation." >&2; exit 1; \
+	fi; \
 	upstream_release="$$(git tag --merged upstream/main --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | head -1)"; \
 	latest_fork="$$(git tag --list "$${upstream_release}-$(FORK_RELEASE_ID).r*" --sort=-version:refname | head -1)"; \
 	if [ -n "$$latest_fork" ]; then \
@@ -1515,11 +1624,8 @@ release: release-check
 	echo "Upstream release:  $$upstream_release"; \
 	echo "Upstream baseline: $$upstream_baseline"; \
 	echo "Fork revision:     $$fork_revision"; \
-	git tag -a "$$release_tag" \
-		-m "Glance fork release $$release_tag" \
-		-m "Upstream release: $$upstream_release" \
-		-m "Upstream baseline: $$upstream_baseline" \
-		-m "Fork revision: $$fork_revision"; \
+	python3 scripts/release_notes.py tag "$$release_tag" "$$fork_revision" "$(FORK_RELEASE_ID)" \
+		"$$upstream_release" "$$upstream_baseline" "$$notes"; \
 	echo; \
 	echo "=== PUSH RELEASE TAG ==="; \
 	if ! git push origin "$$release_tag"; then \
@@ -1544,6 +1650,12 @@ ship:
 		echo "BODY_FILE does not exist: $(BODY_FILE)"; \
 		exit 1; \
 	fi; \
+	if [ -n "$(BODY_FILE)" ] && [ "$(BODY_FILE)" -ef "$$RELEASE_NOTES_FILE" ]; then \
+		echo "BODY_FILE and RELEASE_NOTES_FILE must identify separate files." >&2; exit 1; \
+	fi; \
+	notes="$$(python3 scripts/release_notes.py stage "$$RELEASE_NOTES_FILE")"; \
+	trap 'rm -f -- "$$notes"' EXIT; \
+	$(MAKE) --no-print-directory release-notes-preview RELEASE_NOTES_FILE="$$notes" >/dev/null; \
 	current="$$(git branch --show-current)"; \
 	if [ "$$current" != "$(DEV_BRANCH)" ]; then \
 		echo "ship must start on $(DEV_BRANCH); current branch is $${current:-unknown}."; \
@@ -1590,7 +1702,7 @@ ship:
 	$(MAKE) push; \
 	generated_feature_body="$$(mktemp)"; \
 	promotion_body="$$(mktemp)"; \
-	trap 'rm -f "$$generated_feature_body" "$$promotion_body"' EXIT; \
+	trap 'rm -f -- "$$notes" "$$generated_feature_body" "$$promotion_body"' EXIT; \
 	if [ -n "$(BODY_FILE)" ]; then \
 		feature_body="$(BODY_FILE)"; \
 		echo "Feature PR body: $(BODY_FILE)"; \
@@ -1626,7 +1738,7 @@ ship:
 	$(MAKE) promote-finish PR="$$promotion_pr"; \
 	echo; \
 	echo "=== FORMAL RELEASE ==="; \
-	$(MAKE) release-finish; \
+	$(MAKE) release-finish RELEASE_NOTES_FILE="$$notes"; \
 	echo; \
 	echo "=== PRODUCTION DEPLOYMENT + DEVELOPMENT SYNCHRONIZATION ==="; \
 	$(MAKE) deploy-finish; \
@@ -1804,6 +1916,10 @@ release-finish:
 		$(MAKE) release-retry; \
 	fi
 	@$(MAKE) release-watch
+	@set -euo pipefail; \
+	release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; \
+	python3 scripts/release_notes.py verify "$$release_tag" "$$(git rev-parse HEAD)" "$(FORK_RELEASE_ID)" "$(REPO)" \
+		--require-workflow "$(RELEASE_WORKFLOW)"
 	@release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; $(MAKE) image-vuln IMAGE="ghcr.io/$(REPO):$$release_tag"
 	@$(MAKE) release-status
 	@$(MAKE) deploy-status
@@ -1847,7 +1963,7 @@ deploy-status:
 	echo "Release=$${release_tag:-none}"; \
 	echo; \
 	echo "=== COMPOSE CONFIGURATION ==="; \
-	compose_images="$$(cd "$(DEPLOY_DIR)" && docker compose config --images "$(DEPLOY_SERVICE)" 2>/dev/null || true)"; \
+	compose_images="$$(cd "$(DEPLOY_DIR)" && COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose config --images "$(DEPLOY_SERVICE)" 2>/dev/null || true)"; \
 	if [ -n "$$compose_images" ]; then \
 		printf '%s\n' "$$compose_images"; \
 		if printf '%s\n' "$$compose_images" | grep -Fxq "$(DEPLOY_IMAGE)"; then \
@@ -1936,7 +2052,7 @@ deploy-dev:
 	echo "Image run:    $$run_id"; \
 	echo; \
 	echo "=== VERIFY BASE COMPOSE CONFIGURATION ==="; \
-	compose_images="$$(cd "$(DEPLOY_DIR)" && docker compose config --images "$(DEPLOY_SERVICE)")"; \
+	compose_images="$$(cd "$(DEPLOY_DIR)" && COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose config --images "$(DEPLOY_SERVICE)")"; \
 	if ! printf '%s\n' "$$compose_images" | grep -Fxq "$(DEPLOY_IMAGE)"; then \
 		echo "Refusing development deployment: base Compose configuration does not reference $(DEPLOY_IMAGE)."; \
 		echo "Keep the permanent Compose configuration on the formal latest image."; \
@@ -1961,7 +2077,7 @@ deploy-dev:
 	trap 'rm -f "$$override_file"' EXIT; \
 	printf 'services:\n  %s:\n    image: %s\n' "$(DEPLOY_SERVICE)" "$(DEPLOY_DEV_IMAGE)" > "$$override_file"; \
 	cd "$(DEPLOY_DIR)"; \
-	docker compose -f "$(DEPLOY_COMPOSE_FILE)" -f "$$override_file" up -d --force-recreate --no-deps "$(DEPLOY_SERVICE)"; \
+	COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose -f "$(DEPLOY_COMPOSE_FILE)" -f "$$override_file" up -d --force-recreate --no-deps "$(DEPLOY_SERVICE)"; \
 	echo; \
 	echo "=== VERIFY DEVELOPMENT CONTAINER ==="; \
 	container_version=""; \
@@ -2061,11 +2177,13 @@ deploy:
 		echo "Source:  $$local_revision"; \
 		exit 1; \
 	fi; \
+	python3 scripts/release_notes.py verify "$$release_tag" "$$local_revision" "$(FORK_RELEASE_ID)" "$(REPO)" \
+		--require-workflow "$(RELEASE_WORKFLOW)"; \
 	echo "Source revision: $$local_revision"; \
 	echo "Release:         $$release_tag"; \
 	echo; \
 	echo "=== VERIFY BASE COMPOSE CONFIGURATION ==="; \
-	compose_images="$$(cd "$(DEPLOY_DIR)" && docker compose config --images "$(DEPLOY_SERVICE)")"; \
+	compose_images="$$(cd "$(DEPLOY_DIR)" && COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose config --images "$(DEPLOY_SERVICE)")"; \
 	if ! printf '%s\n' "$$compose_images" | grep -Fxq "$(DEPLOY_IMAGE)"; then \
 		echo "Refusing deployment: base Compose configuration does not reference $(DEPLOY_IMAGE)."; \
 		echo "Formal production deployment requires the permanent Compose configuration to use latest."; \
@@ -2089,7 +2207,7 @@ deploy:
 	echo; \
 	echo "=== DEPLOY ==="; \
 	cd "$(DEPLOY_DIR)"; \
-	docker compose up -d --force-recreate --no-deps "$(DEPLOY_SERVICE)"; \
+	COMPOSE_PROJECT_NAME="$(DEPLOY_PROJECT_NAME)" docker compose up -d --force-recreate --no-deps "$(DEPLOY_SERVICE)"; \
 	echo; \
 	echo "=== VERIFY CONTAINER ==="; \
 	container_version=""; \
@@ -2418,7 +2536,14 @@ test-instance-restart:
 
 .PHONY: test-prod-start test-prod-restart test-prod-config-refresh test-prod-status test-prod-stop
 
-test-prod-config-refresh:
+.glance-test-prod-config-tool: Makefile scripts/testprodconfig/main.go go.mod go.sum $(wildcard third_party/yaml.v3/go.mod third_party/yaml.v3/*.go)
+	@set -euo pipefail; \
+	temporary="$$(mktemp "$@.XXXXXX")"; \
+	trap 'rm -f "$$temporary"' EXIT; \
+	go build -o "$$temporary" ./scripts/testprodconfig; \
+	mv -f -- "$$temporary" "$@"
+
+test-prod-config-refresh: .glance-test-prod-config-tool
 	@set -euo pipefail; \
 	if ! docker inspect "$(TEST_PROD_CONTAINER)" >/dev/null 2>&1; then \
 		echo "Production-runtime test container is not running: $(TEST_PROD_CONTAINER)"; \
@@ -2429,6 +2554,8 @@ test-prod-config-refresh:
 		exit 1; \
 	fi; \
 	config_override="$(TEST_PROD_CONFIG_DIR)"; \
+	isolated="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{index .Config.Labels "com.glance.test.editor-isolation"}}')"; \
+	if [ "$$isolated" = "true" ]; then config_override="$$config_override/config"; fi; \
 	config_file="$$config_override/glance.yml"; \
 	if [ ! -d "$$config_override" ] || [ ! -f "$$config_file" ]; then \
 		echo "Production-runtime test config override is unavailable: $$config_override"; \
@@ -2439,13 +2566,40 @@ test-prod-config-refresh:
 		echo "Runtime reference does not have a usable /app/config bind mount."; \
 		exit 1; \
 	fi; \
-	cp -a "$$config_source"/. "$$config_override"/; \
+	config_source="$$(realpath -- "$$config_source")"; \
+	config_override="$$(realpath -- "$$config_override")"; \
+	case "$$config_override/" in \
+		"$$config_source/"*) echo "Test config must be isolated from the production config directory."; exit 1;; \
+	esac; \
+	case "$$config_source/" in \
+		"$$config_override/"*) echo "Test config must be isolated from the production config directory."; exit 1;; \
+	esac; \
+	root_source="$$config_source/glance.yml"; \
+	if [ "$$isolated" = "true" ]; then \
+		private_root="$$(dirname -- "$$config_override")"; \
+		test_config_mount="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{range .Mounts}}{{if eq .Destination "/app/config"}}{{.Source}}{{end}}{{end}}')"; \
+		test_recovery_mount="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{range .Mounts}}{{if eq .Destination "/app/config-editor-recovery"}}{{.Source}}{{end}}{{end}}')"; \
+		if [ "$$test_config_mount" != "$$config_override" ] || [ "$$test_recovery_mount" != "$$private_root/recovery" ]; then \
+			echo "The isolated test mounts do not match the generated directory."; exit 1; \
+		fi; \
+		root_source="$$private_root/baseline.yml"; \
+		umask 077; \
+		exec 9<>"$$private_root/recovery/transaction.lock"; \
+		flock -n 9 || { echo "Configuration is being updated; retry refresh after Apply finishes."; exit 1; }; \
+	else \
+		shopt -s dotglob nullglob; \
+		for entry in "$$config_source"/*; do \
+			if [ "$${entry##*/}" != glance.yml ]; then \
+				cp -a -- "$$entry" "$$config_override"/; \
+			fi; \
+		done; \
+	fi; \
 	overlay_args=(); \
 	if [ -n "$(TEST_PROD_CONFIG_APPEND_FILE)" ]; then \
 		overlay_args+=(--overlay "$(TEST_PROD_CONFIG_APPEND_FILE)"); \
 	fi; \
 	python3 scripts/prepare_test_prod_config.py \
-		--source "$$config_source/glance.yml" \
+		--source "$$root_source" \
 		--destination "$$config_file" \
 		--frontend-diagnostics "$(TEST_FRONTEND_DIAGNOSTICS)" \
 		--https "$(TEST_PROD_HTTPS)" --proxied "$(TEST_PROD_PROXIED)" \
@@ -2453,8 +2607,12 @@ test-prod-config-refresh:
 		"$${overlay_args[@]}"; \
 	echo "Refreshed $$config_file; running test instance will process the filesystem change."
 
-test-prod-start:
+test-prod-start: .glance-test-prod-config-tool
 	@set -euo pipefail; \
+	isolated="$(TEST_PROD_EDITOR_ISOLATION)"; \
+	if [ "$$isolated" != "true" ] && [ "$$isolated" != "false" ]; then \
+		echo "TEST_PROD_EDITOR_ISOLATION must be true or false."; exit 1; \
+	fi; \
 	if [ "$(TEST_FRONTEND_DIAGNOSTICS)" != "false" ] && [ "$(TEST_FRONTEND_DIAGNOSTICS)" != "true" ]; then \
 		echo "TEST_FRONTEND_DIAGNOSTICS must be true or false."; \
 		exit 1; \
@@ -2480,7 +2638,33 @@ test-prod-start:
 		echo "Runtime reference container does not exist: $(TEST_RUNTIME_CONTAINER)"; \
 		exit 1; \
 	fi; \
-	$(MAKE) --no-print-directory test-all-stop >/dev/null; \
+	previous_profile="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{index .Config.Labels "com.glance.test.editor-isolation"}}' 2>/dev/null || true)"; \
+	if [ "$$isolated" = "true" ]; then \
+		if [ "$(TEST_PROD_CONFIG_OVERRIDE)" != "true" ] || [ "$$(id -u)" -eq 0 ]; then \
+			echo "Editor isolation requires a private config override and a non-root operator."; exit 1; \
+		fi; \
+		reference_id="$$(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format '{{.Id}}')"; \
+		current_id="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{.Id}}' 2>/dev/null || true)"; \
+		if [ "$$reference_id" = "$$current_id" ]; then \
+			echo "The isolated test container cannot be the runtime reference."; exit 1; \
+		fi; \
+		private_root="$$(realpath -m -- "$(TEST_PROD_CONFIG_DIR)")"; \
+		mount_sources="$$(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format '{{range .Mounts}}{{println .Source}}{{end}}')"; \
+		while IFS= read -r source; do \
+			[ -n "$$source" ] || continue; \
+			source="$$(realpath -m -- "$$source")"; \
+			if [ "$$source" = "/" ] || [ "$$private_root" = "/" ]; then \
+				echo "Test storage intersects a reference mount."; exit 1; \
+			fi; \
+			case "$$private_root/" in "$$source/"*) echo "Test storage intersects a reference mount."; exit 1;; esac; \
+			case "$$source/" in "$$private_root/"*) echo "Test storage intersects a reference mount."; exit 1;; esac; \
+		done <<< "$$mount_sources"; \
+		$(MAKE) --no-print-directory test-prod-stop >/dev/null; \
+	elif [ "$$previous_profile" = "true" ]; then \
+		echo "Use TEST_PROD_EDITOR_ISOLATION=true to restart this test, or run test-prod-stop first."; exit 1; \
+	else \
+		$(MAKE) --no-print-directory test-all-stop >/dev/null; \
+	fi; \
 	echo "=== BUILD CURRENT SOURCE TEST IMAGE ==="; \
 	docker build --build-arg BUILD_REVISION="$$(git rev-parse HEAD)" -t "$(TEST_PROD_IMAGE)" .; \
 	image_id="$$(docker image inspect "$(TEST_PROD_IMAGE)" --format "{{.Id}}")"; \
@@ -2488,9 +2672,14 @@ test-prod-start:
 	echo; \
 	echo "=== START WITH PRODUCTION RUNTIME ==="; \
 	config_override=""; \
+	generated_dir=""; \
+	test_started=false; \
 	cleanup_config_override() { \
-		if [ -n "$$config_override" ]; then \
-			rm -rf "$$config_override"; \
+		if [ "$$isolated" = "true" ] && [ "$$test_started" = "true" ]; then \
+			docker rm -f "$(TEST_PROD_CONTAINER)" >/dev/null || true; \
+		fi; \
+		if [ -n "$$generated_dir" ]; then \
+			rm -rf -- "$$generated_dir"; \
 		fi; \
 	}; \
 	trap cleanup_config_override EXIT; \
@@ -2500,24 +2689,44 @@ test-prod-start:
 			echo "Runtime reference does not have a usable /app/config bind mount."; \
 			exit 1; \
 		fi; \
-		config_override="$(TEST_PROD_CONFIG_DIR)"; \
-		rm -rf "$$config_override"; \
-		mkdir -p "$$config_override"; \
-		cp -a "$$config_source"/. "$$config_override"/; \
+		generated_dir="$(TEST_PROD_CONFIG_DIR)"; \
+		config_override="$$generated_dir"; \
+		root_source="$$config_source/glance.yml"; \
+		rm -rf -- "$$generated_dir"; \
+		if [ "$$isolated" = "true" ]; then \
+			umask 077; \
+			config_override="$$generated_dir/config"; \
+			mkdir -p -- "$$config_override" "$$generated_dir/recovery"; \
+			chmod 00700 "$$generated_dir" "$$generated_dir/recovery"; \
+			: > "$$generated_dir/recovery/transaction.lock"; \
+			cp -R --preserve=links -- "$$config_source"/. "$$config_override"/; \
+			dotenv_source="$$(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format '{{range .Mounts}}{{if eq .Destination "/app/config/.env"}}{{println .Source}}{{end}}{{end}}')"; \
+			if [ -n "$$dotenv_source" ]; then \
+				rm -f -- "$$config_override/.env"; \
+				install -m 0600 -- "$$dotenv_source" "$$config_override/.env"; \
+			fi; \
+			find "$$config_override" -type f -exec chmod 0600 {} +; \
+			find "$$config_override" -type d -exec chmod 00700 {} +; \
+			install -m 0600 -- "$$root_source" "$$generated_dir/baseline.yml"; \
+			root_source="$$generated_dir/baseline.yml"; \
+		else \
+			mkdir -p "$$config_override"; \
+			cp -a "$$config_source"/. "$$config_override"/; \
+		fi; \
 		config_file="$$config_override/glance.yml"; \
 		overlay_args=(); \
 		if [ -n "$(TEST_PROD_CONFIG_APPEND_FILE)" ]; then \
 			overlay_args+=(--overlay "$(TEST_PROD_CONFIG_APPEND_FILE)"); \
 		fi; \
 		python3 scripts/prepare_test_prod_config.py \
-			--source "$$config_source/glance.yml" \
+			--source "$$root_source" \
 			--destination "$$config_file" \
 			--frontend-diagnostics "$(TEST_FRONTEND_DIAGNOSTICS)" \
 			--https "$(TEST_PROD_HTTPS)" --proxied "$(TEST_PROD_PROXIED)" \
 			--resource-proxy-origins "$${TEST_PROD_RESOURCE_PROXY_ORIGINS:-}" \
 			"$${overlay_args[@]}"; \
 	fi; \
-	declare -a env_args mount_args network_args sysctl_args; \
+	declare -a env_args=() mount_args=() network_args=() sysctl_args=() isolation_args=(); \
 	while IFS= read -r entry; do \
 		[ -n "$$entry" ] || continue; \
 		key="$${entry%%=*}"; \
@@ -2536,6 +2745,15 @@ test-prod-start:
 	done; \
 	while IFS=$$'\t' read -r type source destination rw; do \
 		[ -n "$$destination" ] || continue; \
+		if [ "$$isolated" = "true" ]; then \
+			case "$$type:$$destination" in \
+				bind:/app/assets) \
+					mount_args+=(--mount "type=bind,src=$$source,dst=$$destination,readonly,bind-propagation=rprivate,bind-recursive=readonly");; \
+				bind:/etc/localtime|bind:/etc/timezone) \
+					mount_args+=(--mount "type=bind,src=$$source,dst=$$destination,readonly");; \
+			esac; \
+			continue; \
+		fi; \
 		case "$$type" in \
 			bind) \
 				if [ -n "$$config_override" ] && [ "$$destination" = "/app/config" ]; then \
@@ -2549,6 +2767,12 @@ test-prod-start:
 				;; \
 		esac; \
 	done < <(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format "{{range .Mounts}}{{printf \"%s\\t%s\\t%s\\t%t\\n\" .Type .Source .Destination .RW}}{{end}}"); \
+	if [ "$$isolated" = "true" ]; then \
+		isolation_args+=(--user "$$(id -u):$$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+			--label com.glance.test.editor-isolation=true); \
+		mount_args+=(--mount "type=bind,src=$$(realpath -- "$$config_override"),dst=/app/config" \
+			--mount "type=bind,src=$$(realpath -- "$$generated_dir/recovery"),dst=/app/config-editor-recovery"); \
+	fi; \
 	while IFS= read -r network; do \
 		[ -n "$$network" ] || continue; \
 		network_args+=(--network "$$network"); \
@@ -2562,11 +2786,13 @@ test-prod-start:
 		--hostname "$(TEST_PROD_CONTAINER)" \
 		--restart=no \
 		-p "$(TEST_CONTAINER_PORT):8080" \
+		"$${isolation_args[@]}" \
 		"$${env_args[@]}" \
 		"$${mount_args[@]}" \
 		"$${network_args[@]}" \
 		"$${sysctl_args[@]}" \
 		"$(TEST_PROD_IMAGE)" >/dev/null; \
+	test_started=true; \
 	ready=0; \
 	for attempt in $$(seq 1 20); do \
 		code="$$(curl -sS -o /dev/null -w "%{http_code}" "$(TEST_CONTAINER_URL)/" 2>/dev/null || true)"; \
@@ -2610,12 +2836,14 @@ test-prod-status:
 		exit 1; \
 	fi; \
 	state="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format "{{.State.Status}}")"; \
+	isolated="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{index .Config.Labels "com.glance.test.editor-isolation"}}')"; \
 	image="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format "{{.Config.Image}}")"; \
 	code="$$(curl -sS -o /dev/null -w "%{http_code}" "$(TEST_CONTAINER_URL)/" 2>/dev/null || true)"; \
 	echo "Mode=current source + production runtime"; \
 	echo "Container=$(TEST_PROD_CONTAINER)"; \
 	echo "Image=$$image"; \
 	echo "State=$$state"; \
+	if [ "$$isolated" = "true" ]; then echo "Editor isolation=true"; fi; \
 	echo "URL=$(TEST_CONTAINER_URL)"; \
 	echo "HTTP=$${code:-unavailable}"
 
@@ -2634,7 +2862,17 @@ test-prod-stop:
 	rm -rf "$(TEST_PROD_CONFIG_DIR)"
 
 test-prod-restart:
-	@$(MAKE) --no-print-directory test-prod-start TEST_FRONTEND_DIAGNOSTICS=$(TEST_FRONTEND_DIAGNOSTICS) TEST_PROD_CONFIG_OVERRIDE=$(TEST_PROD_CONFIG_OVERRIDE) TEST_PROD_HTTPS=$(TEST_PROD_HTTPS) TEST_PROD_PROXIED=$(TEST_PROD_PROXIED)
+	@$(MAKE) --no-print-directory test-prod-start TEST_FRONTEND_DIAGNOSTICS=$(TEST_FRONTEND_DIAGNOSTICS) TEST_PROD_CONFIG_OVERRIDE=$(TEST_PROD_CONFIG_OVERRIDE) TEST_PROD_HTTPS=$(TEST_PROD_HTTPS) TEST_PROD_PROXIED=$(TEST_PROD_PROXIED) TEST_PROD_EDITOR_ISOLATION=$(TEST_PROD_EDITOR_ISOLATION)
+
+.PHONY: test-editor-start test-editor-restart test-editor-status test-editor-stop test-editor-acceptance
+test-editor-start test-editor-restart:
+	@$(MAKE) --no-print-directory $(@:test-editor-%=test-prod-%) TEST_PROD_EDITOR_ISOLATION=true TEST_PROD_PROXIED=true
+
+test-editor-status test-editor-stop:
+	@$(MAKE) --no-print-directory $(@:test-editor-%=test-prod-%)
+
+test-editor-acceptance:
+	@node testdata/visual/config-editor-browser.js --production-derived "$(TEST_PROD_CONFIG_DIR)" "$(TEST_PROD_CONTAINER)" "$(TEST_RUNTIME_CONTAINER)" "$(TEST_CONTAINER_URL)"
 
 .PHONY: test-all-stop
 
@@ -2979,15 +3217,42 @@ test-container-restart:
 # Frontend validation and visual QA
 # -----------------------------------------------------------------------------
 
-.PHONY: frontend-audit frontend-unit frontend-check frontend-coverage visual-check visual-screenshots visual-docs visual-docs-promote visual-all
+.PHONY: frontend-audit frontend-unit frontend-check frontend-coverage config-editor-check config-editor-registry-check config-editor-docker-check visual-check visual-screenshots visual-docs visual-docs-promote visual-all
+
+config-editor-check:
+	@bash testdata/visual/run.sh config-editor
+
+config-editor-registry-check:
+	@bash testdata/visual/run.sh config-editor-registry
+
+.PHONY: config-editor-gallery
+config-editor-gallery:
+	@bash testdata/visual/run.sh config-editor-gallery
+
+.PHONY: config-editor-ux-check
+config-editor-ux-check:
+	@bash testdata/visual/run.sh config-editor-ux
+
+.PHONY: config-editor-refinement-check config-editor-final-check
+config-editor-refinement-check:
+	@bash testdata/visual/run.sh config-editor-refinement
+
+config-editor-final-check:
+	@bash testdata/visual/run.sh config-editor-final
+
+config-editor-docker-check:
+	@bash testdata/visual/config-editor-docker.sh
 
 frontend-audit:
 	@echo "=== FRONTEND ARCHITECTURE AUDIT ==="
 	@python3 scripts/audit_frontend.py
 
 frontend-unit:
+	@node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs testdata/visual/config-editor-gallery.test.cjs
 	@echo "=== FRONTEND UNIT TESTS ==="
 	@node --test testdata/visual/search.test.mjs
+	@node --test testdata/visual/release-announcement-state.test.mjs
+	@node --test testdata/visual/project-announcement-state.test.mjs
 	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/reddit-auth.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
 
 frontend-check:

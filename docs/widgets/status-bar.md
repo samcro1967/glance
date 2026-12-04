@@ -28,7 +28,7 @@ Status Bar and footer micro-widgets use the same shared registry. The currently 
 
 Provider-backed types reuse their canonical widget configuration, fetching, caching, refresh, recovery, and error behavior while rendering compactly. Bookmark, Link, and Clock are lightweight local micro sources.
 
-A `custom-api` micro-widget uses a dedicated compact mode. It retains the normal Custom API request, HTTP, caching, refresh, stale-content, recovery, and link behavior, but does not accept `template`, `subrequests`, `options`, `skip-json-validation`, `tables`, or `charts` inside a Status Bar. Its response must instead conform to the locked Status Bar Custom API contract described below.
+A `custom-api` micro-widget uses a dedicated compact mode and requires a primary `url`. It retains the normal Custom API request, HTTP, caching, refresh, stale-content, recovery, and link behavior, but does not accept `template`, `subrequests`, `options`, `skip-json-validation`, `tables`, or `charts` inside a Status Bar. Its response must instead conform to the locked Status Bar Custom API contract described below.
 
 ## Quick start
 

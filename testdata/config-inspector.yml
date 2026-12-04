@@ -1,0 +1,35 @@
+# The password and signing key are public, deterministic browser test values.
+server:
+  host: 127.0.0.1
+  port: 18080
+  config-inspector:
+    enabled: true
+auth:
+  secret-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+  users:
+    inspector-admin:
+      password: inspector-fixture-password
+    inspector-viewer:
+      password: inspector-fixture-password
+  config-inspector:
+    local-users: [inspector-admin]
+  guest:
+    enabled: true
+    dashboards:
+      Default: [home]
+widget-defaults:
+  global:
+    hide-header: false
+  types:
+    clock:
+      hide-header: true
+pages:
+  $include: config-inspector/pages.yml
+dashboards:
+  Default: [home]
+  Workbench: [home, tools]
+footer-micro-widgets:
+  left:
+    - type: clock
+      title: Footer clock
+      position: 1

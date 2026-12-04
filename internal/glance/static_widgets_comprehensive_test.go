@@ -73,7 +73,7 @@ func TestComprehensiveClockWidget(t *testing.T) {
 	}
 	w12 := &clockWidget{HourFormat: "12h"}
 	w12.Timezones = append(w12.Timezones, struct {
-		Timezone string `yaml:"timezone"`
+		Timezone string `yaml:"timezone" editor-semantic:"timezone" editor-required:"true"`
 		Label    string `yaml:"label"`
 	}{Timezone: "UTC", Label: "UTC"})
 	if err := w12.initialize(); err != nil {
@@ -84,7 +84,7 @@ func TestComprehensiveClockWidget(t *testing.T) {
 	}
 	missing := &clockWidget{}
 	missing.Timezones = append(missing.Timezones, struct {
-		Timezone string `yaml:"timezone"`
+		Timezone string `yaml:"timezone" editor-semantic:"timezone" editor-required:"true"`
 		Label    string `yaml:"label"`
 	}{Label: "bad"})
 	if err := missing.initialize(); err == nil {
@@ -92,7 +92,7 @@ func TestComprehensiveClockWidget(t *testing.T) {
 	}
 	invalid := &clockWidget{}
 	invalid.Timezones = append(invalid.Timezones, struct {
-		Timezone string `yaml:"timezone"`
+		Timezone string `yaml:"timezone" editor-semantic:"timezone" editor-required:"true"`
 		Label    string `yaml:"label"`
 	}{Timezone: "Invalid/Nowhere"})
 	if err := invalid.initialize(); err == nil {

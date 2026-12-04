@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en" data-scheme="{{ if .Theme.Light }}light{{ else }}dark{{ end }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="{{ if .Theme.Light }}light{{ else }}dark{{ end }}">
+    <title>{{ if .Editor }}Configuration editor{{ else }}Configuration inspector{{ end }} · Glance</title>
+    <link rel="stylesheet" href="{{ .App.StaticAssetPath "css/bundle.css" }}">
+    <link rel="stylesheet" href="{{ .App.StaticAssetPath "css/config-inspector.css" }}">
+    <style>{{ .Theme.CSS }}</style>
+    <script type="module" src="{{ .App.StaticAssetPath "js/config-inspector.js" }}"></script>
+</head>
+<body>
+    <main class="content-bounds inspector-main" data-config-workspace data-config-inspector="{{ .App.Config.Server.BaseURL }}/api/config-inspector/snapshot"
+        {{ if .Editor }}data-config-editor="{{ .App.Config.Server.BaseURL }}/api/config-inspector/editor"{{ end }}>
+        <header class="widget-content widget-content-frame inspector-header">
+            <div>
+                <a class="color-primary" href="{{ .ReturnURL }}" aria-label="Back to dashboard"><span aria-hidden="true">‹&nbsp;</span><span class="inspector-dashboard-label">Back to dashboard</span><span class="inspector-dashboard-short">Dashboard</span></a>
+                <h1 class="size-h1 color-highlight">{{ if .Editor }}Edit configuration{{ else }}Inspect configuration{{ end }}</h1>
+            </div>
+            <div class="inspector-actions">
+                <span class="inspector-badge" data-inspector-mode>Read only</span>
+                {{ if .Editor }}<span class="inspector-muted inspector-pending-count" data-inspector-pending-count hidden></span>{{ end }}
+                <button type="button" data-inspector-refresh><span aria-hidden="true" class="inspector-refresh-glyph">↻</span>Refresh</button>
+            </div>
+        </header>
+        <p role="status" tabindex="-1" data-inspector-status>Loading configuration snapshot…</p>
+        {{ if .EditorRequiresSecureRequest }}
+        <p role="status">Editing requires the configured HTTPS origin and, when proxied, an explicitly trusted proxy.</p>
+        {{ end }}
+        <noscript>The configuration inspector requires JavaScript.</noscript>
+        <div data-inspector-content hidden>
+            {{ if .Editor }}
+            <p role="status" data-inspector-edit-limits hidden></p>
+            <dialog class="inspector-dialog" aria-labelledby="inspector-review-heading" data-inspector-review>
+                <header class="inspector-dialog-heading">
+                    <h2 id="inspector-review-heading" tabindex="-1">Review changes</h2>
+                    <p class="inspector-muted" data-inspector-review-summary></p>
+                </header>
+                <div class="inspector-dialog-body">
+                    <ul class="inspector-review-list" data-inspector-review-list></ul>
+                    <label class="inspector-impact" data-inspector-review-impact hidden>
+                        <input type="checkbox" data-inspector-review-confirm>
+                        <span data-inspector-review-text></span>
+                    </label>
+                </div>
+                <div class="inspector-actions inspector-dialog-footer">
+                    <button type="button" data-inspector-review-close>Continue editing</button>
+                    <button type="button" data-inspector-review-submit>Apply changes</button>
+                </div>
+            </dialog>
+            <dialog class="inspector-dialog" aria-labelledby="inspector-library-heading" data-inspector-library>
+                <div class="inspector-library-header">
+                    <h2 id="inspector-library-heading" data-inspector-library-heading>Widget library</h2>
+                    <p class="inspector-muted" data-inspector-library-context hidden></p>
+                    <h3 class="inspector-form-title" data-inspector-library-form-heading tabindex="-1" hidden></h3>
+                    <label for="inspector-widget-search" data-inspector-library-search-label>Search widgets</label>
+                    <input id="inspector-widget-search" type="search" autocomplete="off" data-inspector-library-search autofocus>
+                    <label for="inspector-widget-category" data-inspector-library-category-label hidden>Category</label>
+                    <select id="inspector-widget-category" data-inspector-library-category hidden></select>
+                </div>
+                <div class="inspector-library-list" data-inspector-library-list></div>
+                <div class="inspector-actions inspector-dialog-footer">
+                    <button type="button" data-inspector-library-back hidden>Back to types</button>
+                    <button type="button" data-inspector-library-close>Cancel</button>
+                    <button type="submit" form="inspector-create-form" data-inspector-library-submit hidden>Stage creation</button>
+                </div>
+            </dialog>
+            <dialog class="inspector-dialog" aria-labelledby="inspector-include-heading" data-inspector-include-dialog>
+                <header class="inspector-dialog-heading">
+                    <h2 id="inspector-include-heading" data-inspector-include-heading></h2>
+                    <p id="inspector-include-help" class="inspector-muted" data-inspector-include-help></p>
+                </header>
+                <form class="inspector-include-form" data-inspector-include-form>
+                    <div class="inspector-dialog-body">
+                        <label for="inspector-include-name">Include filename</label>
+                        <input id="inspector-include-name" data-inspector-include-name aria-describedby="inspector-include-help"
+                            placeholder="example.yml" maxlength="85" autocomplete="off" spellcheck="false" required autofocus>
+                    </div>
+                    <div class="inspector-actions inspector-dialog-footer">
+                        <button type="button" data-inspector-include-cancel>Cancel</button>
+                        <button type="submit" data-inspector-include-submit>Stage file change</button>
+                    </div>
+                </form>
+            </dialog>
+            <div id="inspector-item-actions" class="inspector-context-panel" popover="auto" role="group"
+                aria-labelledby="inspector-item-actions-title" data-inspector-item-actions>
+                <h2 id="inspector-item-actions-title" data-inspector-item-actions-title></h2>
+                <div class="inspector-context-actions" data-inspector-item-actions-body></div>
+            </div>
+            <dialog class="inspector-dialog" aria-labelledby="inspector-discard-title" data-inspector-discard-dialog>
+                <header class="inspector-dialog-heading"><h2 id="inspector-discard-title">Discard draft?</h2></header>
+                <p class="inspector-dialog-body">This clears the pending changes and draft history. The accepted configuration stays in place.</p>
+                <div class="inspector-actions inspector-dialog-footer">
+                    <button type="button" data-inspector-discard-cancel autofocus>Keep editing</button>
+                    <button type="button" data-inspector-discard-confirm class="inspector-destructive">Discard draft</button>
+                </div>
+            </dialog>
+            {{ end }}
+            <nav class="inspector-controls" aria-label="Configuration navigation">
+                <div class="inspector-control" data-inspector-dashboard-control>
+                    <label for="inspector-dashboard">Configuration</label>
+                    <div class="inspector-picker">
+                        <select id="inspector-dashboard" data-inspector-dashboard></select>
+                    </div>
+                </div>
+                <div class="inspector-control" data-inspector-page-control>
+                    <label for="inspector-page">Page</label>
+                    <div class="inspector-picker">
+                        <select id="inspector-page" data-inspector-page></select>
+                    </div>
+                </div>
+                <div class="inspector-control inspector-sizing">
+                    <label for="inspector-sizing">Panel widths</label>
+                    <select id="inspector-sizing" data-inspector-sizing>
+                        <option value="balanced">Balanced</option>
+                        <option value="structure">Wider structure</option>
+                        <option value="layout">Wider layout</option>
+                        <option value="properties">Wider settings</option>
+                    </select>
+                </div>
+                <div class="inspector-side-toggles" role="group" aria-label="Visible panels">
+                    <button type="button" data-inspector-side="structure" aria-label="Structure pane" aria-controls="inspector-structure-panel" aria-pressed="true">Structure</button>
+                    <button type="button" data-inspector-side="layout" aria-label="Layout pane" aria-controls="inspector-layout-panel" aria-pressed="true">Layout</button>
+                    <button type="button" data-inspector-side="properties" aria-label="Settings pane" aria-controls="inspector-properties-panel" aria-pressed="true">Settings</button>
+                </div>
+            </nav>
+            <div class="inspector-panel-switch" role="group" aria-label="Inspector panels">
+                <button type="button" aria-controls="inspector-structure-panel" aria-pressed="true" data-panel-target="structure">Structure</button>
+                <button type="button" aria-controls="inspector-layout-panel" aria-pressed="false" data-panel-target="layout">Layout</button>
+                <button type="button" aria-controls="inspector-properties-panel" aria-pressed="false" data-panel-target="properties">Settings</button>
+            </div>
+            <div class="inspector-workspace" data-inspector-workspace data-panel="structure">
+                <nav id="inspector-structure-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="structure" aria-labelledby="inspector-structure-title">
+                    <h2 class="inspector-panel-title" id="inspector-structure-title">Structure</h2>
+                    <div class="inspector-tree-search">
+                        <label class="visually-hidden" for="inspector-tree-search">Find in configuration tree</label>
+                        <input id="inspector-tree-search" type="search" placeholder="Find in configuration tree" data-inspector-tree-search>
+                    </div>
+                    <div class="inspector-structure-tools" role="group" aria-label="Tree controls">
+                        <button type="button" data-inspector-expand-tree aria-label="Expand all">Expand all</button>
+                        <button type="button" data-inspector-collapse-tree aria-label="Collapse all">Collapse all</button>
+                    </div>
+                    <div class="inspector-panel-body" data-inspector-outline></div>
+                </nav>
+                <div class="inspector-divider" role="separator" aria-label="Resize Structure" aria-controls="inspector-structure-panel" aria-orientation="vertical" aria-valuemin="192" aria-valuemax="440" aria-valuenow="230" tabindex="0" data-inspector-divider="structure"></div>
+                <section id="inspector-layout-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="layout" aria-labelledby="inspector-layout-title">
+                    <h2 class="inspector-panel-title" id="inspector-layout-title" tabindex="-1">Layout</h2>
+                    <div class="inspector-layout-tools" data-inspector-layout-tools hidden></div>
+                    <div class="inspector-panel-body" data-inspector-layout></div>
+                </section>
+                <div class="inspector-divider" role="separator" aria-label="Resize settings" aria-controls="inspector-properties-panel" aria-orientation="vertical" aria-valuemin="250" aria-valuemax="640" aria-valuenow="280" tabindex="0" data-inspector-divider="properties"></div>
+                <section id="inspector-properties-panel" class="widget-content widget-content-frame inspector-panel" data-panel-name="properties" aria-labelledby="inspector-properties-title">
+                    <h2 class="inspector-panel-title" id="inspector-properties-title">Settings</h2>
+                    <div class="inspector-panel-body">
+                        <p class="inspector-selection-context" data-inspector-selection-context hidden></p>
+                        <h3 id="inspector-selection" class="size-h2 color-highlight" tabindex="-1">Selection</h3>
+                        <div class="inspector-property-search">
+                            <label class="visually-hidden" for="inspector-property-search">Find properties</label>
+                            <input id="inspector-property-search" type="search" placeholder="Find properties" data-inspector-property-search>
+                        </div>
+                        <p class="inspector-muted" data-inspector-property-search-empty hidden>No matching properties.</p>
+                        <div data-inspector-properties></div>
+                    </div>
+                </section>
+            </div>
+            {{ if .Editor }}
+            <div class="inspector-edit-bar" data-inspector-edit-bar hidden>
+                <p role="status" tabindex="-1" data-inspector-edit-status></p>
+                <div class="inspector-actions">
+                    <button type="button" data-inspector-undo>Undo</button>
+                    <button type="button" data-inspector-redo>Redo</button>
+                    <button type="button" data-inspector-discard>Discard</button>
+                    <button type="button" data-inspector-apply>Review &amp; apply</button>
+                    <button type="button" data-inspector-retry-controls hidden>Retry editing</button>
+                    <button type="button" data-inspector-check hidden>Check apply status</button>
+                </div>
+            </div>
+            {{ end }}
+        </div>
+    </main>
+</body>
+</html>

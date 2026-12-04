@@ -4,6 +4,8 @@ project_name: samcro1967/glance
 
 release:
   prerelease: false
+  use_existing_draft: true
+  mode: keep-existing
 
 checksum:
   disable: true

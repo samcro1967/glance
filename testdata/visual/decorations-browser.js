@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const { createRuntimeSelector } = require('./decoration-runtime');
 
+const fixtureArtwork = /^https:\/\/cdn\.jsdelivr\.net\/gh\/jdecked\/twemoji@[0-9.]+\/assets\/svg\/(1f383|1f47b|1f341|1f342)\.svg$/;
+
 // Run real configuration through the maintained source runtime. Browser clock
 // control tests date transitions without test-only switches in production code.
 async function runDecorationChecks(browser, baseURL) {
@@ -13,6 +15,12 @@ async function runDecorationChecks(browser, baseURL) {
       viewport: mobile ? { width:430, height:900 } : { width:1600, height:1000 },
       isMobile: mobile, hasTouch: mobile, timezoneId: 'UTC', reducedMotion: 'reduce',
     });
+    // Exercise the footer's requests and image decoding even without CDN access.
+    // The page-level failure route below still takes precedence.
+    await context.route(fixtureArtwork, route => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#ff7518"/></svg>',
+    }));
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -98,10 +106,19 @@ async function runDecorationChecks(browser, baseURL) {
       assert.equal(await page.locator('.decoration-bulb').count(),0);
       assert.equal(await page.locator(".decoration-wire").count(), 0);
       assert.equal(await page.locator('[data-decoration-footer]:not([hidden])').count(),0);
-      await page.route('**/assets/svg/*.svg', route => route.abort());
+      // Request the artwork from a fresh document. Reusing the earlier
+      // Halloween elements can reuse decoded images and bypass the failure.
+      const rejectedArtwork = new Set();
+      await page.route(fixtureArtwork, route => {
+        rejectedArtwork.add(route.request().url());
+        return route.abort();
+      });
       await page.clock.setSystemTime(new Date('2026-10-15T12:00:00Z'));
-      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.clock.resume();
+      await page.goto(`${baseURL}/screenshots/docs-overview`);
+      await page.locator('.decoration-edge').first().waitFor();
       await page.waitForFunction(() => [...document.querySelectorAll('[data-decoration-footer]')].every(el => el.hidden));
+      assert.equal(rejectedArtwork.size, 2);
       assert.equal(await page.locator('.decoration-edge').count(),4);
       assert.deepEqual(errors,[]);
       console.log(`PASS decorations ${mobile ? 'mobile' : 'desktop'} assets, layout, reduced motion, midnight and schedule gap`);

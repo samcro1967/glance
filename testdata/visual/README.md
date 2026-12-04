@@ -18,6 +18,34 @@ The visual QA configuration mirrors the eight widget categories in `docs/widgets
 
 `make visual-check` validates structural contracts without opening a browser.
 
+`bash testdata/visual/run.sh config-inspector` checks the native inspector with
+the Makefile-managed runtime and a separate synthetic fixture. Set
+`GLANCE_INSPECTOR_SCREENSHOTS` to a directory outside the repository to capture
+the desktop dark and narrow light views.
+
+`make config-editor-check` exercises the desktop and mobile editor with
+synthetic credentials and a loopback HTTPS reverse proxy. The editable fixture
+is copied onto the repository filesystem so the test can qualify the local
+write profile. The runner uses ports 18080 and 18443 and removes the copy and
+recovery records when it finishes.
+
+`make config-editor-registry-check` runs the generated creation audit through
+Chromium on the same disposable runtime. It creates, activates, and removes
+each applicable widget and micro-widget and compares all fixture source bytes
+after removal. For operator-managed settings it verifies that an ordinary
+writer sees the disabled creation form and that the separate profile writer
+can create and remove the same widget from a local fixture profile. The runner
+prints each case outcome as JSON. Its assertions cover configuration activation
+and source restoration. Provider response content is outside this check.
+
+`make config-editor-docker-check GLANCE_EDITOR_CADDY_IMAGE=<local-image-id>`
+repeats the browser checks with the selected Caddy image and a disposable
+Glance image on a dedicated Docker network. It tests a writable directory bind
+as the invoking non-root UID/GID, a read-only directory bind, and an individual
+file bind. It uses the loopback HTTPS port 18443 and a temporary fixture,
+certificates, and recovery directory. The tests use synthetic configuration
+and leave the running Caddy and Glance containers alone.
+
 `make visual-screenshots` captures all canonical QA pages into `testdata/visual/screenshots/`. These files are intentionally ignored by Git. Use `VISUAL_DASHBOARD=<name>` or `VISUAL_PAGE=<slug>` to refresh only one dashboard or canonical page without deleting unrelated captures, for example `make visual-screenshots DASHBOARD=themes` or `make visual-screenshots PAGE=theme-components`.
 
 `make visual-docs` stages every managed browser documentation capture by default. Use `VISUAL_DASHBOARD=<name>` or `VISUAL_PAGE=<slug>` for a targeted refresh. The staging pre-check permits newly registered browser-managed images to be absent from `docs/images` so they can be captured and reviewed before promotion; static-managed images, manifest ownership, Markdown references, and unmanaged files remain strict.
@@ -140,3 +168,69 @@ configuration or external provider is used.
 The widget loading check also holds the calculator module pending while asserting
 that the page is visible, group tabs and the converter work, and live results arrive.
 One case rejects that module to verify failure isolation.
+
+## Configuration editor review gallery
+
+`make config-editor-check` is the fast editor browser gate. It runs the
+deterministic fixture on desktop and mobile and checks the existing writable
+and read-only workflows. Keep those assertions in that target. Use
+`make config-editor-gallery` for a larger review run. It uses the same
+runner, applies the same workflow assertions and adds a registry-derived
+fixture, viewport captures, and machine-readable evidence. Run these targets
+sequentially because they own the same local fixture port.
+
+The gallery target requires Go, Node, Playwright, and the Chromium binary used
+by the existing browser suite. Set `GLANCE_VISUAL_CHROME` if necessary. Set
+`GLANCE_EDITOR_GALLERY` to choose a new output directory. By default output
+lands in the ignored `testdata/visual/screenshots/editor-review` directory.
+The runner refuses to overwrite a previous gallery. Open its `index.html`
+locally. The gallery can be split by the named section directories, with a
+copy of the manifest to identify files in each section. Keep generated
+reports, source exports, and screenshots out of commits.
+
+- `properties.json` classifies the declared YAML schema. A supported property
+  may still lack a writable source in a particular snapshot.
+- `creation.json` compares every registered type and destination in the backend
+  audit. A candidate is validated and restored in a temporary source tree.
+  Required protected inputs are reported explicitly. Provider availability
+  is outside this offline configuration contract.
+- `manifest.json` records the source revision, fixture, viewport, theme,
+  selection, screenshot files, expected captures, missing states, and
+  intentional exclusions. Registry representatives use the same typed fields
+  as the candidate audit. A fixture that accepted a widget but cannot render
+  its editor fails the registry coverage check.
+- The gallery verifies required captures and checks screenshot file paths,
+  uniqueness, PNG image headers, and viewport dimensions. Long settings
+  have sequential viewport images, including independently scrolling panels.
+- Review the desktop dark captures across the navigation and registration
+  catalogs, the narrow and tablet layouts, and the mobile light preset.
+  The per-capture DOM checks flag horizontal overflow, small controls and
+  unresolved ARIA references as evidence for review. They are narrower than
+  Lighthouse and do not certify WCAG conformance. Use the default synthetic
+  target with `make lighthouse LIGHTHOUSE_REPORT=/tmp/glance-lighthouse-review.json`
+  to retain the full audit and report affected element selectors. The path must
+  be unused. Remove the report after reviewing it.
+
+For focused backend investigation, use `make config-editor-coverage
+COVERAGE_FILE=/tmp/glance-properties.json` and the existing focused test
+target with `TestConfigInspectorFixtureSemantics`,
+`TestConfigEditorRegistryCreationAudit`, or a relevant config edit test.
+The gallery covers configured widget defaults and the creation forms for
+eligible unconfigured types. Page theme scenarios check the rendered dashboard
+after Apply and exact restoration after removal.
+
+New registered widget types enter the inventory and fixture generator
+automatically. Extend the representative required-input builder only
+when a canonical validator accepts a different documented alternative.
+Add named gallery states to the scenario inventory when adding a workflow
+capture. Add independent runtime or YAML assertions for new editing semantics.
+
+Use `make test-editor-start` and `make test-editor-acceptance` to exercise
+production-derived structure on the host with its isolated configuration
+copy. Use the configured HTTPS test endpoint and keep credentials in the
+existing local environment. If a review outside the host needs a realistic
+profile, build a sanitized copy of the YAML and include tree with synthetic
+credentials, endpoints, templates, and local assets. Preserve directory
+layout, include relationships and ordering. Review every file before
+exporting the sanitized copy. Use a dedicated test configuration and
+runtime. The deterministic gallery does not read production-derived inputs.

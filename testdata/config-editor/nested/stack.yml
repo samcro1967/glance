@@ -1,0 +1,4 @@
+- type: stack
+  title: Daily clocks
+  widgets:
+    $include: clock.yml

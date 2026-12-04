@@ -11,6 +11,7 @@
         createdAt: {{ .App.CreatedAt.Unix }},
         frontendDiagnostics: {{ .App.Config.Server.FrontendDiagnostics }},
         personalStateEnabled: {{ .App.Config.Server.PersonalState.Enabled }},
+        releaseAnnouncementServerState: {{ .Request.ReleaseAnnouncementServerState }},
         dashboard: "{{ .DashboardPath }}",
         searchHistoryScope: "{{ .Request.SearchHistoryScope }}",
     };

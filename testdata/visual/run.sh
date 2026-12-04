@@ -7,6 +7,16 @@ MODE="${1:-qa}"
 shift || true
 
 case "$MODE" in
+    config-editor|config-editor-gallery|config-editor-registry|config-editor-ux|config-editor-refinement|config-editor-final)
+        RUNNER="testdata/visual/config-editor-browser.js"
+        RUNNER_ARGS=()
+        ACTIVITY="Configuration editor browser check"
+        ;;
+    config-inspector|config-inspector-scale)
+        RUNNER="testdata/visual/config-inspector-browser.js"
+        RUNNER_ARGS=()
+        ACTIVITY="Configuration inspector browser check"
+        ;;
     widget-loading)
         RUNNER="testdata/visual/widget-loading-browser.js"
         RUNNER_ARGS=()
@@ -44,11 +54,12 @@ case "$MODE" in
         ;;
     *)
         echo "ERROR: unknown visual runner mode: $MODE" >&2
-        echo "Expected: frontend, frontend-coverage, guest, qa, docs, or all" >&2
+        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-gallery, config-editor-registry, config-editor-ux, config-editor-refinement, config-editor-final, qa, docs, or all" >&2
         exit 2
         ;;
 esac
 
+fixture_dir=""
 cleanup() {
     rc=$?
     trap - EXIT INT TERM
@@ -67,6 +78,9 @@ cleanup() {
     # This runner owns the temporary deterministic Glance instance and fixture
     # API it starts. Always clean them up before returning, on success or failure.
     make test-instance-stop >/dev/null 2>&1 || true
+    if [ -n "$fixture_dir" ]; then
+        rm -rf -- "$fixture_dir"
+    fi
 
     exit "$rc"
 }
@@ -74,6 +88,15 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 cd "$ROOT"
+
+if [ "$MODE" = "config-editor-gallery" ]; then
+    export GLANCE_EDITOR_GALLERY="${GLANCE_EDITOR_GALLERY:-testdata/visual/screenshots/editor-review}"
+    export GLANCE_EDITOR_REVISION="${GLANCE_EDITOR_REVISION:-$(git rev-parse HEAD)}"
+    mkdir -p -- "$(dirname -- "$GLANCE_EDITOR_GALLERY")"
+    mkdir -- "$GLANCE_EDITOR_GALLERY"
+    export GLANCE_EDITOR_SCREENSHOTS="$GLANCE_EDITOR_GALLERY"
+    make config-editor-coverage COVERAGE_FILE="$GLANCE_EDITOR_GALLERY/properties.json"
+fi
 
 echo "=== PREPARE TEST INSTANCE ==="
 make test-instance-stop >/dev/null 2>&1 || true
@@ -84,6 +107,62 @@ if [ "$MODE" = "guest" ]; then
     make test-instance-start TEST_CONFIG=testdata/guest-access.yml
 elif [ "$MODE" = "widget-loading" ]; then
     make test-instance-start TEST_CONFIG=testdata/widget-loading.yml
+elif [ "$MODE" = "config-inspector" ]; then
+    make test-instance-start TEST_CONFIG=testdata/config-inspector.yml
+elif [[ "$MODE" == config-editor* ]]; then
+    fixture_dir="$(mktemp -d "$ROOT/.glance-editor-browser.XXXXXX")"
+    # shellcheck source=testdata/visual/config-editor-fixture.sh
+    source testdata/visual/config-editor-fixture.sh
+    prepare_config_editor_fixture "$fixture_dir"
+    RUNNER_ARGS=("$fixture_dir")
+    if [ "$MODE" = "config-editor-gallery" ] || [ "$MODE" = "config-editor-registry" ]; then
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_ARR=visual-fixture-arr-token
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_MEDIA=visual-fixture-media-token
+        export GLANCE_EDITOR_PROVIDER_FIXTURE_SEERR=visual-fixture-seerr-token
+    fi
+    if [ "$MODE" = "config-editor-gallery" ]; then
+        GLANCE_EDITOR_CREATION_AUDIT_PATH="$(realpath -- "$GLANCE_EDITOR_GALLERY")/creation.json" \
+            GLANCE_EDITOR_REGISTRY_FIXTURE="$fixture_dir/config/gallery-registry.yml" \
+            GLANCE_EDITOR_PROVIDER_FIXTURE_DIR="$fixture_dir" \
+            make test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditor(RegistryCreation|ProviderProfileRegistry)Audit$'
+        cp -- "$GLANCE_EDITOR_GALLERY/creation.json" "$fixture_dir/creation.json"
+        node testdata/visual/config-editor-registry.js "$fixture_dir" --gallery
+        sed -i '/^dashboards:$/i\  $include: gallery-registry.yml' "$fixture_dir/config/glance.yml"
+        {
+            printf '  Registry:\n'
+            sed -n 's/^- name: //p' "$fixture_dir/config/gallery-registry.yml" |
+                tr 'A-Z ' 'a-z-' | sed 's/^/    - /'
+        } >> "$fixture_dir/config/glance.yml"
+    elif [ "$MODE" = "config-editor-registry" ]; then
+        GLANCE_EDITOR_CREATION_AUDIT_PATH="$fixture_dir/creation.json" \
+            GLANCE_EDITOR_PROVIDER_FIXTURE_DIR="$fixture_dir" \
+            make test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditor(RegistryCreation|ProviderProfileRegistry)Audit$'
+        node testdata/visual/config-editor-registry.js "$fixture_dir"
+        RUNNER_ARGS+=(--registry)
+    elif [ "$MODE" = "config-editor-ux" ] || [ "$MODE" = "config-editor-refinement" ] || [ "$MODE" = "config-editor-final" ]; then
+        cp -- testdata/config-editor-hearth.yml "$fixture_dir/config/hearth.yml"
+        printf '%s\n' '- type: clock' '  title: Shared clock fixture' > "$fixture_dir/config/hearth-shared.yml"
+        chmod 0600 "$fixture_dir/config/hearth.yml" "$fixture_dir/config/hearth-shared.yml"
+        sed -i '/^dashboards:$/i\  $include: hearth.yml' "$fixture_dir/config/glance.yml"
+        sed -i '/^  Default:$/a\    - hearth-review' "$fixture_dir/config/glance.yml"
+        if [ "$MODE" = "config-editor-refinement" ]; then
+            node testdata/visual/config-editor-refinement.js "$fixture_dir"
+            RUNNER_ARGS+=(--refinement)
+        elif [ "$MODE" = "config-editor-final" ]; then
+            node testdata/visual/config-editor-final.js "$fixture_dir"
+            RUNNER_ARGS+=(--final)
+        else
+            RUNNER_ARGS+=(--ux)
+        fi
+    fi
+    export GLANCE_EDITOR_BROWSER_RECOVERY="$fixture_dir/recovery"
+    make test-instance-start TEST_CONFIG="$fixture_dir/config/glance.yml"
+elif [ "$MODE" = "config-inspector-scale" ]; then
+    fixture_dir="$(mktemp -d /tmp/glance-inspector-scale.XXXXXX)"
+    GLANCE_INSPECTOR_SCALE_FIXTURE="$fixture_dir" make test-focused \
+        TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigInspectorScale$'
+    make test-instance-start TEST_CONFIG="$fixture_dir/glance.yml"
+    RUNNER_ARGS=(--scale)
 else
     make test-instance-start
 fi

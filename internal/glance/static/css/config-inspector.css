@@ -1,0 +1,2648 @@
+.inspector-main {
+    padding-block: var(--widget-gap);
+    overflow-wrap: anywhere;
+}
+
+.inspector-main [hidden] {
+    display: none;
+}
+
+.inspector-header, .inspector-actions, .inspector-controls, .inspector-panel-switch {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.inspector-header {
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+
+.inspector-header h1 {
+    margin-block-start: 0.25rem;
+    font-weight: 650;
+}
+
+.inspector-badge, .inspector-muted, .inspector-main small {
+    color: var(--color-text-base);
+}
+
+.inspector-badge {
+    padding: 0.24rem 0.65rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+}
+
+.inspector-main [role="status"] {
+    margin-block: 0.75rem;
+    color: var(--color-text-highlight);
+}
+
+.inspector-main [role="status"]:empty {
+    display: none;
+}
+
+.inspector-main [data-inspector-apply]:not(:disabled) {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    font-weight: 600;
+}
+
+.inspector-main [data-inspector-apply]:not(:disabled):hover {
+    background: var(--color-widget-background-highlight);
+}
+
+.inspector-controls {
+    margin-block-end: var(--widget-gap);
+    flex-wrap: wrap;
+}
+
+.inspector-edit-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-block-end: var(--widget-gap);
+}
+
+.inspector-edit-bar .inspector-actions {
+    flex-wrap: wrap;
+    margin-inline-start: auto;
+}
+
+.inspector-header .inspector-actions {
+    flex-wrap: wrap;
+}
+
+.inspector-edit-field {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.inspector-include-field {
+    display: grid;
+}
+
+.inspector-settings-group select {
+    inline-size: 100%;
+}
+
+.inspector-settings-group + .inspector-settings-group {
+    margin-block-start: 1rem;
+}
+
+.inspector-settings-group h4 {
+    font-weight: 600;
+    color: var(--color-text-highlight);
+}
+
+.inspector-settings-group dd {
+    min-inline-size: 0;
+}
+
+.inspector-settings-group [data-setting-kind="boolean"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    align-items: baseline;
+    column-gap: 0.75rem;
+}
+
+.inspector-impact {
+    padding-block: 0.45rem;
+    color: var(--color-primary);
+}
+
+.inspector-dialog {
+    position: fixed;
+    inset: 0;
+    inline-size: min(44rem, calc(100vw - 2rem));
+    max-block-size: calc(100dvh - 2rem);
+    margin: auto;
+    padding: clamp(1rem, 3vw, 2rem);
+    overflow: auto;
+    color: var(--color-text-highlight);
+    background: var(--color-widget-background, Canvas);
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    box-shadow: 0 0.75rem 3rem rgb(0 0 0 / 35%);
+}
+
+.inspector-dialog::backdrop {
+    background: rgb(0 0 0 / 55%);
+}
+
+.inspector-dialog > * + * {
+    margin-block-start: 0.7rem;
+}
+
+.inspector-dialog h2 {
+    font-weight: 650;
+    font-size: var(--font-size-h2, 1.25em);
+}
+
+.inspector-dialog .inspector-actions {
+    flex-wrap: wrap;
+    justify-content: end;
+}
+
+.inspector-dialog label.inspector-impact:not([hidden]) {
+    display: flex;
+    align-items: start;
+    gap: 0.65rem;
+    padding: 0.65rem;
+    border: 1px solid currentColor;
+    border-radius: var(--border-radius);
+}
+
+.inspector-dialog [data-inspector-review-submit]:not(:disabled) {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    font-weight: 650;
+}
+
+.inspector-dialog :is(input[type="search"], [data-inspector-library-list]) {
+    inline-size: 100%;
+}
+
+.inspector-review-list, .inspector-library-list {
+    display: grid;
+    gap: 0.45rem;
+    list-style: none;
+}
+
+.inspector-library-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+
+.inspector-creation-form {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 0.75rem;
+}
+
+.inspector-creation-form label {
+    display: grid;
+    gap: 0.3rem;
+    min-inline-size: 0;
+    margin-block: 0.5rem;
+}
+
+.inspector-creation-form label :is(input:not([type="checkbox"]), select) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0.4rem 0.55rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    background: var(--color-background);
+}
+
+.inspector-creation-form label:has(> input[type="checkbox"]) {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+}
+
+.inspector-creation-option {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 0.6rem;
+}
+
+.inspector-creation-form .inspector-creation-override {
+    min-block-size: 2.5em;
+}
+
+.inspector-creation-form .inspector-creation-override input {
+    margin-inline-end: 0.1rem;
+}
+
+.inspector-creation-group {
+    min-inline-size: 0;
+    padding: 0.6rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: 0.35rem;
+    margin-block: 0.5rem;
+}
+
+.inspector-creation-contents {
+    min-inline-size: 0;
+    border: 0;
+    padding: 0;
+}
+
+.inspector-creation-contents:disabled {
+    opacity: 0.6;
+}
+
+.inspector-review-list li {
+    display: grid;
+    gap: 0.2rem;
+    padding-block: 0.4rem;
+    border-block-end: 1px solid var(--color-widget-content-border);
+}
+
+.inspector-edit-field input,
+.inspector-edit-field textarea {
+    accent-color: var(--color-primary);
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.inspector-edit-field input:not([type="checkbox"]),
+.inspector-edit-field textarea,
+.inspector-creation-form textarea {
+    inline-size: 100%;
+    padding: 0.45rem 0.65rem;
+    font: inherit;
+    color: var(--color-text-highlight);
+    background: var(--color-widget-background);
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+}
+
+.inspector-edit-field textarea {
+    resize: vertical;
+}
+
+.inspector-edit-property {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.inspector-edit-property > * {
+    max-inline-size: 100%;
+}
+
+.inspector-selection-actions {
+    margin-block: 0.55rem 0.85rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-control select {
+    inline-size: 100%;
+}
+
+.inspector-main button:disabled {
+    opacity: 0.65;
+    cursor: default;
+}
+
+.inspector-control, .inspector-schema-control {
+    display: grid;
+    gap: 0.25rem;
+    min-inline-size: 0;
+    font-size: 0.9em;
+    color: var(--color-text-highlight);
+}
+
+.inspector-control:not(.inspector-sizing) {
+    flex: 0 1 24rem;
+}
+
+.inspector-sizing {
+    margin-inline-start: auto;
+}
+
+.inspector-main :is(button, select) {
+    padding: 0.45rem 0.65rem;
+    font: inherit;
+    color: var(--theme-control-text-color, var(--color-text-highlight));
+    background: var(--theme-control-background-color, var(--color-widget-background));
+    border: 1px solid var(--theme-control-border-color, var(--color-widget-content-border));
+    border-radius: var(--theme-control-radius, var(--border-radius));
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.inspector-main :is(button, summary, [role="treeitem"]) {
+    cursor: pointer;
+}
+
+.inspector-main :is(button, select, [role="treeitem"]):focus-visible {
+    outline-offset: -2px;
+}
+
+.inspector-workspace {
+    --structure-width: minmax(13rem, 1fr);
+    --layout-width: minmax(17rem, 1.8fr);
+    --properties-width: minmax(14rem, 1.05fr);
+    display: grid;
+    grid-template-columns: var(--structure-width) var(--layout-width) var(--properties-width);
+    gap: var(--widget-gap);
+    align-items: stretch;
+}
+
+.inspector-workspace[data-sizing="structure"] { --structure-width: minmax(13rem, 1.5fr); }
+.inspector-workspace[data-sizing="layout"] { --layout-width: minmax(17rem, 2.5fr); }
+.inspector-workspace[data-sizing="properties"] { --properties-width: minmax(14rem, 1.6fr); }
+
+.inspector-panel-switch {
+    display: none;
+}
+
+.inspector-panel {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+}
+
+.inspector-main .inspector-panel.widget-content {
+    padding: 0;
+}
+
+.inspector-panel-title {
+    padding: 0.65rem 0.85rem;
+    border-block-end: 1px solid var(--color-widget-content-border);
+    color: var(--color-text-highlight);
+    font-weight: 600;
+}
+
+.inspector-panel-body {
+    padding: 0.7rem;
+    min-block-size: 0;
+    min-inline-size: 0;
+}
+
+.inspector-tree-row {
+    min-inline-size: 0;
+}
+
+.inspector-tree-line {
+    display: grid;
+    grid-template-columns: 24px 1rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0 0.5rem;
+    margin-inline-start: calc(min(var(--tree-level), 6) * 0.62rem);
+    padding: 0.32rem 0.35rem;
+    border-radius: var(--border-radius);
+}
+
+.inspector-tree-row:focus-visible {
+    outline: none;
+}
+
+.inspector-tree-row:focus-visible > .inspector-tree-line {
+    outline: 2px solid var(--theme-control-focus-color, var(--color-primary));
+    outline-offset: -2px;
+}
+
+.inspector-tree-row[aria-selected="true"] > .inspector-tree-line,
+.inspector-main button[aria-pressed="true"] {
+    background: var(--color-widget-background-highlight);
+    color: var(--color-primary);
+    box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.inspector-tree-row:hover > .inspector-tree-line,
+.inspector-card:hover {
+    background: var(--color-widget-background-highlight);
+}
+
+.inspector-tree-type {
+    grid-column: 3;
+}
+
+.inspector-icon, .inspector-tree-toggle {
+    color: var(--color-text-subdue);
+    text-align: center;
+}
+
+.inspector-tree-heading {
+    margin-block: 0.8rem 0.25rem;
+    padding-block-start: 0.65rem;
+    border-block-start: 1px solid var(--color-widget-content-border);
+    color: var(--color-text-highlight);
+    font-weight: 600;
+}
+
+.inspector-page-map, .inspector-footer-map, .inspector-cards {
+    display: grid;
+    gap: 0.55rem;
+    min-inline-size: 0;
+}
+
+.inspector-columns {
+    display: flex;
+    gap: 0.55rem;
+    align-items: start;
+}
+
+.inspector-columns > * { flex: 1 1 0; }
+.inspector-columns > [data-width="small"] { flex-grow: 1; }
+.inspector-columns > [data-width="medium"] { flex-grow: 1.65; }
+.inspector-columns > [data-width="full"] { flex-grow: 3.3; }
+
+.inspector-region {
+    min-inline-size: 0;
+    padding: 0.4rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+}
+
+.inspector-region > .inspector-card {
+    margin-block-end: 0.4rem;
+}
+
+.inspector-card-block {
+    min-inline-size: 0;
+}
+
+.inspector-main .inspector-card {
+    display: flex;
+    align-items: start;
+    gap: 0.4rem;
+    inline-size: 100%;
+    text-align: start;
+}
+
+.inspector-card > span:last-child {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.inspector-main [data-page-settings] {
+    justify-self: start;
+}
+
+.inspector-card small, .inspector-property small, .inspector-reference-list small {
+    display: block;
+}
+
+.inspector-container {
+    margin-block-start: 0.3rem;
+    padding-inline-start: 0.45rem;
+    border-inline-start: 1px solid var(--color-widget-content-border);
+}
+
+.inspector-container summary {
+    color: var(--color-text-base);
+    padding-block: 0.2rem;
+}
+
+.inspector-container .inspector-cards {
+    margin-block-start: 0.35rem;
+}
+
+.inspector-cards[data-composition="group"] {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
+}
+
+.inspector-cards[data-composition="strip"] {
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.inspector-cards[data-columns] {
+    --split-min: calc((100% - (var(--split-tracks) - 1) * 0.55rem) / var(--split-tracks));
+    grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 6rem), var(--split-min)), 1fr));
+}
+
+.inspector-cards > p {
+    grid-column: 1 / -1;
+}
+
+.inspector-property, .inspector-reference-list li {
+    padding-block: 0.5rem;
+    border-block-end: 1px solid var(--color-widget-content-border);
+}
+
+.inspector-property dt {
+    color: var(--color-text-base);
+}
+
+.inspector-property dd, .inspector-reference-list strong {
+    color: var(--color-text-highlight);
+    overflow-wrap: anywhere;
+}
+
+.inspector-fields {
+    margin-block-start: 0.65rem;
+}
+
+.inspector-reference-list {
+    padding-inline-start: 0;
+    list-style: none;
+}
+
+@media (min-width: 901px) and (min-height: 650px) {
+    .inspector-panel {
+        min-block-size: min(48vh, 26rem);
+        max-block-size: calc(100dvh - 13rem);
+    }
+
+    .inspector-panel-body {
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+    }
+}
+
+.inspector-main[data-config-workspace] .inspector-property dd input {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.inspector-more-settings {
+    margin-block: 0.85rem;
+}
+
+.inspector-more-settings > summary {
+    padding-block: 0.35rem;
+    color: var(--color-primary);
+}
+
+.inspector-selection-actions button,
+.inspector-collection-actions button {
+    min-inline-size: 3.2rem;
+}
+
+.inspector-back-to-tree {
+    display: none;
+}
+
+.inspector-collection {
+    margin-block-start: 0.85rem;
+    min-inline-size: 0;
+}
+
+.inspector-collection-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-end: 0.35rem;
+}
+
+.inspector-collection-header h4 {
+    color: var(--color-text-highlight);
+    font-weight: 600;
+}
+
+.inspector-collection-item {
+    margin-block-start: 0.35rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+}
+
+.inspector-collection-item > summary {
+    padding: 0.55rem 0.65rem;
+    color: var(--color-text-highlight);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.inspector-collection-body {
+    padding: 0 0.65rem 0.65rem;
+}
+
+@media (max-width: 900px) {
+    .inspector-main .inspector-back-to-tree {
+        display: block;
+        min-block-size: 3.6rem;
+        margin-block: 0.55rem;
+    }
+
+    .inspector-collection-item > summary {
+        min-block-size: 3.6rem;
+    }
+}
+
+@media (max-width: 900px) {
+    .inspector-workspace {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .inspector-panel-switch {
+        display: flex;
+        margin-block-end: 0.65rem;
+    }
+
+    .inspector-panel-switch button {
+        flex: 1;
+        min-block-size: 4rem;
+    }
+
+    .inspector-control:not(.inspector-sizing) {
+        flex: 1 1 12rem;
+    }
+
+    .inspector-controls .inspector-sizing,
+    .inspector-workspace[data-panel="structure"] [data-panel-name]:not([data-panel-name="structure"]),
+    .inspector-workspace[data-panel="layout"] [data-panel-name]:not([data-panel-name="layout"]),
+    .inspector-workspace[data-panel="properties"] [data-panel-name]:not([data-panel-name="properties"]) {
+        display: none;
+    }
+
+    .inspector-tree-line, .inspector-main .inspector-card {
+        min-block-size: 4rem;
+        align-items: center;
+    }
+
+    .inspector-edit-bar button, .inspector-selection-actions button, .inspector-collection-actions button {
+        min-block-size: 3.6rem;
+    }
+}
+
+@media (max-width: 480px) {
+    .inspector-library-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .inspector-creation-option {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .inspector-creation-form .inspector-creation-override {
+        justify-self: start;
+        margin-block: 0 0.6rem;
+    }
+
+    .inspector-settings-group [data-setting-kind="boolean"] {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 0.25rem;
+    }
+
+    .inspector-columns {
+        flex-direction: column;
+    }
+
+    .inspector-columns > * {
+        inline-size: 100%;
+    }
+}
+
+.inspector-picker {
+    display: flex;
+    align-items: stretch;
+    gap: 0.35rem;
+}
+
+.inspector-picker > select {
+    flex: 1;
+    min-inline-size: 0;
+}
+
+.inspector-management {
+    position: relative;
+}
+
+.inspector-management > summary {
+    display: grid;
+    place-items: center;
+    min-inline-size: 2.8rem;
+    height: 100%;
+    padding-inline: 0.45rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    cursor: pointer;
+}
+
+.inspector-management-actions {
+    position: absolute;
+    inset-block-start: calc(100% + 0.3rem);
+    inset-inline-end: 0;
+    z-index: 4;
+    display: grid;
+    gap: 0.3rem;
+    inline-size: min(22rem, 65vw);
+    padding: 0.55rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    background: var(--color-widget-background);
+    color: var(--color-text-highlight);
+}
+
+.inspector-management-actions button {
+    text-align: start;
+    white-space: normal;
+}
+
+.inspector-tree-add {
+    grid-column: 4;
+    grid-row: 1 / span 2;
+}
+
+.inspector-tree-add[open] {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    min-inline-size: 0;
+}
+
+.inspector-tree-add[open] > summary {
+    margin-inline-start: auto;
+    inline-size: fit-content;
+    height: auto;
+}
+
+.inspector-tree-add .inspector-management-actions {
+    position: static;
+    inline-size: auto;
+    margin-block-start: 0.3rem;
+}
+
+@media (max-width: 900px) {
+    .inspector-management > summary, .inspector-tree-add {
+        min-block-size: 3.6rem;
+    }
+}
+
+.inspector-dialog-footer {
+    position: sticky;
+    bottom: 0;
+    padding-block: 0.5rem;
+    background: var(--color-widget-background, Canvas);
+    z-index: 1;
+}
+
+.inspector-file-browser {
+    display: grid;
+    gap: 0.65rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.inspector-root-files {
+    max-inline-size: 60rem;
+}
+
+.inspector-root-files li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+}
+
+.inspector-root-files li > span {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.inspector-root-files .inspector-context-trigger {
+    flex-shrink: 0;
+}
+
+.inspector-file-section {
+    border-block-start: 1px solid var(--color-widget-content-border);
+    padding-block-start: 0.7rem;
+}
+
+.inspector-file-section h4 {
+    margin-block-end: 0.45rem;
+}
+
+.inspector-file-section .inspector-edit-field:has(textarea) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    inline-size: 100%;
+}
+
+.inspector-file-section textarea {
+    inline-size: 100%;
+}
+
+.inspector-template-file,
+.inspector-review-provenance {
+    color: var(--color-text-base);
+    font-size: 0.9em;
+}
+
+.inspector-template-file > summary,
+.inspector-review-provenance > summary {
+    cursor: pointer;
+}
+
+.inspector-template-file[open] > summary {
+    margin-block-end: 0.5rem;
+}
+
+.inspector-include-form,
+.inspector-management-files {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.inspector-management-files {
+    border-block-start: 1px solid var(--color-widget-content-border);
+    padding-block-start: 0.5rem;
+}
+
+.inspector-settings-filter,
+.inspector-include-form > input {
+    inline-size: 100%;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--color-widget-content-border);
+    border-radius: var(--border-radius);
+    background: var(--color-background);
+}
+
+.inspector-settings-filter {
+    margin-block: 0.5rem;
+}
+
+.inspector-more-settings [data-setting-kind][hidden] {
+    display: none;
+}
+
+.inspector-file-target + .inspector-file-target {
+    margin-block-start: 0.8rem;
+}
+
+.inspector-file-target h5 {
+    font-weight: 650;
+}
+
+[data-inspector-library][open] {
+    inline-size: min(60rem, calc(100vw - 2rem));
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+}
+
+.inspector-library-header > :not([hidden]) {
+    display: block;
+    margin-block-end: 0.35rem;
+}
+
+[data-inspector-library] .inspector-library-list {
+    overflow: auto;
+    align-content: start;
+    padding: 2px;
+}
+
+[data-inspector-library] .inspector-dialog-footer {
+    position: static;
+    padding-block-end: 0;
+}
+
+.inspector-main {
+    --editor-radius: max(0.8rem, var(--border-radius));
+    --editor-space: clamp(1rem, 2vw, 1.6rem);
+}
+
+.inspector-header,
+.inspector-panel,
+.inspector-edit-bar,
+.inspector-dialog {
+    border-radius: var(--editor-radius);
+}
+
+.inspector-panel-title {
+    padding: 0.9rem var(--editor-space);
+}
+
+.inspector-panel-body {
+    padding: var(--editor-space);
+}
+
+.inspector-tree-search {
+    flex: none;
+    padding: 0.8rem var(--editor-space) 0;
+}
+
+.inspector-tree-search input {
+    inline-size: 100%;
+    min-block-size: 3.2rem;
+}
+
+.inspector-tree-line {
+    border-radius: 0.55rem;
+}
+
+.inspector-main [role="treeitem"]:focus-visible,
+.inspector-main button:focus-visible,
+.inspector-main summary:focus-visible,
+.inspector-main a:focus-visible,
+.inspector-main input:focus-visible,
+.inspector-main select:focus-visible,
+.inspector-main textarea:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.inspector-main .inspector-settings-group + .inspector-settings-group {
+    border-block-start: 1px solid var(--color-widget-content-border);
+    padding-block-start: 0.9rem;
+}
+
+.inspector-main .inspector-property :is(input:not([type="checkbox"]), textarea, select) {
+    inline-size: min(100%, 42rem);
+}
+
+.inspector-dialog .inspector-actions :is(button, a),
+.inspector-dialog > summary {
+    min-block-size: 3.2rem;
+}
+
+@media (max-width: 900px) {
+    .inspector-main :is(button, input:not([type="checkbox"]), select, summary) {
+        min-block-size: 3.6rem;
+    }
+
+    .inspector-main .inspector-edit-field:has(input[type="checkbox"]) {
+        min-block-size: 3.6rem;
+    }
+}
+
+/* Shared configuration workspace chrome. Mutation controls are supplied separately. */
+.inspector-main[data-config-workspace] {
+    --editor-target: 32px;
+    --editor-focus: var(--theme-control-focus-color, var(--color-primary));
+    --editor-ink: var(--theme-control-text-color, var(--color-text-highlight));
+    --editor-muted: var(--theme-muted-text-color, var(--color-text-base));
+    --editor-surface: var(--theme-widget-background-color, var(--color-widget-background));
+    --editor-rule: var(--theme-elevated-border-color, var(--color-widget-content-border));
+    --editor-control-border: var(--theme-control-border-color, var(--color-widget-content-border));
+    --editor-control-contrast: 60%;
+    --editor-control-outline: color-mix(in srgb, var(--editor-control-border), var(--editor-muted) var(--editor-control-contrast));
+    --editor-control-radius: var(--theme-control-radius, 6px);
+    --editor-layer: color-mix(in srgb, var(--editor-surface) 94%, var(--editor-ink));
+    --editor-canvas: color-mix(in srgb, var(--editor-surface) 84%, var(--color-background));
+    --editor-hover: var(--color-widget-background-highlight);
+    --editor-secondary-outline: color-mix(in srgb, var(--editor-control-border), var(--editor-muted) 30%);
+    --editor-control-surface: var(--theme-control-background-color, var(--color-widget-background));
+    --editor-input-surface: var(--color-background);
+    --editor-control-gap: 4px;
+    --editor-edge: clamp(1.2rem, 2.2vw, 3rem);
+    --editor-pane-padding: clamp(0.9rem, 1.05vw, 1.6rem);
+    --editor-row-target: 28px;
+    inline-size: 100%;
+    max-inline-size: 192rem;
+    margin-inline: auto;
+    padding: 0;
+}
+
+[data-scheme="light"] .inspector-main[data-config-workspace] { --editor-control-contrast: 68%; }
+
+.inspector-main[data-config-workspace] [data-inspector-content] {
+    margin: 0;
+}
+
+.inspector-main[data-config-workspace] :is(.inspector-header, .inspector-controls, .inspector-edit-bar) {
+    padding: 0.8rem var(--editor-edge);
+    margin: 0;
+    border: 0;
+    border-block-end: 1px solid var(--editor-rule);
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.inspector-main[data-config-workspace] .inspector-header {
+    min-block-size: 5.2rem;
+    background: var(--color-background);
+}
+
+.inspector-main[data-config-workspace] .inspector-header > div:first-child {
+    display: flex;
+    align-items: center;
+    gap: 1.15rem;
+    min-inline-size: 0;
+    flex-wrap: wrap;
+}
+
+.inspector-main[data-config-workspace] .inspector-header h1 {
+    margin: 0;
+    font-size: clamp(1.65rem, 1.5vw, 2.2rem);
+    line-height: 1.2;
+}
+
+.inspector-main[data-config-workspace] .inspector-header a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--editor-target);
+}
+
+.inspector-dashboard-short { display: none; }
+
+.inspector-main[data-config-workspace] .inspector-badge {
+    border: 0;
+    padding: 0;
+}
+
+.inspector-main[data-config-workspace] .inspector-badge[data-display="editable"] { color: var(--editor-muted); }
+
+.inspector-main[data-config-workspace] .inspector-controls {
+    min-block-size: 5.2rem;
+    align-items: end;
+    gap: 0.8rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-control:not(.inspector-sizing) {
+    flex-basis: min(22rem, 32%);
+}
+
+.inspector-main[data-config-workspace] .inspector-workspace {
+    gap: 0;
+    align-items: stretch;
+}
+
+.inspector-main[data-config-workspace] .inspector-panel {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--editor-surface);
+    position: static;
+    min-block-size: 0;
+    max-block-size: none;
+}
+
+.inspector-main[data-config-workspace] .inspector-panel-title {
+    padding: 0.75rem var(--editor-pane-padding) 0.65rem;
+    border: 0;
+    font-size: 1.35rem;
+    font-weight: 650;
+    line-height: 1.3;
+    color: var(--editor-ink);
+}
+
+.inspector-main[data-config-workspace] .inspector-panel-body {
+    padding: 0.65rem var(--editor-pane-padding) 1.5rem;
+    overflow: visible;
+}
+
+.inspector-main[data-config-workspace] [data-panel-name="properties"] .inspector-panel-body {
+    padding-block-start: 0.65rem;
+}
+
+.inspector-main[data-config-workspace] [data-panel-name="properties"] { container: editor-settings / inline-size; }
+.inspector-main[data-config-workspace] [data-panel-name="structure"] { container: editor-tree / inline-size; }
+
+.inspector-main[data-config-workspace] #inspector-selection {
+    color: var(--editor-ink);
+    font-size: 1.8rem;
+    font-weight: 650;
+    line-height: 1.2;
+    margin-block-end: 0.8rem;
+}
+
+.inspector-selection-context {
+    color: var(--editor-muted);
+    font-size: 0.9em;
+    margin-block-end: 0.45rem;
+}
+
+.inspector-main[data-config-workspace] :is(.inspector-tree-type, .inspector-card small) {
+    color: var(--editor-muted);
+}
+
+.inspector-main[data-config-workspace] .inspector-card:is([aria-pressed="true"], :hover, :focus-visible) small {
+    color: var(--editor-ink);
+}
+
+.inspector-main[data-config-workspace] .inspector-tree-search {
+    padding: 0 var(--editor-pane-padding) 0.65rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-tree-line {
+    min-block-size: var(--editor-row-target);
+    margin-inline-start: calc(min(var(--tree-level), 6) * var(--editor-tree-indent));
+    padding: 0 0.25rem;
+    align-items: center;
+    column-gap: 0.2rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-tree-label { color: var(--editor-ink); }
+
+.inspector-main .inspector-tree-toggle[data-tree-toggle] {
+    display: grid;
+    place-items: center;
+    min-block-size: 24px;
+}
+.inspector-main[data-config-workspace] .inspector-tree-toggle[data-tree-toggle] {
+    min-block-size: var(--editor-row-target);
+}
+
+.inspector-main[data-config-workspace] :is([role="treeitem"][aria-selected="true"] > .inspector-tree-line, .inspector-card[aria-pressed="true"]) {
+    background: color-mix(in srgb, var(--color-primary) 13%, var(--editor-surface));
+    box-shadow: inset 3px 0 var(--color-primary);
+    color: var(--editor-ink);
+}
+
+/* Shared editor controls. Structural rows and primary actions specialize these defaults. */
+.inspector-main[data-config-workspace] :is(button, select, input:not([type="checkbox"]), textarea, .inspector-management > summary) {
+    min-block-size: var(--editor-target);
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: 0.45rem 0.65rem;
+    font: inherit;
+    font-size: var(--font-size-base, 1.3rem);
+    line-height: 1.4;
+    color: var(--editor-ink);
+    background: var(--editor-control-surface);
+    border: 1px solid var(--editor-control-outline);
+    border-radius: var(--editor-control-radius);
+}
+
+.inspector-main[data-config-workspace] :is(input:not([type="checkbox"]), textarea) {
+    background: var(--editor-input-surface);
+}
+
+.inspector-main[data-config-workspace] button[aria-pressed="true"] {
+    color: var(--editor-ink);
+    background: var(--color-widget-background-highlight);
+    box-shadow: inset 0 -2px var(--color-primary);
+}
+
+.inspector-main[data-config-workspace] :is(input, textarea)::placeholder {
+    color: var(--editor-muted);
+    opacity: 1;
+}
+
+.inspector-main[data-config-workspace] :is(button, summary, a, select, input, textarea, [role="separator"]):focus-visible {
+    outline: 2px solid var(--editor-focus);
+    outline-offset: 2px;
+}
+
+.inspector-main[data-config-workspace] button:not(:disabled):hover {
+    background: var(--color-widget-background-highlight);
+}
+
+.inspector-main[data-config-workspace] summary {
+    min-block-size: var(--editor-target);
+    padding-block: 0.65rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-management > summary {
+    min-inline-size: var(--editor-target);
+    block-size: 100%;
+    padding-inline: 0.35rem;
+}
+.inspector-main[data-config-workspace] .inspector-management > summary:hover {
+    background: var(--color-widget-background-highlight);
+}
+
+.inspector-main[data-config-workspace] input[type="checkbox"] {
+    flex: none;
+    inline-size: 24px;
+    block-size: 24px;
+    margin: 0;
+}
+
+.inspector-main[data-config-workspace] :is(label:has(> input[type="checkbox"]), .inspector-checkbox-label) {
+    min-block-size: var(--editor-target);
+    gap: 0.65rem;
+    align-items: center;
+}
+
+.inspector-main[data-config-workspace] .inspector-edit-field {
+    flex: 1 1 14rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-edit-property {
+    gap: 0.55rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-edit-property [data-editor-reset] {
+    align-self: start;
+    color: var(--editor-muted);
+}
+
+.inspector-main[data-config-workspace] :is(.inspector-selection-actions, .inspector-collection-actions) button {
+    min-inline-size: var(--editor-target);
+}
+
+.inspector-main[data-config-workspace] .inspector-destructive {
+    color: var(--color-negative, var(--editor-ink));
+}
+
+.inspector-main[data-config-workspace] .inspector-add-action {
+    color: var(--color-primary);
+}
+
+.inspector-main[data-config-workspace] .inspector-settings-group .inspector-property {
+    display: grid;
+    grid-template-columns: minmax(9rem, 0.8fr) minmax(0, 1.6fr);
+    align-items: start;
+    column-gap: 0.65rem;
+    border-block-end-color: var(--editor-rule);
+    padding-block: 0.42rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-settings-group .inspector-property dt {
+    padding-block-start: 0.66rem;
+    font-weight: 550;
+    color: var(--editor-ink);
+}
+
+.inspector-main[data-config-workspace] .inspector-settings-group .inspector-property small {
+    margin-block-start: 0.3rem;
+    color: var(--editor-muted);
+}
+
+@container editor-settings (max-width: 45rem) {
+    .inspector-main[data-config-workspace] .inspector-settings-group .inspector-property {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 0.3rem;
+    }
+    .inspector-main[data-config-workspace] .inspector-settings-group .inspector-property dt { padding-block-start: 0; }
+
+    .inspector-main[data-config-workspace] .inspector-selection-actions :is(button, select) {
+        max-inline-size: 100%;
+    }
+    .inspector-main[data-config-workspace] .inspector-selection-actions > .inspector-edit-field:has(select) { flex-basis: 100%; }
+    .inspector-main[data-config-workspace] .inspector-selection-actions select { inline-size: 100%; }
+}
+
+.inspector-main[data-config-workspace] .inspector-settings-group + .inspector-settings-group {
+    margin-block-start: 0.6rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-source-block {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.75rem;
+    align-items: center;
+    margin-block: 0.85rem;
+    padding: 0.35rem 0;
+    border-block-start: 1px solid var(--editor-rule);
+}
+
+/* A following section already provides the boundary between property groups. */
+.inspector-main[data-config-workspace] .inspector-settings-group:has(+ :is(.inspector-settings-group, .inspector-more-settings)) > dl > .inspector-property:last-child {
+    border-block-end: 0;
+}
+.inspector-main[data-config-workspace] .inspector-source-block h4 { margin: 0; }
+.inspector-main[data-config-workspace] .inspector-source-label {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    color: var(--editor-muted);
+    font-size: 0.9em;
+}
+.inspector-source-actions[open] { flex-basis: 100%; }
+.inspector-source-actions > summary { color: var(--editor-muted); }
+.inspector-main[data-config-workspace] .inspector-more-settings { border-block-start: 1px solid var(--editor-rule); }
+.inspector-main[data-config-workspace] .inspector-more-settings > summary { padding-block: 0.7rem; }
+
+.inspector-main[data-config-workspace] .inspector-collection {
+    border-block-start: 1px solid var(--editor-rule);
+    padding-block-start: 0.65rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-collection-item {
+    border: 0;
+    border-radius: 0;
+    padding-inline-start: 0.65rem;
+    border-inline-start: 1px solid var(--editor-rule);
+}
+
+.inspector-main[data-config-workspace] .inspector-collection-item > summary { padding-inline: 0.35rem; }
+.inspector-main[data-config-workspace] .inspector-collection-body { padding-inline: 0 0.2rem; }
+
+.inspector-main[data-config-workspace] .inspector-region {
+    padding: 0 0.35rem 0.25rem;
+    border: 0;
+}
+
+.inspector-main[data-config-workspace] .inspector-region[data-region] { border-block-start: 1px solid var(--editor-rule); }
+.inspector-main[data-config-workspace] .inspector-page-map { gap: 0.65rem; }
+.inspector-main[data-config-workspace] .inspector-page-map[data-column-focus] { max-inline-size: 112rem; margin-inline: auto; }
+.inspector-main[data-config-workspace] .inspector-cards { row-gap: 0.15rem; }
+
+.inspector-main[data-config-workspace] .inspector-columns {
+    flex-direction: row;
+    align-items: stretch;
+}
+
+.inspector-main[data-config-workspace] .inspector-columns > * {
+    flex-basis: 0;
+    min-inline-size: 0;
+}
+
+.inspector-main[data-config-workspace] .inspector-panel .inspector-card {
+    min-block-size: var(--editor-row-target);
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0.35rem 0.55rem;
+    border-color: transparent;
+    background: transparent;
+}
+
+.inspector-main[data-config-workspace] :is(.inspector-card[data-layout-kind="column"], .inspector-region[data-region] > .inspector-layout-row > .inspector-card) {
+    font-weight: 700;
+    color: var(--editor-ink);
+}
+
+.inspector-main[data-config-workspace] .inspector-region[data-width] > .inspector-layout-row {
+    margin-block-end: 0.25rem;
+    border-block-end: 1px solid var(--editor-rule);
+}
+.inspector-main[data-config-workspace] .inspector-card:is([data-layout-kind="group"], [data-layout-kind="stack"], [data-layout-kind="split-column"]) {
+    font-weight: 640;
+}
+.inspector-main[data-config-workspace] .inspector-panel .inspector-card:not([aria-pressed="true"]):hover {
+    background: var(--color-widget-background-highlight);
+}
+
+.inspector-main[data-config-workspace] .inspector-panel .inspector-card[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--color-primary) 13%, var(--editor-surface));
+    box-shadow: inset 3px 0 var(--color-primary);
+}
+
+.inspector-main[data-config-workspace] .inspector-card .inspector-icon {
+    flex: 0 0 1.15rem;
+    color: var(--editor-muted);
+}
+
+.inspector-main[data-config-workspace] .inspector-edit-bar {
+    position: sticky;
+    inset: auto 0 0;
+    z-index: 2;
+    min-block-size: 5.2rem;
+    border-block-start: 1px solid var(--editor-rule);
+    border-block-end: 0;
+    background: var(--editor-surface);
+}
+
+.inspector-main[data-config-workspace] .inspector-edit-bar [role="status"] { margin: 0; }
+.inspector-main[data-config-workspace] > [role="status"] { padding-inline: var(--editor-edge); }
+
+.inspector-main[data-config-workspace] :is([data-inspector-apply], [data-inspector-review-submit], [data-inspector-library-submit], [data-inspector-include-submit], [data-inspector-check]):not(:disabled) {
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--color-background);
+    font-weight: 650;
+}
+
+.inspector-main[data-config-workspace] :is([data-inspector-apply], [data-inspector-review-submit], [data-inspector-library-submit], [data-inspector-include-submit], [data-inspector-check]):not(:disabled):hover {
+    background: var(--color-primary);
+    filter: brightness(0.92);
+}
+
+.inspector-main[data-config-workspace] .inspector-dialog[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    inline-size: min(62rem, calc(100vw - 2.4rem));
+    padding: 0;
+    overflow: hidden;
+}
+
+.inspector-main[data-config-workspace] [data-inspector-library][data-step="types"][open] {
+    inline-size: min(68rem, calc(100vw - 2.4rem));
+}
+
+.inspector-main[data-config-workspace] :is([data-inspector-discard-dialog], [data-inspector-include-dialog])[open] {
+    inline-size: min(50rem, calc(100vw - 2.4rem));
+}
+
+.inspector-main[data-config-workspace] [data-inspector-include-dialog][open] {
+    grid-template-rows: auto minmax(0, 1fr);
+}
+
+.inspector-main[data-config-workspace] .inspector-include-form {
+    min-block-size: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.inspector-main[data-config-workspace] .inspector-include-form :is(label, input) {
+    display: block;
+    inline-size: 100%;
+}
+
+.inspector-main[data-config-workspace] [data-inspector-review-confirm] {
+    align-self: start;
+    margin-block-start: 0.2em;
+}
+
+.inspector-main[data-config-workspace] :is(.inspector-dialog-heading, .inspector-library-header) {
+    padding: 1.5rem 2rem 1rem;
+    border-block-end: 1px solid var(--editor-rule);
+}
+
+.inspector-main[data-config-workspace] .inspector-library-header label {
+    margin-block-start: 0.65rem;
+}
+
+.inspector-main[data-config-workspace] :is(.inspector-dialog-body, .inspector-library-list) {
+    overflow: auto;
+    padding: 1rem 2rem 1.5rem;
+    margin: 0;
+    scroll-padding-block: 1rem;
+}
+
+.inspector-main[data-config-workspace] .inspector-dialog-footer {
+    padding: 0.9rem 2rem;
+    margin: 0;
+    border-block-start: 1px solid var(--editor-rule);
+}
+
+[data-inspector-library][data-step="settings"] .inspector-library-header :is(h2, p) {
+    color: var(--editor-muted);
+    font-size: 0.92em;
+    font-weight: normal;
+}
+
+.inspector-form-title { color: var(--editor-ink); font-size: 1.9rem; font-weight: 650; }
+[data-inspector-library-back] { margin-inline-end: auto; }
+.inspector-creation-form > details { border-block-start: 1px solid var(--editor-rule); }
+.inspector-main[data-config-workspace] .inspector-creation-override { min-block-size: var(--editor-target); }
+.inspector-review-list .inspector-review-group { gap: 0.45rem; padding: 0.5rem 0; border: 0; }
+.inspector-review-source { font-weight: 650; color: var(--color-primary); }
+.inspector-review-operations { padding: 0; list-style: none; }
+.inspector-review-operations > li { padding-block: 0.45rem 0.7rem; }
+.inspector-main[data-config-workspace] .inspector-impact { margin-block-start: 0.8rem; }
+.inspector-main[data-config-workspace] .inspector-property .inspector-staged-value { color: var(--color-primary); font-weight: 600; }
+
+.inspector-divider, .inspector-side-toggles { display: none; }
+
+@media (min-width: 1100px) {
+    .inspector-main[data-config-workspace] .inspector-workspace {
+        --editor-structure: clamp(192px, calc(18vw - 9px), 440px);
+        --editor-properties: clamp(250px, calc(22vw - 11px), 640px);
+        --structure-track: var(--editor-structure);
+        --properties-track: var(--editor-properties);
+        --structure-divider: 16px;
+        --properties-divider: 16px;
+        grid-template-columns: var(--structure-track) var(--structure-divider) minmax(0, 1fr) var(--properties-divider) var(--properties-track);
+    }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-sizing="structure"] { --editor-structure: clamp(220px, 23vw, 440px); }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-sizing="layout"] {
+        --editor-structure: clamp(192px, 14vw, 370px);
+        --editor-properties: clamp(250px, 18vw, 520px);
+    }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-sizing="properties"] { --editor-properties: clamp(300px, 29vw, 580px); }
+    .inspector-main[data-config-workspace] .inspector-side-toggles { display: flex; gap: var(--editor-control-gap); }
+    .inspector-main[data-config-workspace] .inspector-workspace {
+        [data-panel-name="structure"] { grid-area: 1 / 1; }
+        [data-inspector-divider="structure"] { grid-area: 1 / 2; }
+        [data-panel-name="layout"] { grid-area: 1 / 3; }
+        [data-inspector-divider="properties"] { grid-area: 1 / 4; }
+        [data-panel-name="properties"] { grid-area: 1 / 5; }
+        &[data-structure-collapsed] {
+            --structure-track: 0px;
+            --structure-divider: 0px;
+            :is([data-panel-name="structure"], [data-inspector-divider="structure"]) { display: none; }
+        }
+        &[data-properties-collapsed] {
+            --properties-track: 0px;
+            --properties-divider: 0px;
+            :is([data-panel-name="properties"], [data-inspector-divider="properties"]) { display: none; }
+        }
+        &[data-layout-collapsed] {
+            grid-template-columns: var(--editor-structure) 16px minmax(0, 1fr);
+            :is([data-panel-name="layout"], [data-inspector-divider="properties"]) { display: none; }
+            [data-panel-name="properties"] { grid-area: 1 / 3; }
+        }
+        &[data-layout-collapsed][data-sizing="properties"] { --editor-structure: clamp(192px, 14vw, 370px); }
+        &[data-single-pane] {
+            grid-template-columns: minmax(0, 1fr);
+            [data-panel-name] { grid-area: 1 / 1; }
+            .inspector-divider { display: none; }
+        }
+    }
+    .inspector-main[data-config-workspace] .inspector-divider {
+        display: grid;
+        place-items: center;
+        cursor: col-resize;
+        touch-action: none;
+        background: linear-gradient(to right, transparent calc(50% - 1px), var(--editor-rule) 50%, transparent 50%);
+    }
+    .inspector-divider::before {
+        content: "";
+        inline-size: 3px;
+        block-size: 2.4rem;
+        background: var(--editor-rule);
+        border-radius: 3px;
+    }
+    .inspector-main[data-config-workspace] .inspector-divider:focus-visible { outline-offset: -2px; }
+}
+
+@media (min-width: 740px) and (max-width: 1099px) {
+    .inspector-main[data-config-workspace] .inspector-workspace { grid-template-columns: minmax(23rem, 34%) minmax(0, 1fr); }
+    .inspector-main[data-config-workspace] .inspector-panel-switch {
+        display: flex;
+        margin: 0;
+        padding: 0.6rem var(--editor-edge);
+        border-block-end: 1px solid var(--editor-rule);
+    }
+    .inspector-main[data-config-workspace] .inspector-panel-switch button { flex: none; min-inline-size: 11rem; }
+    .inspector-main[data-config-workspace] :is(.inspector-sizing, [data-panel-target="properties"]) { display: none; }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-panel] [data-panel-name="properties"] {
+        display: flex;
+        border-inline-start: 1px solid var(--editor-rule);
+    }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-panel] [data-panel-name="structure"] { display: flex; }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-panel] [data-panel-name="layout"] { display: none; }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-navigator="layout"]:not([data-layout-unavailable]) {
+        grid-template-columns: minmax(0, 1fr) minmax(24rem, 34%);
+    }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-navigator="layout"]:not([data-layout-unavailable]) [data-panel-name="layout"] { display: flex; }
+    .inspector-main[data-config-workspace] .inspector-workspace[data-navigator="layout"]:not([data-layout-unavailable]) [data-panel-name="structure"] { display: none; }
+}
+
+.inspector-main[data-config-workspace] .inspector-workspace[data-layout-unavailable] [data-panel-name="layout"] { display: none; }
+
+@media (min-width: 740px) and (min-height: 650px) {
+    .inspector-main[data-config-workspace] {
+        display: flex;
+        flex-direction: column;
+        block-size: 100dvh;
+    }
+    .inspector-main[data-config-workspace] [data-inspector-content]:not([hidden]) {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-block-size: 0;
+    }
+    .inspector-main[data-config-workspace] .inspector-workspace { flex: 1; min-block-size: 0; }
+    .inspector-main[data-config-workspace] .inspector-panel-body {
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        scroll-padding-block: 0.9rem;
+    }
+    .inspector-main[data-config-workspace] .inspector-edit-bar { position: static; }
+}
+
+@media (min-width: 740px) {
+    .inspector-main[data-config-workspace] .inspector-back-to-tree { display: none; }
+}
+
+@media (max-width: 739px) {
+    .inspector-main[data-config-workspace] { --editor-target: 44px; --editor-row-target: 44px; }
+    html:has(.inspector-main[data-config-workspace] .inspector-edit-bar:not([hidden])) { scroll-padding-block-end: 11rem; }
+    .inspector-main[data-config-workspace] .inspector-controls { min-block-size: 0; }
+    .inspector-main[data-config-workspace] .inspector-control:not(.inspector-sizing) { flex: 1 1 12rem; }
+    .inspector-main[data-config-workspace] .inspector-header > div:first-child { gap: 0.7rem; }
+    .inspector-main[data-config-workspace] .inspector-header h1 { font-size: 1.55rem; }
+    .inspector-main[data-config-workspace] .inspector-header .inspector-actions { margin-inline-start: auto; }
+    .inspector-main[data-config-workspace] .inspector-panel-switch {
+        margin: 0;
+        padding: 0.65rem var(--editor-edge);
+        border-block-end: 1px solid var(--editor-rule);
+    }
+    .inspector-main[data-config-workspace] .inspector-back-to-tree { min-block-size: var(--editor-target); }
+    .inspector-main[data-config-workspace] :is(.inspector-dialog-heading, .inspector-dialog-body, .inspector-library-header, .inspector-library-list, .inspector-dialog-footer) {
+        padding-inline: 1.2rem;
+    }
+}
+
+@media (max-width: 419px) {
+    .inspector-dashboard-label { display: none; }
+    .inspector-dashboard-short { display: inline; }
+}
+
+/* Keep nested structure readable at the width of the actual layout pane. */
+.inspector-main[data-config-workspace] [data-inspector-layout] { container: editor-layout / inline-size; }
+.inspector-main[data-config-workspace] .inspector-layout-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.1rem;
+    min-inline-size: 0;
+}
+.inspector-main[data-config-workspace] .inspector-card-name,
+.inspector-main[data-config-workspace] .inspector-card-title {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.inspector-main[data-config-workspace] .inspector-card small { display: inline; font-weight: normal; }
+.inspector-main[data-config-workspace] .inspector-card[data-layout-kind="column"] .inspector-card-title { white-space: nowrap; }
+.inspector-main[data-config-workspace] .inspector-card[data-layout-kind="column"] small { margin-inline-start: 0.45rem; }
+/* Compact row actions use the same size and treatment in both navigators. */
+.inspector-main[data-config-workspace] button.inspector-context-trigger {
+    inline-size: var(--editor-row-target);
+    min-inline-size: var(--editor-row-target);
+    min-block-size: var(--editor-row-target);
+    block-size: var(--editor-row-target);
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--editor-muted);
+    align-self: start;
+}
+.inspector-main[data-config-workspace] .inspector-layout-tools,
+.inspector-main[data-config-workspace] .inspector-structure-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--editor-control-gap);
+    padding-inline: var(--editor-pane-padding);
+}
+.inspector-main[data-config-workspace] .inspector-layout-tools[hidden] { display: none; }
+.inspector-main[data-config-workspace] .inspector-layout-tools .inspector-muted { margin-inline-end: auto; }
+.inspector-main[data-config-workspace] .inspector-column-shortcuts { display: flex; flex-wrap: wrap; gap: var(--editor-control-gap); }
+.inspector-main[data-config-workspace] .inspector-column-shortcuts button { min-inline-size: var(--editor-target); }
+.inspector-main[data-config-workspace] .inspector-context-trigger::before { content: "⋯"; }
+.inspector-main[data-config-workspace] .inspector-context-actions {
+    display: grid;
+    gap: 0.1rem;
+}
+.inspector-main[data-config-workspace] .inspector-context-actions button {
+    text-align: start;
+    border-color: transparent;
+    background: transparent;
+    min-block-size: var(--editor-target);
+    padding: 0.35rem 0.5rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.inspector-main[data-config-workspace] .inspector-context-actions button:not(:disabled):hover {
+    background: var(--color-widget-background-highlight);
+}
+.inspector-context-actions hr { border: 0; border-block-start: 1px solid var(--editor-rule); margin: 0.2rem 0; }
+.inspector-context-field { padding: 0.25rem 0.5rem; min-inline-size: 0; }
+.inspector-context-field > span { display: block; color: var(--editor-muted); font-size: 0.9em; }
+.inspector-main[data-config-workspace] .inspector-collection-item > summary:has(> .inspector-context-trigger) {
+    position: relative;
+    padding-inline-end: calc(var(--editor-row-target) + 0.6rem);
+    min-block-size: var(--editor-row-target);
+}
+.inspector-main[data-config-workspace] .inspector-collection-item > summary > .inspector-context-trigger {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: 0;
+}
+.inspector-main[data-config-workspace] .inspector-context-panel {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    inline-size: min(23rem, calc(100vw - 16px));
+    max-block-size: calc(100dvh - 16px);
+    padding: 0.4rem;
+    overflow: hidden;
+    border: 1px solid var(--editor-control-border);
+    border-radius: 0.65rem;
+    background: var(--editor-surface);
+    color: var(--editor-ink);
+    box-shadow: 0 0.6rem 1.8rem rgb(0 0 0 / 25%);
+}
+.inspector-context-panel:popover-open {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+}
+.inspector-context-panel .inspector-context-actions {
+    overflow: auto;
+    padding: 0.25rem;
+}
+.inspector-context-panel h2 {
+    margin: 0.2rem 0.5rem 0.35rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}
+.inspector-layout-disclosure {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--editor-control-gap);
+}
+.inspector-main[data-config-workspace] [data-column-focus] .inspector-layout-row,
+.inspector-main[data-config-workspace] :is([data-layout-only], [data-column-focus]) .inspector-region[data-region] > .inspector-cards > .inspector-card-block > .inspector-layout-row {
+    inline-size: min(100%, 60rem);
+}
+.inspector-main[data-config-workspace] [data-scalar-global] :is(.inspector-settings-group, .inspector-more-settings) {
+    max-inline-size: 78rem;
+}
+.inspector-main[data-config-workspace] [data-layout-unavailable] #inspector-property-search {
+    max-inline-size: 42rem;
+}
+.inspector-main[data-config-workspace] .inspector-collection-filter {
+    inline-size: min(100%, 36rem);
+    margin-block: 0.4rem;
+}
+.inspector-review-operations > li > button {
+    justify-self: start;
+}
+.inspector-main[data-config-workspace] .inspector-destination-list {
+    display: grid;
+    gap: 0.9rem;
+}
+.inspector-main[data-config-workspace] .inspector-destination-group {
+    display: grid;
+    gap: 0.35rem;
+    min-inline-size: 0;
+}
+.inspector-main[data-config-workspace] .inspector-destination-group button {
+    text-align: start;
+    white-space: normal;
+}
+.inspector-main[data-config-workspace] .inspector-library-category {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.3rem;
+}
+.inspector-main[data-config-workspace] .inspector-library-category h3 {
+    margin-block: 0.55rem 0.15rem;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-workspace] [data-inspector-library][data-step="types"] :is([data-inspector-library-search], [data-inspector-library-category]):not([hidden]) {
+    display: block;
+    inline-size: 100%;
+    min-inline-size: 0;
+}
+.inspector-main[data-config-workspace] .inspector-library-category .inspector-library-item {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0.55rem 0.7rem;
+    text-align: start;
+    white-space: normal;
+}
+.inspector-main[data-config-workspace] .inspector-library-description {
+    display: block;
+    margin-block-start: 0.18rem;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-workspace] .inspector-edit-field:has(.inspector-icon-preview) {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.5rem;
+}
+.inspector-main[data-config-workspace] .inspector-icon-preview {
+    inline-size: 24px;
+    max-block-size: 24px;
+    object-fit: contain;
+    text-align: center;
+}
+.inspector-main[data-config-workspace] [data-draft-change] > .inspector-tree-line .inspector-tree-label::after {
+    content: " •";
+    color: var(--color-primary);
+}
+.inspector-main[data-config-workspace] .inspector-card[data-draft-change] { border-inline-start-color: var(--color-primary); }
+.inspector-main[data-config-workspace] [data-draft-widget] {
+    opacity: 1;
+    border-inline-start-color: var(--color-primary);
+}
+.inspector-main[data-config-workspace] [data-inspector-property-search] {
+    inline-size: 100%;
+    margin-block: 0 0.65rem;
+}
+.inspector-main[data-config-workspace] .inspector-tree-symbol {
+    flex: 0 0 1.05rem;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-workspace] :is(.inspector-property, .inspector-settings-group)[hidden] { display: none; }
+.inspector-main[data-config-workspace] .inspector-card-block,
+.inspector-main[data-config-workspace] .inspector-container { container-type: inline-size; }
+.inspector-main[data-config-workspace] .inspector-container {
+    margin-block-start: 0;
+    margin-inline-start: 0.6rem;
+    padding-inline-start: 0.4rem;
+    border-inline-start: 1px solid var(--editor-rule);
+}
+.inspector-main[data-config-workspace] .inspector-container .inspector-cards { margin-block-start: 0; }
+.inspector-main[data-config-workspace] .inspector-cards[data-composition="group"] {
+    grid-template-columns: minmax(0, 1fr);
+}
+.inspector-main[data-config-workspace] .inspector-cards[data-composition="strip"] > .inspector-card-block {
+    flex: 1 1 14rem;
+    min-inline-size: min(100%, 10rem);
+}
+.inspector-main[data-config-workspace] .inspector-container summary {
+    min-block-size: var(--editor-row-target);
+    padding-block: 0.3rem;
+    color: var(--editor-muted);
+    font-size: 0.93em;
+    cursor: pointer;
+}
+@container editor-layout (max-width: 39rem) {
+    .inspector-main[data-config-workspace] .inspector-columns {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+@container editor-layout (max-width: 68rem) {
+    .inspector-main[data-config-workspace] .inspector-columns:has(> :nth-child(3)) {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+@container (max-width: 18rem) {
+    .inspector-main[data-config-workspace] .inspector-cards[data-columns] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.inspector-main[data-config-workspace] .inspector-tree-line {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+}
+.inspector-main[data-config-workspace] .inspector-tree-label {
+    display: flex;
+    align-items: baseline;
+    gap: 0.32rem;
+    min-inline-size: 0;
+    white-space: normal;
+    line-height: 1.32;
+    padding-block: 0.2rem;
+}
+.inspector-main[data-config-workspace] .inspector-tree-text { min-inline-size: 0; overflow-wrap: break-word; }
+@container editor-tree (max-width: 27rem) {
+    .inspector-main[data-config-workspace] [data-inspector-outline] { padding-inline: 0.5rem 0.35rem; }
+}
+.inspector-main[data-config-workspace] .inspector-tree-line .inspector-context-trigger { grid-area: 1 / 3; }
+@media (max-width: 739px) {
+    .inspector-main[data-config-workspace] .inspector-badge[data-display="editable"] {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}
+
+/* Dashboard membership uses the same compact contextual action trigger. */
+.inspector-main[data-config-workspace] .inspector-dashboard-page {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.inspector-main[data-config-workspace] .inspector-dashboard-page-label {
+    flex: 1;
+    min-inline-size: 0;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+.inspector-main[data-config-workspace] .inspector-dashboard-page-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block: 0.5rem;
+}
+
+.inspector-main[data-config-workspace] [data-inspector-property-search][hidden] { display: none; }
+
+/* Shared workspace visual system: quiet navigation, layered canvas and focused
+   controls. Both permission modes use the same native theme colors. */
+.inspector-main[data-config-workspace] {
+    font-size: var(--font-size-base, 1.3rem);
+    line-height: 1.45;
+}
+.inspector-main[data-config-workspace] :is(.inspector-header, .inspector-controls) {
+    background: var(--color-background);
+}
+/* Keep input outlines legible in both schemes; only secondary button chrome is softened. */
+.inspector-main[data-config-workspace] :is(.inspector-selection-actions, .inspector-collection-actions, .inspector-dashboard-page-tools) button {
+    border-color: var(--editor-secondary-outline);
+}
+.inspector-main[data-config-workspace] .inspector-control > label {
+    color: var(--editor-muted);
+    font-size: 0.92em;
+    font-weight: 550;
+}
+.inspector-main[data-config-workspace] :is(.inspector-panel-title, .inspector-settings-group h4) {
+    letter-spacing: 0.015em;
+}
+.inspector-main[data-config-workspace] .inspector-settings-group h4 {
+    color: var(--editor-muted);
+    font-size: 0.92em;
+    font-weight: 650;
+    margin-block: 0.8rem 0.35rem;
+}
+.inspector-main[data-config-workspace] :is(.inspector-structure-tools, .inspector-layout-tools, .inspector-column-shortcuts) button,
+.inspector-main[data-config-workspace] :is(.inspector-management > summary, [data-inspector-refresh], [data-editor-reset], .inspector-dashboard-page-label, .inspector-review-operations > li > button) {
+    border-color: transparent;
+    background: transparent;
+}
+.inspector-main[data-config-workspace] :is(.inspector-structure-tools, .inspector-layout-tools) button:not([aria-pressed="true"]),
+.inspector-main[data-config-workspace] [data-editor-reset] {
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-workspace] .inspector-dashboard-page-label:hover,
+.inspector-main[data-config-workspace] .inspector-management > summary:hover {
+    background: var(--editor-hover);
+    color: var(--editor-ink);
+}
+.inspector-main[data-config-workspace] :is(.inspector-side-toggles, .inspector-column-shortcuts) {
+    background: var(--editor-canvas);
+    border-radius: var(--editor-control-radius);
+    padding: 2px;
+    gap: 2px;
+}
+.inspector-main[data-config-workspace] :is(.inspector-side-toggles, .inspector-panel-switch, .inspector-column-shortcuts) button {
+    background: transparent;
+    border-color: transparent;
+    border-radius: var(--editor-control-radius);
+    padding-inline: 0.65rem;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-workspace] :is(.inspector-side-toggles, .inspector-panel-switch, .inspector-column-shortcuts) button[aria-pressed="true"] {
+    background: var(--editor-layer);
+    color: var(--editor-ink);
+    box-shadow: inset 0 -2px var(--color-primary);
+}
+.inspector-main[data-config-workspace] .inspector-tree-line {
+    border-radius: var(--editor-control-radius);
+}
+.inspector-main[data-config-workspace] .inspector-tree-toggle {
+    color: var(--editor-muted);
+    font-size: 0.9em;
+}
+.inspector-main[data-config-workspace] :is(.inspector-tree-symbol, .inspector-card .inspector-icon) {
+    flex: 0 0 1.15rem;
+    font-size: 1em;
+    text-align: center;
+}
+.inspector-main[data-config-workspace] .inspector-tree-label {
+    align-items: start;
+}
+.inspector-main[data-config-workspace] .inspector-tree-symbol {
+    line-height: inherit;
+}
+.inspector-main[data-config-workspace] .inspector-tree-row[aria-selected="true"] .inspector-tree-symbol {
+    color: var(--color-primary);
+}
+.inspector-main[data-config-workspace] .inspector-context-trigger:not(:disabled):is(:hover, :focus-visible, [aria-expanded="true"]) {
+    background: var(--editor-hover);
+    color: var(--editor-ink);
+}
+.inspector-main[data-config-workspace] .inspector-management-actions {
+    background: var(--editor-surface);
+    border-color: var(--editor-control-outline);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
+    gap: 2px;
+}
+.inspector-main[data-config-workspace] .inspector-management-actions button {
+    border-color: transparent;
+    background: transparent;
+}
+.inspector-main[data-config-workspace] :is(.inspector-context-panel, .inspector-management-actions) button:not(:disabled):hover {
+    background: var(--editor-hover);
+}
+.inspector-main[data-config-workspace] [data-panel-name="layout"] {
+    background: var(--editor-canvas);
+}
+.inspector-main[data-config-workspace] .inspector-columns {
+    gap: 8px;
+}
+.inspector-main[data-config-workspace] .inspector-region[data-width] {
+    background: var(--editor-surface);
+    border: 1px solid var(--editor-rule);
+    border-radius: 8px;
+    padding: 4px;
+}
+.inspector-main[data-config-workspace] .inspector-region[data-region] {
+    border: 1px solid var(--editor-rule);
+    border-radius: 8px;
+    background: var(--editor-surface);
+    padding: 4px;
+}
+.inspector-main[data-config-workspace] .inspector-region:has(> .inspector-empty-region) {
+    border-style: dashed;
+    background: transparent;
+}
+.inspector-main[data-config-workspace] .inspector-region > small {
+    display: block;
+    padding: 4px 8px 8px;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-workspace] .inspector-card-block:not([data-layout-collection], [data-layout-collection-owner]):has(> .inspector-container[data-layout-kind]) {
+    background: var(--editor-layer);
+    border-radius: var(--editor-control-radius);
+    padding-block: 2px;
+    margin-block: 2px;
+}
+/* Nested groups use guides rather than progressively brighter backgrounds. */
+.inspector-main[data-config-workspace] .inspector-container .inspector-card-block:not([data-layout-collection], [data-layout-collection-owner]):has(> .inspector-container[data-layout-kind]) {
+    background: transparent;
+}
+.inspector-main[data-config-workspace] .inspector-panel .inspector-card {
+    border-radius: var(--editor-control-radius);
+    align-items: baseline;
+}
+.inspector-main[data-config-workspace] .inspector-card[data-layout-kind="column"] .inspector-card-title {
+    white-space: normal;
+}
+.inspector-main[data-config-workspace] .inspector-property small,
+.inspector-main[data-config-workspace] .inspector-source-label {
+    font-size: 0.92em;
+    line-height: 1.5;
+}
+.inspector-main[data-config-workspace] .inspector-checkbox-label {
+    color: var(--editor-ink);
+}
+@media (min-width: 740px) and (pointer: fine) {
+    .inspector-main[data-config-workspace] .inspector-checkbox-label input[type="checkbox"] {
+        inline-size: 18px;
+        block-size: 18px;
+    }
+}
+.inspector-main[data-config-workspace] .inspector-source-block h4 {
+    font-size: 0.92em;
+    color: var(--editor-muted);
+    font-weight: 550;
+}
+.inspector-main[data-config-workspace] .inspector-root-files li,
+.inspector-main[data-config-workspace] .inspector-dashboard-page {
+    min-block-size: var(--editor-row-target);
+    border-radius: var(--editor-control-radius);
+    padding-inline: 4px;
+}
+.inspector-main[data-config-workspace] :is(.inspector-root-files li, .inspector-dashboard-page):hover {
+    background: var(--editor-hover);
+}
+.inspector-main[data-config-workspace] .inspector-dialog {
+    border-radius: 10px;
+    border-color: var(--editor-control-outline);
+    box-shadow: 0 16px 48px rgb(0 0 0 / 30%);
+}
+.inspector-main[data-config-workspace] :is(.inspector-dialog-heading, .inspector-library-header, .inspector-dialog-footer) {
+    background: var(--editor-canvas);
+}
+.inspector-main[data-config-workspace] .inspector-creation-group {
+    border-color: var(--editor-rule);
+    border-radius: var(--editor-control-radius);
+}
+.inspector-main[data-config-workspace] .inspector-review-group {
+    background: var(--editor-canvas);
+    border-radius: var(--editor-control-radius);
+    padding-inline: 12px;
+}
+.inspector-main[data-config-workspace] .inspector-review-operations > li > span {
+    overflow-wrap: anywhere;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-workspace] .inspector-badge[data-display="editable"]::before {
+    content: "";
+    display: inline-block;
+    inline-size: 6px;
+    block-size: 6px;
+    border-radius: 50%;
+    margin-inline-end: 6px;
+    background: var(--color-primary);
+    vertical-align: 0.1em;
+}
+.inspector-main[data-config-workspace] .inspector-pending-count {
+    color: var(--color-primary);
+    font-weight: 600;
+}
+.inspector-main[data-config-workspace] .inspector-edit-bar {
+    box-shadow: 0 -4px 16px rgb(0 0 0 / 8%);
+}
+.inspector-main[data-config-workspace] .inspector-panel-body {
+    scrollbar-width: thin;
+}
+@media (min-width: 1100px) {
+    .inspector-main[data-config-workspace] .inspector-divider:is(:hover, :focus-visible)::before {
+        background: var(--color-primary);
+    }
+}
+@media (pointer: coarse) {
+    .inspector-main[data-config-workspace] { --editor-target: 44px; --editor-row-target: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .inspector-main[data-config-workspace] :is(button, summary, .inspector-tree-line) {
+        transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+}
+
+/* Final editor polish. Native details and checkboxes keep their semantics;
+   the compact disclosure occupies a separate target beside the selection. */
+.inspector-main[data-config-workspace] .inspector-integrated-disclosure {
+    position: relative;
+    --editor-disclosure-target: var(--editor-row-target);
+}
+@media (min-width: 740px) and (pointer: fine) {
+    .inspector-main[data-config-workspace] .inspector-integrated-disclosure {
+        --editor-disclosure-target: 24px;
+    }
+    .inspector-main[data-config-workspace] .inspector-integrated-disclosure > .inspector-layout-row > .inspector-card {
+        gap: 0.3rem;
+        padding-inline-start: 0.25rem;
+    }
+}
+.inspector-main[data-config-workspace] .inspector-integrated-disclosure > .inspector-layout-row {
+    padding-inline-start: var(--editor-disclosure-target);
+}
+.inspector-main[data-config-workspace] .inspector-integrated-disclosure > .inspector-container {
+    /* Let the summary position against the owning card block. The block
+       remains the inline-size container for narrow nested compositions. */
+    container-type: normal;
+    margin-inline-start: calc(var(--editor-disclosure-target) / 2);
+    padding-inline-start: 0.55rem;
+}
+.inspector-main[data-config-workspace] .inspector-integrated-disclosure > details > summary {
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-start: 0;
+    inline-size: var(--editor-disclosure-target);
+    block-size: var(--editor-row-target);
+    padding: 0;
+    display: grid;
+    place-items: center;
+    list-style: none;
+    border-radius: var(--editor-control-radius);
+}
+.inspector-main[data-config-workspace] .inspector-integrated-disclosure > details > summary::-webkit-details-marker { display: none; }
+.inspector-main[data-config-workspace] .inspector-integrated-disclosure > details > summary::before {
+    content: "";
+    inline-size: 6px;
+    block-size: 6px;
+    border-block-start: 1.5px solid currentColor;
+    border-inline-end: 1.5px solid currentColor;
+    transform: rotate(45deg);
+}
+.inspector-main[data-config-workspace] .inspector-integrated-disclosure > details[open] > summary::before { transform: rotate(135deg); }
+.inspector-main[data-config-workspace] .inspector-integrated-disclosure > details > summary:is(:hover, :focus-visible) {
+    background: var(--editor-hover);
+    color: var(--editor-ink);
+}
+.inspector-main[data-config-workspace] .inspector-container .inspector-card-block.inspector-integrated-disclosure:not([data-layout-collection], [data-layout-collection-owner]):has(> .inspector-container[data-layout-kind]) {
+    background: color-mix(in srgb, var(--editor-layer) 95%, var(--editor-ink));
+    border-radius: var(--editor-control-radius);
+}
+/* Counts and width descriptors are shared metadata, not additional controls. */
+.inspector-main[data-config-workspace] :is(.inspector-card, .inspector-tree-title, #inspector-selection) :is(.inspector-member-count, .inspector-width-label) {
+    display: inline-block;
+    margin-inline-start: 0.45em;
+    padding: 0 0.4em;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--editor-surface) 90%, var(--editor-ink));
+    color: var(--editor-muted);
+    font-size: 0.86em;
+    font-weight: 500;
+    text-transform: capitalize;
+    white-space: nowrap;
+}
+/* Keep a wrapped title's final word and member count together. */
+.inspector-main[data-config-workspace] .inspector-title-suffix {
+    display: inline-flex;
+    max-inline-size: 100%;
+    align-items: baseline;
+}
+.inspector-main[data-config-workspace] .inspector-title-suffix > span { min-inline-size: 0; }
+.inspector-main[data-config-workspace] .inspector-title-suffix > small { flex: none; }
+.inspector-main[data-config-workspace] .inspector-card[aria-pressed="true"] .inspector-icon { color: var(--color-primary); }
+.inspector-main[data-config-workspace] .inspector-card[aria-pressed="true"] .inspector-card-title { font-weight: 650; }
+.inspector-main[data-config-workspace] .inspector-empty-region {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 2px 8px 4px;
+}
+.inspector-main[data-config-workspace] .inspector-empty-region small { color: var(--editor-muted); }
+.inspector-main[data-config-workspace] button.inspector-empty-add {
+    background: transparent;
+    border-color: transparent;
+    color: var(--color-primary);
+}
+.inspector-main[data-config-workspace] button.inspector-empty-add:not(:disabled):hover { background: var(--editor-hover); }
+.inspector-main[data-config-workspace] .inspector-value-origin {
+    color: var(--editor-muted);
+    font-weight: 550;
+    margin-block-start: 0.25rem;
+}
+.inspector-main[data-config-workspace] [data-editor-reset][data-reset-staged="false"] {
+    min-inline-size: var(--editor-target);
+    font-size: 1.2em;
+    padding-inline: 0.35rem;
+}
+.inspector-main[data-config-workspace] [data-editor-reset]:not(:disabled):hover { background: var(--editor-hover); }
+/* Style the real checkbox as a switch; mixed/default remains visibly distinct.
+   In forced-colors mode leave the platform-native checkbox untouched. */
+@media (forced-colors: none) {
+    .inspector-main[data-config-workspace] .inspector-checkbox-label input[type="checkbox"] {
+        appearance: none;
+        position: relative;
+        inline-size: 36px;
+        block-size: 20px;
+        border: 1px solid var(--editor-control-outline);
+        border-radius: 999px;
+        background: var(--editor-layer);
+        cursor: pointer;
+        color: var(--editor-ink);
+    }
+    .inspector-main[data-config-workspace] .inspector-checkbox-label input[type="checkbox"]::before {
+        content: "";
+        position: absolute;
+        inset-block-start: 50%;
+        inset-inline-start: 3px;
+        inline-size: 12px;
+        block-size: 12px;
+        border-radius: 50%;
+        background: currentColor;
+        transform: translateY(-50%);
+    }
+    .inspector-main[data-config-workspace] .inspector-checkbox-label input[type="checkbox"]:checked {
+        background: color-mix(in srgb, var(--color-primary) 38%, var(--editor-surface));
+        border-color: var(--color-primary);
+    }
+    .inspector-main[data-config-workspace] .inspector-checkbox-label input[type="checkbox"]:checked::before {
+        inset-inline-start: auto;
+        inset-inline-end: 3px;
+    }
+    .inspector-main[data-config-workspace] .inspector-checkbox-label input[type="checkbox"]:indeterminate {
+        background: var(--editor-layer);
+        border-color: var(--editor-control-outline);
+    }
+    .inspector-main[data-config-workspace] .inspector-checkbox-label input[type="checkbox"]:indeterminate::before {
+        inset-inline-start: calc(50% - 6px);
+        inset-inline-end: auto;
+        block-size: 3px;
+        border-radius: 2px;
+    }
+}
+/* Draw search glyphs with theme-colored CSS, without new image sources or CSP changes. */
+.inspector-main[data-config-workspace] :is(.inspector-tree-search, .inspector-property-search) {
+    position: relative;
+    --editor-search-offset: 0.8rem;
+}
+.inspector-main[data-config-workspace] .inspector-tree-search { --editor-search-offset: calc(var(--editor-pane-padding) + 0.8rem); }
+.inspector-main[data-config-workspace] :is(.inspector-tree-search, .inspector-property-search):has(input:not([hidden]))::before,
+.inspector-main[data-config-workspace] :is(.inspector-tree-search, .inspector-property-search):has(input:not([hidden]))::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    color: var(--editor-muted);
+}
+.inspector-main[data-config-workspace] :is(.inspector-tree-search, .inspector-property-search):has(input:not([hidden]))::before {
+    inset-inline-start: var(--editor-search-offset);
+    inset-block-start: calc(var(--editor-target) / 2 - 5px);
+    inline-size: 9px;
+    block-size: 9px;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+}
+.inspector-main[data-config-workspace] :is(.inspector-tree-search, .inspector-property-search):has(input:not([hidden]))::after {
+    inset-inline-start: calc(var(--editor-search-offset) + 8px);
+    inset-block-start: calc(var(--editor-target) / 2 + 4px);
+    inline-size: 5px;
+    block-size: 1.5px;
+    background: currentColor;
+    transform: rotate(45deg);
+}
+/* Match the shared input selector's specificity so its padding shorthand
+   cannot override the leading space reserved for the search glyph. */
+.inspector-main[data-config-workspace] :is(.inspector-tree-search, .inspector-property-search) > input[type="search"] {
+    padding-inline-start: calc(0.8rem + 19px);
+}
+.inspector-main[data-config-workspace] .inspector-refresh-glyph { margin-inline-end: 0.4em; }
+.inspector-main[data-config-workspace] .inspector-panel-body {
+    scrollbar-color: color-mix(in srgb, var(--editor-muted) 48%, var(--editor-surface)) transparent;
+}
+@media (min-width: 1100px) {
+    .inspector-main[data-config-workspace] .inspector-divider:hover {
+        background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+    }
+}
+
+/* Use the same interaction rhythm in popovers and staged forms. */
+.inspector-main[data-config-workspace] .inspector-context-actions button { border-radius: var(--editor-control-radius); }
+.inspector-main[data-config-workspace] .inspector-context-actions .inspector-destructive:not(:disabled):hover {
+    background: color-mix(in srgb, var(--color-negative, var(--editor-ink)) 10%, var(--editor-surface));
+}
+.inspector-main[data-config-workspace] .inspector-review-operations > li + li {
+    border-block-start: 1px solid var(--editor-rule);
+}
+.inspector-main[data-config-workspace] .inspector-edit-bar:has([data-inspector-apply]:not([hidden])) {
+    border-block-start-color: var(--color-primary);
+}
+
+/* Shared structural labels and a continuous hierarchy, not an outline per row. */
+.inspector-main[data-config-workspace] [data-inspector-outline] {
+    --editor-tree-indent: 0.65rem;
+    overflow-anchor: none;
+}
+@container editor-tree (max-width: 27rem) {
+    .inspector-main[data-config-workspace] [data-inspector-outline] { --editor-tree-indent: 0.48rem; }
+}
+.inspector-main[data-config-workspace] .inspector-tree-row > [role="group"] {
+    position: relative;
+}
+.inspector-main[data-config-workspace] .inspector-tree-row:is([aria-level="1"], [aria-level="2"], [aria-level="3"], [aria-level="4"], [aria-level="5"], [aria-level="6"]) > [role="group"]::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(min(var(--tree-level), 5) * var(--editor-tree-indent) + 1.45rem);
+    border-inline-start: 1px solid var(--editor-rule);
+    pointer-events: none;
+}
+.inspector-main[data-config-workspace] .inspector-tree-row > .inspector-tree-line {
+    border-inline-start: 0;
+    border-radius: 0;
+    background: transparent;
+}
+.inspector-main[data-config-workspace] .inspector-tree-row > .inspector-tree-line:hover {
+    background: var(--editor-hover);
+    border-radius: var(--editor-control-radius);
+}
+.inspector-main[data-config-workspace] .inspector-tree-row[aria-selected="true"] > .inspector-tree-line {
+    background: color-mix(in srgb, var(--color-primary) 13%, var(--editor-surface));
+    border-radius: var(--editor-control-radius);
+}
+.inspector-main[data-config-workspace] :is(.inspector-tree-title, .inspector-selection-title) {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+.inspector-main[data-config-workspace] #inspector-selection .inspector-width-label { font-size: 0.72em; }
+/* Structure is a lightweight navigator; only Layout uses nested surfaces. */
+.inspector-main[data-config-workspace] .inspector-tree-row[data-tree-container] {
+    margin-block: 0;
+}
+.inspector-main[data-config-workspace] .inspector-tree-row[data-tree-container] > .inspector-tree-line {
+    font-weight: 550;
+}
+.inspector-main[data-config-workspace] .inspector-tree-row > .inspector-tree-line {
+    min-block-size: 1.85rem;
+    padding-block: 0.2rem;
+}
+.inspector-main[data-config-workspace] .inspector-tree-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
+.inspector-main[data-config-workspace] .inspector-selection-context {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.inspector-main[data-config-workspace] .inspector-selection-context[hidden] { display: none; }
+.inspector-main[data-config-workspace] .inspector-property-search[hidden] { display: none; }
+.inspector-main[data-config-workspace] .inspector-structural-icon {
+    display: inline-block;
+    inline-size: 1em;
+    block-size: 1em;
+    object-fit: contain;
+    vertical-align: middle;
+}
+
+/* Layout management uses the existing control surfaces, not the quiet
+   disclosure/filter toolbar styling. Keep the selected name beside the actions. */
+.inspector-main[data-config-workspace] .inspector-layout-management {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--editor-control-gap);
+    flex-basis: 100%;
+    min-inline-size: 0;
+    padding-block: 0.6rem;
+    border-block-start: 1px solid var(--editor-rule);
+}
+.inspector-main[data-config-workspace] .inspector-layout-management-label {
+    font-weight: 650;
+    color: var(--editor-ink);
+    padding-inline-end: 0.4rem;
+    overflow-wrap: anywhere;
+    max-inline-size: 100%;
+}
+.inspector-main[data-config-workspace] .inspector-layout-tools .inspector-layout-management button:not([aria-pressed="true"]) {
+    border-color: var(--editor-secondary-outline);
+    background: var(--editor-control-surface);
+    color: var(--editor-ink);
+    white-space: normal;
+}
+.inspector-main[data-config-workspace] .inspector-layout-tools .inspector-layout-management button.inspector-destructive {
+    color: var(--color-negative, var(--editor-ink));
+}
+.inspector-main[data-config-workspace] .inspector-layout-tools .inspector-layout-management button:not(:disabled):is(:hover, :focus-visible) {
+    background: var(--editor-hover);
+}
+.inspector-main[data-config-workspace] .inspector-layout-management .inspector-edit-field {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+.inspector-main[data-config-workspace] .inspector-layout-management > .inspector-muted {
+    flex-basis: 100%;
+}
+
+/* Global settings are selectable configuration objects too. Reuse the same
+   region surface and row treatment, even when a section has no children. */
+.inspector-main[data-config-workspace] .inspector-global-layout {
+    display: grid;
+    gap: 0.35rem;
+    min-inline-size: 0;
+    padding: 4px;
+    background: var(--editor-surface);
+    border: 1px solid var(--editor-rule);
+    border-radius: var(--editor-control-radius);
+}
+.inspector-main[data-config-workspace] .inspector-global-layout > .inspector-layout-row {
+    border-block-end: 1px solid var(--editor-rule);
+    font-weight: 650;
+}
+.inspector-main[data-config-workspace] .inspector-global-layout > .inspector-layout-row:only-child {
+    border-block-end: 0;
+}
+
+/* Property collections can be much deeper than widget compositions. Use
+   compact guides instead of accumulating widget boxes and their padding. */
+.inspector-main[data-config-workspace] .inspector-card-block[data-layout-collection] {
+    margin: 0;
+    padding: 0;
+}
+.inspector-main[data-config-workspace] :is([data-layout-collection], [data-layout-collection-owner]) > .inspector-container {
+    margin-inline-start: 0;
+    padding-inline-start: 4px;
+    border-inline-start: 1px solid var(--editor-rule);
+}
+.inspector-main[data-config-workspace] [data-layout-collection="collection"] > .inspector-layout-row > .inspector-card {
+    font-weight: 550;
+}
+.inspector-main[data-config-workspace] [data-tree-collection="collection"] > .inspector-tree-line {
+    font-weight: 550;
+}
+.inspector-main[data-config-workspace] [data-tree-collection] > .inspector-tree-line {
+    margin-inline-start: calc(min(var(--tree-level), 5) * var(--editor-tree-indent));
+}
+/* Preserve the width ratio when there is room, but never squeeze an expanded
+   collection into a column narrower than a usable list. The original ordered
+   column view and explicit Focus Column controls remain unchanged. */
+.inspector-main[data-config-workspace] .inspector-columns:not([data-editor-columns]):has([data-layout-collection] > details[open]) {
+    flex-wrap: wrap;
+}
+.inspector-main[data-config-workspace] .inspector-columns:not([data-editor-columns]):has([data-layout-collection] > details[open]) > [data-width] {
+    min-inline-size: min(100%, 16rem);
+}
+@container (max-width: 18rem) {
+    .inspector-main[data-config-workspace] .inspector-region:has([data-layout-collection] > details[open])
+        .inspector-integrated-disclosure > .inspector-container {
+        margin-inline-start: 0;
+        padding-inline-start: 4px;
+    }
+    /* Do not turn a title into a column of single letters. The full title is
+       still the card's accessible name, native tooltip and Settings heading. */
+    .inspector-main[data-config-workspace] [data-layout-collection] > .inspector-layout-row > .inspector-card {
+        padding-inline: 0.3rem;
+        gap: 0.2rem;
+    }
+    .inspector-main[data-config-workspace] [data-layout-collection] > .inspector-layout-row > .inspector-card > .inspector-icon {
+        display: none;
+    }
+    .inspector-main[data-config-workspace] [data-layout-collection] > .inspector-layout-row .inspector-card-name {
+        flex: 1 1 0;
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .inspector-main[data-config-workspace] [data-layout-collection] > .inspector-layout-row .inspector-card-title {
+        overflow-wrap: normal;
+        white-space: nowrap;
+    }
+}
+
+/* Global objects do not need a full-width empty dashboard column. */
+.inspector-main[data-config-workspace] .inspector-global-layout {
+    inline-size: 100%;
+    max-inline-size: 68rem;
+    align-self: start;
+}
+.inspector-main[data-config-workspace] .inspector-card-title {
+    overflow-wrap: break-word;
+}
+
+/* Workspace actions align with the selector, rather than compact canvas rows. */
+.inspector-main[data-config-workspace] .inspector-picker > [data-navigation-actions] {
+    align-self: stretch;
+    block-size: auto;
+    min-inline-size: var(--editor-target);
+}
+
+/* Dashboard sizes are indicated by the existing labels. Canvas dividers are
+   editor-only and share a minimum width so all columns use the same format. */
+.inspector-main[data-config-workspace] .inspector-columns[data-editor-columns] {
+    flex-direction: row;
+}
+.inspector-main[data-config-workspace] [data-editor-columns] > [data-width] {
+    flex: var(--editor-column-grow, 1) 0 160px;
+    position: relative;
+}
+.inspector-main[data-config-workspace] .inspector-column-divider {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: -9px;
+    inline-size: 8px;
+    z-index: 1;
+    cursor: col-resize;
+    touch-action: none;
+}
+.inspector-main[data-config-workspace] .inspector-column-divider::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 3px;
+    inset-block-start: 0.5rem;
+    inline-size: 2px;
+    block-size: 2.4rem;
+    border-radius: 2px;
+    background: var(--editor-rule);
+}
+.inspector-main[data-config-workspace] .inspector-column-divider:is(:hover, :focus-visible)::before {
+    background: var(--color-primary);
+}
+@media (max-width: 1099px) {
+    .inspector-main[data-config-workspace] .inspector-columns[data-editor-columns] { flex-direction: column; }
+}
+@container editor-layout (max-width: 340px) {
+    .inspector-main[data-config-workspace] .inspector-columns[data-editor-columns] { flex-direction: column; }
+}
+@container editor-layout (max-width: 500px) {
+    .inspector-main[data-config-workspace] .inspector-columns[data-editor-columns]:has(> :nth-child(3)) { flex-direction: column; }
+}
+.inspector-main[data-config-workspace] .inspector-columns[data-editor-columns]:not([data-horizontal]) > [data-width] {
+    flex: none;
+}
+.inspector-main[data-config-workspace] .inspector-columns[data-editor-columns]:not([data-horizontal]) .inspector-column-divider,
+.inspector-main[data-config-workspace] [data-reset-column-widths][hidden] {
+    display: none;
+}
+.inspector-main[data-config-workspace] .inspector-card:is([data-layout-kind]):not([data-layout-kind="section"], [data-layout-kind="column"])
+    .inspector-card-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.inspector-main[data-config-workspace] .inspector-card-name {
+    min-inline-size: 0;
+    flex: 1 1 auto;
+}
+.inspector-main[data-config-workspace] .inspector-card-name:has(.inspector-widget-type, > .inspector-member-count) {
+    display: flex;
+    align-items: baseline;
+    column-gap: 0.45rem;
+}
+.inspector-main[data-config-workspace] .inspector-card-name > :is(.inspector-widget-type, .inspector-member-count) { flex: none; }
+.inspector-main[data-config-workspace] [data-inspector-mode][data-display="expired"] {
+    font-weight: 650;
+    color: var(--editor-ink);
+    border: 1px solid var(--editor-secondary-outline);
+}
+@media (max-width: 739px), (max-height: 649px) {
+    .inspector-main[data-config-workspace] .inspector-layout-tools {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 3;
+        background: var(--editor-canvas);
+    }
+}
+
+.inspector-main[data-config-workspace] [data-settings-only] :is(.inspector-settings-group, .inspector-more-settings) {
+    max-inline-size: 48rem;
+}
+.inspector-main[data-config-workspace] [data-settings-only] [data-inspector-property-search] { max-inline-size: 38rem; }
+.inspector-main[data-config-workspace] [data-settings-only] .inspector-property .inspector-edit-property {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    max-inline-size: 32rem;
+}
+.inspector-main[data-config-workspace] .inspector-readonly-value {
+    display: block;
+    max-inline-size: 42rem;
+    padding: 0.36rem 0.52rem;
+    border: 1px solid var(--editor-rule);
+    border-radius: var(--editor-control-radius);
+    background: var(--editor-canvas);
+    overflow-wrap: anywhere;
+}
+.inspector-main[data-config-workspace] .inspector-layout-management button[data-labeled-actions] {
+    inline-size: auto;
+    padding-inline: 0.6rem;
+    align-self: center;
+}
+.inspector-main[data-config-workspace] [data-labeled-actions]::before { content: none; }
+.inspector-main[data-config-workspace] .inspector-root-files li {
+    padding-inline: 0.6rem;
+    border-block-end: 1px solid var(--editor-rule);
+    border-radius: 0;
+}
+.inspector-main[data-config-workspace] .inspector-root-files li:focus-within { background: var(--editor-hover); }
+.inspector-main[data-config-workspace] .inspector-root-files button.inspector-context-trigger {
+    border-color: var(--editor-rule);
+}
+.inspector-main[data-config-workspace] .inspector-pending-count {
+    color: var(--color-primary);
+    border: 1px solid var(--editor-rule);
+    border-radius: var(--editor-control-radius);
+    background: var(--editor-layer);
+    padding: 0.15rem 0.5rem;
+    font-weight: 650;
+}
+.inspector-main[data-config-workspace] [data-inspector-mode][data-display="refreshing"] {
+    color: var(--color-primary);
+}
+.inspector-main[data-config-workspace] .inspector-layout-tools {
+    border-block-end: 1px solid var(--editor-rule);
+}
+.inspector-main[data-config-workspace] :is(.inspector-divider, .inspector-column-divider):not(:hover, :focus-visible)::before {
+    background: var(--editor-secondary-outline);
+}
+.inspector-main[data-config-workspace] .inspector-container .inspector-integrated-disclosure > .inspector-container {
+    margin-inline-start: calc(var(--editor-disclosure-target) / 4);
+    padding-inline-start: 0.3rem;
+}
+.inspector-main[data-config-workspace] .inspector-container [data-layout-collection="collection"] > .inspector-container {
+    margin-inline-start: 0;
+    padding-inline-start: 0.2rem;
+}
+.inspector-main[data-config-workspace] .inspector-card-block[data-layout-group-boundary]:has(> details[open]) {
+    margin-block: 0.18rem;
+    padding-block: 0.1rem;
+    background: var(--editor-layer);
+    border-radius: var(--editor-control-radius);
+    box-shadow: inset 0 0 0 1px var(--editor-secondary-outline);
+}
+.inspector-main[data-config-workspace] [data-layout-group-boundary]:has(> details[open]) > .inspector-layout-row {
+    border-block-end: 1px solid var(--editor-rule);
+}

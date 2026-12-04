@@ -131,6 +131,7 @@ func (widget *calendarWidget) update(ctx context.Context) {
 		widget.cachedSources,
 		windowStart,
 		windowEnd,
+		widget.Providers,
 	)
 
 	if !widget.canContinueUpdateAfterHandlingErr(err) {

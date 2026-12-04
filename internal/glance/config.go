@@ -2,6 +2,7 @@ package glance
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"iter"
 	"log/slog"
 	"maps"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -42,7 +43,11 @@ type config struct {
 		AssetsPath          string   `yaml:"assets-path"`
 		BaseURL             string   `yaml:"base-url"`
 		FrontendDiagnostics bool     `yaml:"frontend-diagnostics"`
-		PersonalState       struct {
+		ConfigInspector     struct {
+			Enabled bool                 `yaml:"enabled"`
+			Editor  configEditorSettings `yaml:"editor"`
+		} `yaml:"config-inspector"`
+		PersonalState struct {
 			Enabled bool   `yaml:"enabled"`
 			Path    string `yaml:"path"`
 		} `yaml:"personal-state"`
@@ -52,12 +57,16 @@ type config struct {
 	} `yaml:"server"`
 
 	Auth struct {
-		SecretKey string                     `yaml:"secret-key"`
-		Users     map[string]*user           `yaml:"users"`
-		OIDC      oidcConfig                 `yaml:"oidc"`
-		Groups    map[string]authGroupConfig `yaml:"groups"`
-		Access    authAccessConfig           `yaml:"access"`
-		Guest     authGuestConfig            `yaml:"guest"`
+		SecretKey                  string                     `yaml:"secret-key"`
+		Users                      map[string]*user           `yaml:"users"`
+		OIDC                       oidcConfig                 `yaml:"oidc"`
+		Groups                     map[string]authGroupConfig `yaml:"groups"`
+		Access                     authAccessConfig           `yaml:"access"`
+		Guest                      authGuestConfig            `yaml:"guest"`
+		ConfigInspectorWriters     configInspectorGrants      `yaml:"config-inspector-writers"`
+		ConfigInspector            configInspectorGrants      `yaml:"config-inspector"`
+		ConfigEditorProfileWriters configInspectorGrants      `yaml:"config-editor-profile-writers"`
+		ConfigEditorRouteWriters   configInspectorGrants      `yaml:"config-editor-route-writers"`
 	} `yaml:"auth"`
 
 	Playwright redditBrowserConfig `yaml:"playwright"`
@@ -73,18 +82,21 @@ type config struct {
 		themeProperties `yaml:",inline"`
 
 		DisablePicker bool                                     `yaml:"disable-picker"`
-		Presets       orderedYAMLMap[string, *themeProperties] `yaml:"presets"`
+		Presets       orderedYAMLMap[string, *themeProperties] `yaml:"presets" editor-semantic:"named-settings"`
 	} `yaml:"theme"`
 
 	Branding struct {
+		ShowWhatsNew       bool          `yaml:"show-whats-new"`
+		ShowAnnouncements  bool          `yaml:"show-announcements"`
+		ShowGithubStar     bool          `yaml:"show-github-star"`
 		HideFooter         bool          `yaml:"hide-footer"`
 		CustomFooter       template.HTML `yaml:"custom-footer"`
 		LogoText           string        `yaml:"logo-text"`
-		LogoURL            string        `yaml:"logo-url"`
-		FaviconURL         string        `yaml:"favicon-url"`
+		LogoURL            string        `yaml:"logo-url" editor-semantic:"branding-asset-image"`
+		FaviconURL         string        `yaml:"favicon-url" editor-semantic:"branding-asset-image"`
 		FaviconType        string        `yaml:"-"`
 		AppName            string        `yaml:"app-name"`
-		AppIconURL         string        `yaml:"app-icon-url"`
+		AppIconURL         string        `yaml:"app-icon-url" editor-semantic:"branding-asset-image"`
 		AppBackgroundColor string        `yaml:"app-background-color"`
 	} `yaml:"branding"`
 
@@ -99,6 +111,7 @@ type config struct {
 	// configuration so administrators do not lose validation coverage.
 	recoverableErrors   []error                    `yaml:"-"`
 	propertyDiagnostics []configPropertyDiagnostic `yaml:"-"`
+	editSemanticDigest  [sha256.Size]byte          `yaml:"-"`
 }
 
 type user struct {
@@ -156,11 +169,11 @@ type page struct {
 	Title                  string          `yaml:"name"`
 	Icon                   customIconField `yaml:"icon"`
 	Slug                   string          `yaml:"slug"`
-	Width                  string          `yaml:"width"`
-	DesktopNavigationWidth string          `yaml:"desktop-navigation-width"`
-	ShowMobileHeader       bool            `yaml:"show-mobile-header"`
-	HideDesktopNavigation  bool            `yaml:"hide-desktop-navigation"`
-	CenterVertically       bool            `yaml:"center-vertically"`
+	Width                  string          `yaml:"width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Layout"`
+	DesktopNavigationWidth string          `yaml:"desktop-navigation-width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Navigation"`
+	ShowMobileHeader       bool            `yaml:"show-mobile-header" editor-group:"Navigation"`
+	HideDesktopNavigation  bool            `yaml:"hide-desktop-navigation" editor-group:"Navigation"`
+	CenterVertically       bool            `yaml:"center-vertically" editor-group:"Layout" editor-help:"Center content within the page."`
 	Theme                  themeProperties `yaml:"theme"`
 	HeadWidgets            widgets         `yaml:"head-widgets"`
 	BottomWidgets          widgets         `yaml:"bottom-widgets"`
@@ -178,9 +191,13 @@ type configSourceLocation struct {
 }
 
 type parsedYAMLConfig struct {
-	Contents []byte
-	Includes map[string]struct{}
-	Sources  []configSourceLocation
+	Contents             []byte
+	Includes             map[string]struct{}
+	Sources              []configSourceLocation
+	inspector            *configInspectorSources
+	inspectorOccurrences []uint16
+	inspectorSourceOnly  bool
+	editLines            []configEditLine
 }
 
 type configDiagnostic struct {
@@ -214,40 +231,43 @@ func (e *configWatcherReloadError) Unwrap() error {
 }
 
 type configSemanticSources struct {
-	analytics            int
-	analyticsProvider    int
-	analyticsEndpoint    int
-	root                 int
-	server               int
-	personalState        int
-	personalStatePath    int
-	assetsPath           int
-	auth                 int
-	authSecret           int
-	authUsers            int
-	users                map[string]int
-	authGroups           int
-	authGroup            map[string]int
-	authAccess           int
-	authAccessDashboards int
-	authAccessDashboard  map[string]int
-	authOIDC             int
-	authOIDCIssuer       int
-	authOIDCClientID     int
-	authOIDCSecret       int
-	authOIDCRedirect     int
-	dashboards           int
-	dashboard            map[string]int
-	widgetDefaults       int
-	widgetDefaultsGlobal int
-	widgetDefaultType    map[string]int
-	theme                int
-	themePresets         int
-	themePreset          map[string]int
-	footerMicroLeft      []int
-	footerMicroRight     []int
-	pages                int
-	page                 []configPageSemanticSources
+	analytics                  int
+	analyticsProvider          int
+	analyticsEndpoint          int
+	root                       int
+	server                     int
+	serverConfigInspector      int
+	personalState              int
+	personalStatePath          int
+	assetsPath                 int
+	auth                       int
+	authConfigInspector        int
+	authConfigInspectorWriters int
+	authSecret                 int
+	authUsers                  int
+	users                      map[string]int
+	authGroups                 int
+	authGroup                  map[string]int
+	authAccess                 int
+	authAccessDashboards       int
+	authAccessDashboard        map[string]int
+	authOIDC                   int
+	authOIDCIssuer             int
+	authOIDCClientID           int
+	authOIDCSecret             int
+	authOIDCRedirect           int
+	dashboards                 int
+	dashboard                  map[string]int
+	widgetDefaults             int
+	widgetDefaultsGlobal       int
+	widgetDefaultType          map[string]int
+	theme                      int
+	themePresets               int
+	themePreset                map[string]int
+	footerMicroLeft            []int
+	footerMicroRight           []int
+	pages                      int
+	page                       []configPageSemanticSources
 }
 
 type configPageSemanticSources struct {
@@ -511,23 +531,44 @@ func normalizeAndValidateCompiledConfigWithSources(
 }
 
 func newConfigFromParsedYAML(parsed *parsedYAMLConfig) (*config, error) {
-	// Expansion can add lines. Keep the watcher's original include/source map
-	// unchanged and give this compilation its own expanded source mapping.
-	compiled := *parsed
-	parsed = &compiled
-	contents, err := parseConfigVariablesWithSources(parsed.Contents, parsed)
+	expanded, err := expandConfigVariables(parsed, configVariableReads{lookupEnv: os.LookupEnv, readFile: os.ReadFile})
 	if err != nil {
 		return nil, err
 	}
+	return compileExpandedConfig(expanded, true)
+}
 
+func expandConfigVariables(parsed *parsedYAMLConfig, reads configVariableReads) (*parsedYAMLConfig, error) {
+	// Expansion can add lines. Keep the watcher's original include/source map
+	// unchanged and give this compilation its own expanded source mapping.
+	compiled := *parsed
+	contents, err := reads.expand(parsed.Contents, &compiled)
+	if err != nil {
+		return nil, err
+	}
+	compiled.Contents = contents
+	return &compiled, nil
+}
+
+func compileExpandedConfig(parsed *parsedYAMLConfig, logDefaults bool) (*config, error) {
+	contents := parsed.Contents
 	config := &config{}
 	config.Server.Port = 8080
+	config.Branding.ShowWhatsNew = true
+	config.Branding.ShowAnnouncements = true
+	config.Branding.ShowGithubStar = true
 
-	err = yaml.Unmarshal(contents, config)
+	err := yaml.Unmarshal(contents, config)
 	if err != nil {
 		return nil, configDiagnosticFromYAMLError(parsed, err)
 	}
-	config.propertyDiagnostics, err = inspectConfigProperties(contents, parsed)
+	if config.Server.ConfigInspector.Enabled {
+		config.propertyDiagnostics, err = inspectConfigProperties(contents, parsed, func(root *yaml.Node) {
+			config.editSemanticDigest = configEditSemanticDigest(root)
+		})
+	} else {
+		config.propertyDiagnostics, err = inspectConfigProperties(contents, parsed)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -550,6 +591,9 @@ func newConfigFromParsedYAML(parsed *parsedYAMLConfig) (*config, error) {
 	recoverAssetsPathError(config, parsed, semanticSources)
 
 	if err = isConfigStateValidWithSources(config, parsed, semanticSources); err != nil {
+		return nil, err
+	}
+	if err = validateConfigInspector(config, parsed, semanticSources); err != nil {
 		return nil, err
 	}
 
@@ -633,8 +677,13 @@ func newConfigFromParsedYAML(parsed *parsedYAMLConfig) (*config, error) {
 		}
 	}
 
-	logWidgetDefaultsConfigured(config.WidgetDefaults, defaultsLogSummary)
+	if logDefaults {
+		logWidgetDefaultsConfigured(config.WidgetDefaults, defaultsLogSummary)
+	}
 
+	if err := validateConfiguredFileProfiles(config); err != nil {
+		return nil, semanticConfigDiagnostic(parsed, semanticSources.pages, err)
+	}
 	if err := normalizeAndValidateCompiledConfigWithSources(config, parsed, semanticSources); err != nil {
 		return nil, err
 	}
@@ -775,9 +824,23 @@ func parseConfigVariables(contents []byte) ([]byte, error) {
 }
 
 func parseConfigVariablesWithSources(contents []byte, parsed *parsedYAMLConfig) ([]byte, error) {
+	return configVariableReads{lookupEnv: os.LookupEnv, readFile: os.ReadFile}.expand(contents, parsed)
+}
+
+type configVariableReads struct {
+	lookupEnv        func(string) (string, bool)
+	readFile         func(string) ([]byte, error)
+	maxExpandedBytes int
+}
+
+func (reads configVariableReads) expand(contents []byte, parsed *parsedYAMLConfig) ([]byte, error) {
 	var err error
 	generatedLine := 0
 	errorLine := 0
+	expandedBytes := len(contents)
+	if reads.maxExpandedBytes > 0 && expandedBytes > reads.maxExpandedBytes {
+		return nil, errors.New("configuration expansion exceeds its size limit")
+	}
 
 	replaceFunc := func(match []byte) []byte {
 		if err != nil {
@@ -794,6 +857,7 @@ func parseConfigVariablesWithSources(contents []byte, parsed *parsedYAMLConfig) 
 		prefix := string(groups[1])
 		if prefix == `\` {
 			if len(match) >= 2 {
+				expandedBytes--
 				return match[1:]
 			} else {
 				return nil
@@ -803,7 +867,7 @@ func parseConfigVariablesWithSources(contents []byte, parsed *parsedYAMLConfig) 
 		typeAsString, variableName := string(groups[2]), string(groups[3])
 		variableType := ternary(typeAsString == "", configVarTypeEnv, typeAsString)
 
-		parsedValue, returnOriginal, localErr := parseConfigVariableOfType(variableType, variableName)
+		parsedValue, returnOriginal, localErr := reads.resolve(variableType, variableName)
 		if localErr != nil {
 			err = fmt.Errorf("parsing variable: %w", localErr)
 			errorLine = generatedLine
@@ -814,6 +878,14 @@ func parseConfigVariablesWithSources(contents []byte, parsed *parsedYAMLConfig) 
 			return match
 		}
 
+		if reads.maxExpandedBytes > 0 {
+			expandedBytes += len(prefix) + len(parsedValue) - len(match)
+			if expandedBytes > reads.maxExpandedBytes {
+				err = errors.New("configuration expansion exceeds its size limit")
+				errorLine = generatedLine
+				return nil
+			}
+		}
 		return []byte(prefix + parsedValue)
 	}
 
@@ -851,15 +923,19 @@ func parseConfigVariablesWithSources(contents []byte, parsed *parsedYAMLConfig) 
 	return bytes.Join(lines, []byte("\n")), nil
 }
 
-// When the bool return value is true, it indicates that the caller should use the original value
 func parseConfigVariableOfType(variableType, variableName string) (string, bool, error) {
+	return configVariableReads{lookupEnv: os.LookupEnv, readFile: os.ReadFile}.resolve(variableType, variableName)
+}
+
+// A true bool return tells the caller to retain the original expression.
+func (reads configVariableReads) resolve(variableType, variableName string) (string, bool, error) {
 	switch variableType {
 	case configVarTypeEnv:
 		if !envVariableNamePattern.MatchString(variableName) {
 			return "", true, nil
 		}
 
-		v, found := os.LookupEnv(variableName)
+		v, found := reads.lookupEnv(variableName)
 		if !found {
 			return "", false, fmt.Errorf("environment variable %s not found", variableName)
 		}
@@ -867,7 +943,7 @@ func parseConfigVariableOfType(variableType, variableName string) (string, bool,
 		return v, false, nil
 	case configVarTypeSecret:
 		secretPath := filepath.Join("/run/secrets", variableName)
-		secret, err := os.ReadFile(secretPath)
+		secret, err := reads.readFile(secretPath)
 		if err != nil {
 			return "", false, fmt.Errorf("reading secret file: %w", err)
 		}
@@ -878,7 +954,7 @@ func parseConfigVariableOfType(variableType, variableName string) (string, bool,
 			return "", true, nil
 		}
 
-		filePath, found := os.LookupEnv(variableName)
+		filePath, found := reads.lookupEnv(variableName)
 		if !found {
 			return "", false, fmt.Errorf("readFileFromEnv: environment variable %s not found", variableName)
 		}
@@ -887,7 +963,7 @@ func parseConfigVariableOfType(variableType, variableName string) (string, bool,
 			return "", false, fmt.Errorf("readFileFromEnv: file path %s is not absolute", filePath)
 		}
 
-		fileContents, err := os.ReadFile(filePath)
+		fileContents, err := reads.readFile(filePath)
 		if err != nil {
 			return "", false, fmt.Errorf("readFileFromEnv: reading file from %s: %w", variableName, err)
 		}
@@ -1162,16 +1238,23 @@ func resolveInvalidMicroWidgetDiagnostics(
 ) {
 	for _, candidate := range items {
 		invalid, ok := candidate.(*invalidConfiguredMicroWidget)
-		if !ok || invalid.ConfigError == nil {
-			continue
+		if ok {
+			resolveInvalidMicroWidgetDiagnostic(parsed, invalid, issues)
 		}
-
-		diagnostic := semanticConfigDiagnostic(parsed, invalid.configLine, invalid.ConfigError)
-		invalid.configError = diagnostic
-		invalid.ConfigError = diagnostic
-		invalid.Error = diagnostic
-		*issues = append(*issues, diagnostic)
 	}
+}
+
+// Footer and nested micro-widgets use the same source-aware diagnostics.
+// Their captured line follows the item even if the micro list was sorted.
+func resolveInvalidMicroWidgetDiagnostic(parsed *parsedYAMLConfig, invalid *invalidConfiguredMicroWidget, issues *[]error) {
+	if invalid.ConfigError == nil {
+		return
+	}
+	diagnostic := semanticConfigDiagnostic(parsed, invalid.configLine, invalid.ConfigError)
+	invalid.configError = diagnostic
+	invalid.ConfigError = diagnostic
+	invalid.Error = diagnostic
+	*issues = append(*issues, diagnostic)
 }
 
 func initializeConfiguredWidget(
@@ -1223,6 +1306,13 @@ func resolveInvalidWidgetDiagnostics(
 		candidate := widgetList[i]
 		source := widgetSourceAt(sources, i)
 
+		// An embedded *invalidConfiguredWidget does not make a micro-widget
+		// satisfy the concrete ordinary-widget assertion below. Collect its
+		// diagnostic explicitly so strict candidate validation rejects it.
+		if invalid, ok := candidate.(*invalidConfiguredMicroWidget); ok {
+			resolveInvalidMicroWidgetDiagnostic(parsed, invalid, issues)
+			continue
+		}
 		if invalid, ok := candidate.(*invalidConfiguredWidget); ok {
 			generatedLine := source.line
 			if generatedLine == 0 {
@@ -1314,11 +1404,31 @@ func recursiveParseYAMLIncludes(mainFilePath string, includes map[string]struct{
 }
 
 func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[string]struct{}, depth int) (*parsedYAMLConfig, error) {
+	return readConfigIncludes(mainFilePath, includes, depth, nil, 0, 0)
+}
+
+type configIncludeReader func(string, int) ([]byte, bool, os.FileInfo, error)
+
+func readConfigIncludes(mainFilePath string, includes map[string]struct{}, depth int, inspection *configInspectorSources, parent, directiveLine int) (*parsedYAMLConfig, error) {
+	var read configIncludeReader = func(path string, _ int) ([]byte, bool, os.FileInfo, error) {
+		contents, err := os.ReadFile(path)
+		return contents, false, nil, err
+	}
+	if inspection != nil {
+		read = inspection.read
+	}
+	return expandConfigIncludes(mainFilePath, includes, depth, inspection, parent, directiveLine, read)
+}
+
+func expandConfigIncludes(mainFilePath string, includes map[string]struct{}, depth int, inspection *configInspectorSources, parent, directiveLine int, read configIncludeReader) (*parsedYAMLConfig, error) {
+	if configEditInternalFile(mainFilePath) {
+		return nil, errors.New("configuration cannot include internal editor recovery state")
+	}
 	if depth > CONFIG_INCLUDE_RECURSION_DEPTH_LIMIT {
 		return nil, fmt.Errorf("recursion depth limit of %d reached", CONFIG_INCLUDE_RECURSION_DEPTH_LIMIT)
 	}
 
-	mainFileContents, err := os.ReadFile(mainFilePath)
+	mainFileContents, contained, editInfo, err := read(mainFilePath, parent)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", mainFilePath, err)
 	}
@@ -1328,6 +1438,13 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 		return nil, fmt.Errorf("getting absolute path of %s: %w", mainFilePath, err)
 	}
 	mainFileDir := filepath.Dir(mainFileAbsPath)
+	occurrence := 0
+	if inspection != nil {
+		occurrence = inspection.add(mainFileAbsPath, mainFileContents, parent, directiveLine, contained)
+		if occurrence != 0 && editInfo != nil {
+			inspection.editFiles[occurrence] = configEditSource{mainFileAbsPath, mainFileContents, editInfo}
+		}
+	}
 
 	if includes == nil {
 		includes = make(map[string]struct{})
@@ -1336,8 +1453,14 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 	lines := bytes.Split(mainFileContents, []byte("\n"))
 	expandedLines := make([][]byte, 0, len(lines))
 	sources := make([]configSourceLocation, 0, len(lines))
+	var occurrences []uint16
+	var editLines []configEditLine
+	captureEditLines := inspection != nil && inspection.editFiles != nil
+	nextOffset := 0
 
 	for lineIndex, line := range lines {
+		offset := nextOffset
+		nextOffset += len(line) + 1 // The split removes one LF between physical lines.
 		matches := configIncludePattern.FindSubmatch(line)
 		if len(matches) == 0 {
 			expandedLines = append(expandedLines, line)
@@ -1345,6 +1468,13 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 				File: mainFileAbsPath,
 				Line: lineIndex + 1,
 			})
+			if inspection != nil && inspection.failure.Code == "" && len(occurrences) < configInspectorMaxLines {
+				// The inspector caps occurrence IDs well below uint16 capacity.
+				occurrences = append(occurrences, uint16(occurrence))
+				if captureEditLines {
+					editLines = append(editLines, configEditLine{offset: offset})
+				}
+			}
 			continue
 		}
 
@@ -1368,7 +1498,7 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 
 		includes[includeFileAbsPath] = struct{}{}
 
-		included, err := recursiveParseYAMLIncludesWithSources(includeFileAbsPath, includes, depth+1)
+		included, err := expandConfigIncludes(includeFileAbsPath, includes, depth+1, inspection, occurrence, lineIndex+1, read)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"resolving include %s:%d: %w",
@@ -1388,13 +1518,43 @@ func recursiveParseYAMLIncludesWithSources(mainFilePath string, includes map[str
 			expandedLines = append(expandedLines, []byte(indent+string(includedLines[i])))
 			sources = append(sources, included.Sources[i])
 		}
+		if inspection != nil && inspection.failure.Code == "" && len(occurrences)+len(included.inspectorOccurrences) <= configInspectorMaxLines {
+			occurrences = append(occurrences, included.inspectorOccurrences...)
+			if captureEditLines {
+				for _, line := range included.editLines {
+					line.indent += len(indent)
+					editLines = append(editLines, line)
+				}
+			}
+		}
+	}
+
+	if inspection != nil && len(sources) > configInspectorMaxLines {
+		// A nested expansion may stop collection first. Report the root's
+		// complete line count for this failure once normal loading finishes.
+		if inspection.failure.Code == "" || (depth == 0 && inspection.failure.Code == "expanded-lines") {
+			inspection.failure = configInspectorFailure{"expanded-lines", len(sources), configInspectorMaxLines}
+		}
+		occurrences = nil
+		editLines = nil
 	}
 
 	return &parsedYAMLConfig{
-		Contents: bytes.Join(expandedLines, []byte("\n")),
-		Includes: includes,
-		Sources:  sources,
+		Contents:             bytes.Join(expandedLines, []byte("\n")),
+		Includes:             includes,
+		Sources:              sources,
+		inspector:            inspection,
+		inspectorOccurrences: occurrences,
+		editLines:            editLines,
 	}, nil
+}
+
+type configWatchOptions struct {
+	inspect     func() bool
+	coordinate  func(func())
+	watchStatus func(bool)
+	consume     func(*parsedYAMLConfig) (configWatchConsumption, *parsedYAMLConfig)
+	guard       func(func() error) error
 }
 
 func configFilesWatcherWithSources(
@@ -1402,164 +1562,221 @@ func configFilesWatcherWithSources(
 	lastParsed *parsedYAMLConfig,
 	onChange func(newParsed *parsedYAMLConfig),
 	onErr func(error),
+	observe ...func() bool,
+) (func() error, error) {
+	options := configWatchOptions{}
+	if len(observe) != 0 {
+		options.inspect = observe[0]
+	}
+	return watchConfigFiles(mainFilePath, lastParsed, func(parsed *parsedYAMLConfig) error {
+		onChange(parsed)
+		return nil
+	}, onErr, options)
+}
+
+func watchConfigFiles(
+	mainFilePath string,
+	lastParsed *parsedYAMLConfig,
+	onChange func(newParsed *parsedYAMLConfig) error,
+	onErr func(error),
+	options configWatchOptions,
 ) (func() error, error) {
 	mainFileAbsPath, err := filepath.Abs(mainFilePath)
 	if err != nil {
 		return nil, fmt.Errorf("getting absolute path of main file: %w", err)
 	}
-
-	lastParsed.Includes[mainFileAbsPath] = struct{}{}
-
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, fmt.Errorf("creating watcher: %w", err)
 	}
 
-	updateWatchedFiles := func(previousWatched map[string]struct{}, newWatched map[string]struct{}) {
-		for filePath := range previousWatched {
-			if _, ok := newWatched[filePath]; !ok {
-				if err := watcher.Remove(filePath); err != nil {
-					slog.Warn("Could not remove configuration file from watcher", "path", filePath, "error", err)
+	var targets map[string]struct{}
+	setWatchStatus := func(healthy bool) {
+		if options.watchStatus != nil {
+			options.watchStatus(healthy)
+		}
+	}
+	updateWatches := func(includes map[string]struct{}) bool {
+		files := make(map[string]struct{}, len(includes)+1)
+		for name := range includes {
+			files[name] = struct{}{}
+		}
+		files[mainFileAbsPath] = struct{}{}
+		registrations := maps.Clone(files)
+		for name := range files {
+			// A file watch follows the original inode, including symlink
+			// targets. Its directory also signals replacement and recreation.
+			for dir := filepath.Dir(name); ; dir = filepath.Dir(dir) {
+				registrations[dir] = struct{}{}
+				if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
+					break
 				}
 			}
 		}
+		targets = registrations
 
-		for filePath := range newWatched {
-			if _, ok := previousWatched[filePath]; !ok {
-				if err := watcher.Add(filePath); err != nil {
-					slog.Warn(
-						"Could not add configuration file to watcher",
-						"path", filePath,
-						"error", err,
-					)
+		registered := make(map[string]struct{})
+		for _, name := range watcher.WatchList() {
+			if _, wanted := registrations[name]; !wanted {
+				if err := watcher.Remove(name); err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
+					slog.Warn("Could not remove configuration watcher registration", "path", name, "error", err)
+				}
+			} else {
+				registered[name] = struct{}{}
+			}
+		}
+		healthy := true
+		for name := range registrations {
+			if _, exists := registered[name]; exists {
+				continue
+			}
+			if err := watcher.Add(name); err != nil {
+				healthy = false
+				if !errors.Is(err, os.ErrNotExist) {
+					slog.Warn("Could not add configuration watcher registration", "path", name, "error", err)
 				}
 			}
 		}
+		return healthy
 	}
-
-	updateWatchedFiles(nil, lastParsed.Includes)
-
-	// needed for lastParsed because it gets updated in multiple goroutines
-	mu := sync.Mutex{}
-
-	callbackMu := sync.Mutex{}
-
-	parseAndCompareBeforeCallback := func() {
-		callbackMu.Lock()
-		defer callbackMu.Unlock()
-
-		currentParsed, err := parseYAMLIncludesWithSources(mainFilePath)
-		if err != nil {
-			onErr(&configWatcherReloadError{cause: err})
-			return
-		}
-
-		currentParsed.Includes[mainFileAbsPath] = struct{}{}
-
-		mu.Lock()
-		defer mu.Unlock()
-
-		if !maps.Equal(currentParsed.Includes, lastParsed.Includes) {
-			updateWatchedFiles(lastParsed.Includes, currentParsed.Includes)
-		}
-
-		if !bytes.Equal(lastParsed.Contents, currentParsed.Contents) {
-			lastParsed = currentParsed
-			onChange(currentParsed)
-			return
-		}
-
-		lastParsed.Includes = currentParsed.Includes
-	}
+	setWatchStatus(updateWatches(lastParsed.Includes))
 
 	const debounceDuration = 500 * time.Millisecond
-	var debounceMu sync.Mutex
-	var debounceTimer *time.Timer
-	watcherStopped := false
-
-	debouncedParseAndCompareBeforeCallback := func() {
-		debounceMu.Lock()
-		defer debounceMu.Unlock()
-
-		if watcherStopped {
-			return
-		}
-
-		if debounceTimer != nil {
-			debounceTimer.Stop()
-			debounceTimer.Reset(debounceDuration)
+	const maxRetry = 4 * time.Second
+	stopRequested := make(chan struct{})
+	observe := func() error {
+		observed := make(map[string]struct{})
+		var current *parsedYAMLConfig
+		var err error
+		if options.inspect != nil && options.inspect() {
+			current, err = readConfigIncludesWithProvenance(mainFilePath, observed, nil)
 		} else {
-			debounceTimer = time.AfterFunc(debounceDuration, parseAndCompareBeforeCallback)
+			current, err = recursiveParseYAMLIncludesWithSources(mainFilePath, observed, 0)
 		}
+		if err != nil {
+			// The walk records an include edge before opening its target.
+			// Watch newly referenced files even if they do not exist yet.
+			maps.Copy(observed, lastParsed.Includes)
+			updateWatches(observed)
+			setWatchStatus(false)
+			onErr(&configWatcherReloadError{cause: err})
+			return nil
+		}
+
+		setWatchStatus(updateWatches(current.Includes))
+		consumed := configWatchUnconsumed
+		if options.consume != nil {
+			var published *parsedYAMLConfig
+			consumed, published = options.consume(current)
+			if published != nil {
+				// An external writer may restore the old bytes before the
+				// watcher observes an Apply. Compare with the runtime image.
+				lastParsed = &parsedYAMLConfig{Contents: published.Contents, Includes: published.Includes}
+			}
+		}
+		if consumed == configWatchHeld {
+			return nil
+		}
+		sameContents := bytes.Equal(lastParsed.Contents, current.Contents)
+		if !sameContents && current.inspector != nil && current.inspector.failure.Code == "" {
+			sameContents = inspectorOnlyStandaloneCommentsChanged(lastParsed.Contents, current.Contents)
+		}
+		if consumed == configWatchUnconsumed && (!sameContents || current.inspector != nil) {
+			current.inspectorSourceOnly = sameContents
+			if err := onChange(current); err != nil {
+				watched := maps.Clone(current.Includes)
+				maps.Copy(watched, lastParsed.Includes)
+				setWatchStatus(updateWatches(watched))
+				return err
+			}
+		}
+		lastParsed = &parsedYAMLConfig{Contents: current.Contents, Includes: current.Includes}
+		return nil
+	}
+	observeCoordinated := func() (result error) {
+		// Lock ordering is generation coordinator, then filesystem lock(s).
+		// No filesystem lock is held while scheduling or waiting for a retry.
+		run := func() {
+			select {
+			case <-stopRequested:
+				return
+			default:
+			}
+			if options.guard != nil {
+				result = options.guard(observe)
+			} else {
+				result = observe()
+			}
+		}
+		if options.coordinate != nil {
+			options.coordinate(run)
+		} else {
+			run()
+		}
+		return result
 	}
 
-	deleteLastInclude := func(filePath string) {
-		mu.Lock()
-		defer mu.Unlock()
-		fileAbsPath, _ := filepath.Abs(filePath)
-		delete(lastParsed.Includes, fileAbsPath)
-	}
-
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		defer setWatchStatus(false)
+		timer := time.NewTimer(debounceDuration)
+		timer.Stop()
+		defer timer.Stop()
+		var ready <-chan time.Time
+		schedule := func(delay time.Duration) { timer.Reset(delay); ready = timer.C }
+		retry := debounceDuration
 		for {
 			select {
-			case event, isOpen := <-watcher.Events:
-				if !isOpen {
+			case <-stopRequested:
+				return
+			case <-ready:
+				ready = nil
+				if err := observeCoordinated(); errors.Is(err, errConfigEditConflict) {
+					schedule(retry)
+					retry = min(2*retry, maxRetry)
+				} else {
+					retry = debounceDuration
+				}
+			case event, ok := <-watcher.Events:
+				if !ok {
 					return
 				}
-				if event.Has(fsnotify.Write) {
-					debouncedParseAndCompareBeforeCallback()
-				} else if event.Has(fsnotify.Rename) {
-					// on linux the file will no longer be watched after a rename, on windows
-					// it will continue to be watched with the new name but we have no access to
-					// the new name in this event in order to stop watching it manually and match the
-					// behavior in linux, may lead to weird unintended behaviors on windows as we're
-					// only handling renames from linux's perspective
-					// see https://github.com/fsnotify/fsnotify/issues/255
-
-					// remove the old file from our manually tracked includes, calling
-					// debouncedParseAndCompareBeforeCallback will re-add it if it's still
-					// required after it triggers
-					deleteLastInclude(event.Name)
-
-					// wait for file to maybe get created again
-					// see https://github.com/glanceapp/glance/pull/358
-					for range 10 {
-						if _, err := os.Stat(event.Name); err == nil {
-							break
-						}
-						time.Sleep(200 * time.Millisecond)
-					}
-
-					debouncedParseAndCompareBeforeCallback()
-				} else if event.Has(fsnotify.Remove) {
-					deleteLastInclude(event.Name)
-					debouncedParseAndCompareBeforeCallback()
+				if !event.Has(fsnotify.Write | fsnotify.Create | fsnotify.Rename | fsnotify.Remove) {
+					continue
 				}
-			case err, isOpen := <-watcher.Errors:
-				if !isOpen {
+				_, relevant := targets[event.Name]
+				if relevant && retry == debounceDuration {
+					schedule(debounceDuration)
+				}
+			case err, ok := <-watcher.Errors:
+				if !ok {
 					return
 				}
-				onErr(fmt.Errorf("watcher error: %w", err))
+				// Linux can invalidate an inode watch before fsnotify handles
+				// the move notification. The parent directory still reports
+				// the replacement. Recheck registrations without marking a
+				// successful editor exchange unavailable in that window.
+				if !errors.Is(err, syscall.EINVAL) || !slices.Contains(watcher.WatchList(), filepath.Dir(mainFileAbsPath)) {
+					onErr(fmt.Errorf("watcher error: %w", err))
+					setWatchStatus(false)
+				}
+				if ready == nil {
+					schedule(debounceDuration)
+				}
 			}
 		}
 	}()
 
+	var stopOnce sync.Once
+	var stopErr error
 	return func() error {
-		debounceMu.Lock()
-		watcherStopped = true
-		if debounceTimer != nil {
-			debounceTimer.Stop()
-		}
-		debounceMu.Unlock()
-
-		watcherErr := watcher.Close()
-
-		// Wait for any in-progress configuration callback to finish before returning.
-		callbackMu.Lock()
-		callbackMu.Unlock() //nolint:staticcheck // SA2001: lock/unlock is an intentional synchronization barrier.
-
-		return watcherErr
+		stopOnce.Do(func() {
+			close(stopRequested)
+			stopErr = watcher.Close()
+			<-done
+		})
+		return stopErr
 	}, nil
 }
 
@@ -1647,6 +1864,9 @@ func parseConfigSemanticSources(contents []byte) (*configSemanticSources, error)
 
 	if key, server := yamlMappingValue(root, "server"); server != nil {
 		sources.server = key.Line
+		if key, _ := yamlMappingValue(server, "config-inspector"); key != nil {
+			sources.serverConfigInspector = key.Line
+		}
 		if key, value := yamlMappingValue(server, "assets-path"); value != nil {
 			sources.assetsPath = key.Line
 		}
@@ -1670,6 +1890,12 @@ func parseConfigSemanticSources(contents []byte) (*configSemanticSources, error)
 
 	if key, auth := yamlMappingValue(root, "auth"); auth != nil {
 		sources.auth = key.Line
+		if key, _ := yamlMappingValue(auth, "config-inspector"); key != nil {
+			sources.authConfigInspector = key.Line
+		}
+		if key, _ := yamlMappingValue(auth, "config-inspector-writers"); key != nil {
+			sources.authConfigInspectorWriters = key.Line
+		}
 		if key, value := yamlMappingValue(auth, "secret-key"); value != nil {
 			sources.authSecret = key.Line
 		}
@@ -2175,20 +2401,8 @@ func isConfigStateValidWithSources(
 		}
 
 		for _, trustedProxy := range config.Server.TrustedProxies {
-			trustedProxy = strings.TrimSpace(trustedProxy)
-			if trustedProxy == "" {
-				return diagnostic(rootLine, fmt.Errorf("server trusted-proxies contains an empty address"))
-			}
-
-			if strings.Contains(trustedProxy, "/") {
-				if _, err := netip.ParsePrefix(trustedProxy); err != nil {
-					return diagnostic(rootLine, fmt.Errorf("invalid trusted proxy %q: %w", trustedProxy, err))
-				}
-				continue
-			}
-
-			if _, err := netip.ParseAddr(trustedProxy); err != nil {
-				return diagnostic(rootLine, fmt.Errorf("invalid trusted proxy %q: %w", trustedProxy, err))
+			if _, _, err := parseTrustedProxy(trustedProxy); err != nil {
+				return diagnostic(rootLine, err)
 			}
 		}
 	}
@@ -2248,7 +2462,7 @@ func isConfigStateValidWithSources(
 
 		allowedUsers := make(map[string]struct{}, len(config.Auth.OIDC.AllowedUsers))
 		for _, allowedUser := range config.Auth.OIDC.AllowedUsers {
-			normalized := strings.ToLower(strings.TrimSpace(allowedUser))
+			normalized := normalizeOIDCEmail(allowedUser)
 			if normalized == "" {
 				return diagnostic(oidcLine, fmt.Errorf("OIDC allowed-users entries must not be empty"))
 			}
@@ -2275,6 +2489,9 @@ func isConfigStateValidWithSources(
 
 		user := config.Auth.Users[username]
 
+		if user == nil {
+			return diagnostic(line, fmt.Errorf("user %s must have a password or a password-hash set", username))
+		}
 		if user.Password == "" {
 			if user.PasswordHashString == "" {
 				return diagnostic(line, fmt.Errorf("user %s must have a password or a password-hash set", username))
@@ -2341,7 +2558,7 @@ func isConfigStateValidWithSources(
 			)
 		}
 
-		if page.Width != "" && (page.Width != "wide" && page.Width != "slim" && page.Width != "default") {
+		if page.Width != "" && !configChoiceAllowed(page, "width", page.Width) {
 			return diagnostic(
 				semanticSourceLine(pageSource.width, pageLine),
 				fmt.Errorf("%s: width can only be either wide, slim or default", pageDescription),
@@ -2349,7 +2566,7 @@ func isConfigStateValidWithSources(
 		}
 
 		if page.DesktopNavigationWidth != "" {
-			if page.DesktopNavigationWidth != "wide" && page.DesktopNavigationWidth != "slim" && page.DesktopNavigationWidth != "default" {
+			if !configChoiceAllowed(page, "desktop-navigation-width", page.DesktopNavigationWidth) {
 				return diagnostic(
 					semanticSourceLine(pageSource.desktopNavigationWidth, pageLine),
 					fmt.Errorf("%s: desktop-navigation-width can only be either wide, slim or default", pageDescription),
@@ -2418,10 +2635,7 @@ func isConfigStateValidWithSources(
 			continue
 		}
 
-		threeMediumLayout := len(page.Columns) == 3 && medium == 3
-		mediumFullLayout := len(page.Columns) == 2 && medium == 1 && full == 1
-
-		if !threeMediumLayout && !mediumFullLayout {
+		if !validColumnMix(len(page.Columns), full, medium) {
 			return diagnostic(
 				semanticSourceLine(pageSource.columns, pageLine),
 				fmt.Errorf("%s has an invalid column layout", pageDescription),
@@ -2431,6 +2645,11 @@ func isConfigStateValidWithSources(
 	}
 
 	return nil
+}
+
+func validColumnMix(count, full, medium int) bool {
+	return medium == 0 && full >= 1 && full <= 2 ||
+		count == 3 && medium == 3 || count == 2 && medium == 1 && full == 1
 }
 
 // Read-only way to store ordered maps from a YAML structure

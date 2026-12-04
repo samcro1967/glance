@@ -2,13 +2,16 @@ package glance
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -16,6 +19,7 @@ import (
 const (
 	forkReleaseRepository    = "samcro1967/glance"
 	forkReleaseCheckInterval = 6 * time.Hour
+	forkReleaseNotesLimit    = 128 * 1024
 )
 
 var forkReleaseVersionPattern = regexp.MustCompile(
@@ -35,6 +39,7 @@ type releaseStatusResult struct {
 	LatestVersion        string
 	ReleaseURL           string
 	InstalledPublishedAt time.Time
+	InstalledNotesHTML   template.HTML
 }
 
 func (result releaseStatusResult) InstalledReleaseTooltip() string {
@@ -161,48 +166,120 @@ func checkForkReleaseStatus(
 	return result, nil
 }
 
-// Fetch the exact installed tag: the latest release may describe another version.
-// Publication dates are optional metadata and must never fall back to time.Now.
-func fetchInstalledForkReleaseDate(ctx context.Context, version string) (time.Time, error) {
+// Installed release metadata is independent of the latest available release.
+type installedForkReleaseMetadata struct {
+	PublishedAt time.Time
+	NotesHTML   template.HTML
+}
+
+// Decode the optional description separately so malformed notes cannot
+// invalidate an otherwise verified publication date.
+type installedForkReleaseResponse struct {
+	TagName     string          `json:"tag_name"`
+	PublishedAt string          `json:"published_at"`
+	Body        json.RawMessage `json:"body"`
+	Draft       bool            `json:"draft"`
+	Prerelease  bool            `json:"prerelease"`
+}
+
+func fetchInstalledForkReleaseMetadata(ctx context.Context, version string, includeNotes bool) (installedForkReleaseMetadata, error) {
+	var metadata installedForkReleaseMetadata
 	if _, ok := parseForkReleaseVersion(version); !ok {
-		return time.Time{}, nil
+		return metadata, nil
 	}
+
 	requestURL := "https://api.github.com/repos/" + forkReleaseRepository + "/releases/tags/" + url.PathEscape(version)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("creating installed fork release request: %w", err)
+		return metadata, fmt.Errorf("creating installed fork release request: %w", err)
 	}
-	response, err := decodeJsonFromRequest[githubReleaseResponseJson](defaultHTTPClient, request)
+
+	response, err := decodeJsonFromRequest[installedForkReleaseResponse](defaultHTTPClient, request)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("fetching installed fork release: %w", err)
+		return metadata, fmt.Errorf("fetching installed fork release: %w", err)
 	}
-	if response.TagName != version {
-		return time.Time{}, errors.New("installed fork release response has a different tag")
-	}
-	publishedAt, err := time.Parse(time.RFC3339, response.PublishedAt)
-	if err != nil || publishedAt.IsZero() {
-		return time.Time{}, errors.New("installed fork release has no valid publication date")
-	}
-	return publishedAt.UTC(), nil
+	return prepareInstalledForkReleaseMetadata(response, version, includeNotes)
 }
 
-// The checker is the sole writer. Retain confirmed installed-release metadata
-// independently of transient latest-release failures; retry missing dates on
-// the existing check schedule rather than adding a second background worker.
-func updateForkReleaseStatus(ctx context.Context, version string, cache *releaseStatusCache) {
-	publishedAt := cache.get().InstalledPublishedAt
-	if publishedAt.IsZero() {
-		var err error
-		publishedAt, err = fetchInstalledForkReleaseDate(ctx, version)
+// Shared by the runtime and the explicit operator preview.
+func prepareInstalledForkReleaseMetadata(response installedForkReleaseResponse, version string, includeNotes bool) (installedForkReleaseMetadata, error) {
+	var metadata installedForkReleaseMetadata
+	if _, ok := parseForkReleaseVersion(version); !ok || response.Draft || response.Prerelease {
+		return metadata, errors.New("not a published formal fork release")
+	}
+	if response.TagName != version {
+		return metadata, errors.New("installed fork release response has a different tag")
+	}
+
+	publishedAt, err := time.Parse(time.RFC3339, response.PublishedAt)
+	if err != nil || publishedAt.IsZero() {
+		return metadata, errors.New("installed fork release has no valid publication date")
+	}
+	metadata.PublishedAt = publishedAt.UTC()
+	if !includeNotes {
+		return metadata, nil
+	}
+
+	var notes string
+	if err := json.Unmarshal(response.Body, &notes); err != nil {
+		return metadata, nil
+	}
+	metadata.NotesHTML, err = acceptedReleaseNotesHTML([]byte(notes))
+	if err != nil {
+		return metadata, fmt.Errorf("rendering installed fork release notes: %w", err)
+	}
+	return metadata, nil
+}
+
+// Apply the installed announcement's size and visibility limits in both
+// the release worker and the draft preview.
+func acceptedReleaseNotesHTML(source []byte) (template.HTML, error) {
+	if len(source) > forkReleaseNotesLimit || strings.TrimSpace(string(source)) == "" {
+		return "", nil
+	}
+	rendered, err := renderReleaseNotesMarkdown(source)
+	if err != nil {
+		return "", err
+	}
+	if len(rendered) > forkReleaseNotesLimit || strings.TrimSpace(string(rendered)) == "" {
+		return "", nil
+	}
+	return rendered, nil
+}
+
+func fetchInstalledForkReleaseDate(ctx context.Context, version string) (time.Time, error) {
+	metadata, err := fetchInstalledForkReleaseMetadata(ctx, version, false)
+	return metadata.PublishedAt, err
+}
+
+// The checker remains the sole writer. Retain verified installed-release
+// metadata independently of transient latest-release failures.
+func updateForkReleaseStatus(ctx context.Context, version string, cache *releaseStatusCache, announcements ...bool) {
+	includeNotes := len(announcements) > 0 && announcements[0]
+	previous := cache.get()
+	publishedAt := previous.InstalledPublishedAt
+	notesHTML := previous.InstalledNotesHTML
+
+	if !includeNotes {
+		notesHTML = ""
+	}
+	if publishedAt.IsZero() || (includeNotes && notesHTML == "") {
+		metadata, err := fetchInstalledForkReleaseMetadata(ctx, version, includeNotes)
 		if err != nil {
-			slog.Warn("Failed to look up installed fork release date", "error", err)
+			slog.Warn("Failed to look up installed fork release metadata", "error", err)
+		}
+		if !metadata.PublishedAt.IsZero() {
+			publishedAt = metadata.PublishedAt
+			notesHTML = metadata.NotesHTML
 		}
 	}
+
 	result, err := checkForkReleaseStatus(ctx, version)
 	if err != nil {
 		slog.Warn("Failed to check for fork release updates", "error", err)
 	}
 	result.InstalledPublishedAt = publishedAt
+	result.InstalledNotesHTML = notesHTML
 	cache.set(result)
 }
 
@@ -210,6 +287,7 @@ func runForkReleaseStatusChecker(
 	ctx context.Context,
 	currentVersion string,
 	cache *releaseStatusCache,
+	announcements ...bool,
 ) {
 	if currentVersion == "dev" {
 		return
@@ -220,7 +298,7 @@ func runForkReleaseStatusChecker(
 	}
 
 	check := func() {
-		updateForkReleaseStatus(ctx, currentVersion, cache)
+		updateForkReleaseStatus(ctx, currentVersion, cache, announcements...)
 	}
 
 	check()

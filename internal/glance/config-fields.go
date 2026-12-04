@@ -137,13 +137,16 @@ type customIconField struct {
 	URL        template.URL
 	AutoInvert bool
 
+	// Keep the original YAML spelling separate from the expanded image URL.
+	// The editor must not reconstruct library names from rendered CDN URLs.
+	configuredText    string
 	renderURL         template.URL
 	renderURLResolved bool
 }
 
 func newCustomIconField(value string) customIconField {
 	const autoInvertPrefix = "auto-invert "
-	field := customIconField{}
+	field := customIconField{configuredText: value}
 
 	if strings.HasPrefix(value, autoInvertPrefix) {
 		field.AutoInvert = true

@@ -82,9 +82,9 @@ const (
 
 type SystemInfoRequest struct {
 	CPUTempSensor            string                       `yaml:"cpu-temp-sensor"`
-	HideMountpointsByDefault bool                         `yaml:"hide-mountpoints-by-default"`
+	HideMountpointsByDefault bool                         `yaml:"hide-mountpoints-by-default" editor-semantic:"hide-default-mountpoints" editor-help:"Hide automatically detected mountpoints. Approved mountpoint profiles can manage visibility individually."`
 	MountpointOrder          string                       `yaml:"mountpoint-order"`
-	Mountpoints              map[string]MointpointRequest `yaml:"mountpoints"`
+	Mountpoints              map[string]MointpointRequest `yaml:"mountpoints" editor-semantic:"named-settings-leaves"`
 }
 
 type MointpointRequest struct {

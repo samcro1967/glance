@@ -76,6 +76,15 @@ function reportLighthouse(result, output = console.log) {
     if (failed.length) {
       output("");
       output(`accessibility findings: ${failed.map(a => a.id).join(", ")}`);
+      for (const audit of failed) {
+        for (const item of (audit.details?.items ?? []).slice(0, 10)) {
+          const selector = item.node?.selector || "unknown element";
+          const reason = item.node?.explanation?.trim().replace(/\s+/g, " ");
+          const dimensions = typeof item.width === "number" && typeof item.height === "number"
+            ? ` (${item.width}×${item.height} CSS px)` : "";
+          output(`- ${audit.id}: ${selector}${dimensions}${reason ? " · " + reason : ""}`);
+        }
+      }
     }
   }
 }

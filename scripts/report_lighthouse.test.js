@@ -70,19 +70,26 @@ test("reports accessibility findings", () => {
     categories: {
       accessibility: {
         score: 0.96,
-        auditRefs: [{ id: "target-size" }]
+        auditRefs: [{ id: "target-size" }, { id: "aria-allowed-attr" }]
       }
     },
     audits: {
       "target-size": {
         id: "target-size",
         score: 0.5,
-        details: { items: [] }
+        details: { items: [{ node: { selector: ".tiny" }, width: 20, height: 18 }] }
+      },
+      "aria-allowed-attr": {
+        id: "aria-allowed-attr",
+        score: 0,
+        details: { items: [{ node: { selector: "#navigation", explanation: "Attribute is prohibited for this role" } }] }
       }
     }
   });
 
-  assert.match(output, /accessibility findings: target-size/);
+  assert.match(output, /accessibility findings: target-size, aria-allowed-attr/);
+  assert.match(output, /target-size: \.tiny \(20×18 CSS px\)/);
+  assert.match(output, /aria-allowed-attr: #navigation · Attribute is prohibited for this role/);
 });
 
 test("rejects malformed reports", () => {

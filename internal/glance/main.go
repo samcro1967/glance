@@ -1,6 +1,7 @@
 package glance
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
 	"syscall"
 	"time"
 
@@ -70,6 +70,17 @@ func Main() int {
 		return cliSensorsPrint()
 	case cliIntentMountpointInfo:
 		return cliMountpointInfo(options.args[1])
+	case cliIntentReleaseNotesPreview:
+		var err error
+		if len(options.args) == 2 {
+			err = printReleaseNotesDraft(options.args[1], os.Stdout)
+		} else {
+			err = printReleaseNotesPreview(os.Stdin, os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	case cliIntentDiagnose:
 		runDiagnostic()
 	case cliIntentSecretMake:
@@ -208,6 +219,10 @@ func serveApp(configPath string) error {
 	profilingDiagnostics := newProfilingRuntimeDiagnostics()
 	initialApp.configDiagnostics = configDiagnostics
 	initialApp.profilingDiagnostics = profilingDiagnostics
+	initialApp.acceptInspectorSource(parsedConfig, nil)
+	generation := &runtimeGeneration{config: &initialApp.Config}
+	editor := newConfigEditor(configPath, generation)
+	initialApp.configEditor = editor
 
 	initialHandler := initialApp.router()
 	server, err := newProcessServer(
@@ -220,13 +235,9 @@ func serveApp(configPath string) error {
 	}
 	server.profileDiagnostics = profilingDiagnostics
 	server.setActiveApplication(initialApp)
+	editor.server = server
 
-	initialRuntime := initialApp.startRuntime()
-	generation := &runtimeGeneration{
-		runtime: initialRuntime,
-		config:  &initialApp.Config,
-	}
-	var reloadMu sync.Mutex
+	generation.runtime = initialApp.startRuntime()
 
 	server.reconcileProfiling(initialApp.Config.Server.FrontendDiagnostics)
 	configDiagnostics.recordLoaded(time.Now())
@@ -255,39 +266,78 @@ func serveApp(configPath string) error {
 		reportExitError(exitChannel, nil)
 	}()
 
-	onChange := func(newParsed *parsedYAMLConfig) {
-		reloadMu.Lock()
-		defer reloadMu.Unlock()
+	var reloadGuard configEditorReloadGuard // Used only inside the generation coordinator.
+	onChange := func(newParsed *parsedYAMLConfig) error {
+		active := generation.runtime.app
+		if newParsed.inspectorSourceOnly {
+			if !reloadGuard.current() {
+				return errConfigEditConflict
+			}
+			state := active.configInspector.Load()
+			// The watcher now compares equivalence to the accepted YAML,
+			// including after a rejection. For variable-driven sources,
+			// also verify the expanded image before clearing that rejection.
+			if state != nil && state.candidateRejected && bytes.Contains(newParsed.Contents, []byte("${")) {
+				_, verified, err := compileRuntimeConfig(configPath, newParsed)
+				if err != nil || verified.editSemanticDigest != active.Config.editSemanticDigest {
+					active.rejectInspectorSource(newParsed)
+					return errConfigEditValidation
+				}
+			}
+			active.acceptInspectorSource(newParsed, state)
+			return nil
+		}
 
 		configDiagnostics.recordReloadAttempt(time.Now())
 		slog.Info("Configuration changed, reloading")
 
-		candidateConfig, err := newConfigFromParsedYAML(newParsed)
+		newParsed, candidateConfig, err := compileRuntimeConfig(configPath, newParsed)
 		if err != nil {
 			configDiagnostics.recordReloadRejected(err)
+			active.rejectInspectorSource(newParsed)
 			logConfigDiagnostic(
 				slog.LevelWarn,
 				"Configuration reload rejected; keeping existing application",
 				err,
 			)
-			return
+			return err
+		}
+		if err := reloadGuard.check(candidateConfig, newParsed); err != nil {
+			if !errors.Is(err, errConfigEditConflict) {
+				configDiagnostics.recordReloadRejected(err)
+				active.rejectInspectorSource(newParsed)
+				slog.Warn("Configuration reload could not verify the candidate recovery lock", "error", err)
+			}
+			return err
 		}
 		logRecoverableConfigErrors(candidateConfig.recoverableErrors)
 		logConfigPropertyDiagnostics(candidateConfig.propertyDiagnostics)
 
-		previousRuntime, err := generation.reload(server, candidateConfig, configDiagnostics, profilingDiagnostics)
+		prepared, err := generation.prepare(candidateConfig, configDiagnostics, profilingDiagnostics, false)
+		var previousRuntime *applicationRuntime
+		if err == nil {
+			defer prepared.discard()
+			prepared.runtime.app.acceptInspectorSource(newParsed, active.configInspector.Load())
+			if !reloadGuard.current() {
+				return errConfigEditConflict
+			}
+			previousRuntime, err = generation.publish(server, prepared)
+		}
 		if err != nil {
 			configDiagnostics.recordReloadRejected(err)
+			active.rejectInspectorSource(newParsed)
 			slog.Warn(
 				"Application reload rejected; keeping existing application",
 				"error", err,
 			)
-			return
+			return err
 		}
 
 		configDiagnostics.recordReloadAccepted(time.Now())
 		slog.Info("Configuration reload accepted")
+		reloadGuard.initialize(generation.runtime.app)
 		generation.completeReload(previousRuntime)
+		return nil
 	}
 
 	onErr := func(err error) {
@@ -295,6 +345,9 @@ func serveApp(configPath string) error {
 		if errors.As(err, &reloadErr) {
 			configDiagnostics.recordReloadAttempt(time.Now())
 			configDiagnostics.recordReloadRejected(err)
+			if active := server.activeApplication.Load(); active != nil {
+				active.rejectInspectorSource(nil)
+			}
 			logConfigDiagnostic(
 				slog.LevelWarn,
 				"Configuration reload rejected before validation; keeping existing application",
@@ -306,19 +359,34 @@ func serveApp(configPath string) error {
 		slog.Error("Error watching configuration files", "error", err)
 	}
 
-	stopWatching, watchErr := configFilesWatcherWithSources(
+	stopWatching, watchErr := watchConfigFiles(
 		configPath,
 		parsedConfig,
 		onChange,
 		onErr,
+		configWatchOptions{
+			inspect: func() bool {
+				return generation.runtime.app.Config.Server.ConfigInspector.Enabled
+			},
+			coordinate:  generation.coordinate,
+			watchStatus: editor.watching.Store,
+			consume:     editor.observe,
+			guard: func(observe func() error) error {
+				guard, err := editor.guardReload(generation.runtime.app)
+				if err != nil {
+					if !errors.Is(err, errConfigEditConflict) {
+						onErr(&configWatcherReloadError{cause: err})
+					}
+					return err
+				}
+				defer guard.close()
+				reloadGuard = guard
+				return observe()
+			},
+		},
 	)
-	if watchErr == nil {
-		defer func() {
-			if err := stopWatching(); err != nil {
-				slog.Warn("Failed to stop configuration file watcher", "error", err)
-			}
-		}()
-	} else {
+	generation.coordinate(func() { editor.initialize(generation.runtime.app) })
+	if watchErr != nil {
 		slog.Warn(
 			"Failed to start configuration file watcher; configuration changes require a manual restart",
 			"error", watchErr,
@@ -335,9 +403,13 @@ func serveApp(configPath string) error {
 		slog.Info("Shutdown signal received")
 	}
 
-	reloadMu.Lock()
-	generation.runtime.stop()
-	reloadMu.Unlock()
+	if watchErr == nil {
+		editor.watching.Store(false)
+		if err := stopWatching(); err != nil {
+			slog.Warn("Failed to stop configuration file watcher", "error", err)
+		}
+	}
+	generation.coordinate(func() { generation.runtime.stop() })
 
 	if err := server.shutdown(); err != nil {
 		if serveErr != nil {

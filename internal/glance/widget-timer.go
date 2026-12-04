@@ -11,7 +11,7 @@ type timerWidget struct {
 	widgetBase `yaml:",inline"`
 	cachedHTML template.HTML `yaml:"-"`
 	TimerID    string        `yaml:"id"`
-	HourFormat string        `yaml:"hour-format"`
+	HourFormat string        `yaml:"hour-format" config-choices:"12h,24h" config-choice-default:"12h"`
 }
 
 func (widget *timerWidget) initialize() error {
@@ -19,7 +19,7 @@ func (widget *timerWidget) initialize() error {
 
 	if widget.HourFormat == "" {
 		widget.HourFormat = "12h"
-	} else if widget.HourFormat != "12h" && widget.HourFormat != "24h" {
+	} else if !configChoiceAllowed(widget, "hour-format", widget.HourFormat) {
 		return errors.New("hour-format must be either 12h or 24h")
 	}
 

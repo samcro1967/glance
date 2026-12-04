@@ -1,4 +1,9 @@
+import fcntl
+import json
+import os
+import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -6,17 +11,130 @@ import prepare_test_prod_config as config
 
 
 class TestProductionConfigPreparation(unittest.TestCase):
-    def prepare_config(self, source_text, proxied=False, overlay_text=None):
+    @unittest.skipIf(os.geteuid() == 0, "the editor isolation profile requires a non-root operator")
+    def test_editor_isolation_start_and_refresh(self):
+        repository = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, generated = root / "source", root / "generated"
+            (source / "includes").mkdir(parents=True)
+            (source / "glance.yml").write_text("server:\n  port: 8080\n")
+            (source / ".env").write_text("SOURCE=tree\n")
+            (root / "bind.env").write_text("SOURCE=production-bind\n")
+            (source / "includes" / "page.yml").write_text("width: default\n")
+            overlay = root / "overlay.yml"
+            overlay.write_text("auth:\n  config-inspector-writers:\n    local-users: [fixture-admin]\n")
+
+            docker = root / "docker"
+            docker.write_text("#!/usr/bin/env python3\n" + textwrap.dedent("""\
+                import json, os, sys
+                from pathlib import Path
+                root = Path(os.environ["GLANCE_FIXTURE_ROOT"])
+                source, generated = root / "source", root / "generated"
+                args = sys.argv[1:]
+                run = root / "run.json"
+                mounts = [
+                    (source, "/app/config"),
+                    (root / "bind.env", "/app/config/.env"),
+                    (root / "assets", "/app/assets"),
+                    (root / "production-data", "/app/data"),
+                ]
+                if args[0] == "inspect" and args[1] == "fixture-production":
+                    fmt = args[3] if len(args) == 4 else ""
+                    if ".Id" in fmt:
+                        print("production-id")
+                    elif ".Destination" not in fmt and ".Source" in fmt:
+                        print(*(base for base, _ in mounts), sep="\\n")
+                    elif '"/app/config/.env"' in fmt:
+                        print(root / "bind.env")
+                    elif '"/app/config"' in fmt:
+                        print(source)
+                    elif ".RW" in fmt:
+                        for base, destination in mounts:
+                            print("bind", base, destination, "true", sep="\\t")
+                    elif ".Networks" in fmt:
+                        print("fixture-network")
+                elif args[:2] == ["inspect", "fixture-test"]:
+                    if not run.exists():
+                        sys.exit(1)
+                    fmt = args[3] if len(args) == 4 else ""
+                    if "editor-isolation" in fmt:
+                        print("true")
+                    elif '"/app/config-editor-recovery"' in fmt:
+                        print(generated / "recovery")
+                    elif '"/app/config"' in fmt:
+                        print(generated / "config")
+                    elif ".Image" in fmt:
+                        print("image-id")
+                elif args[:2] == ["image", "inspect"]:
+                    if len(args) < 4:
+                        sys.exit(1)
+                    print("image-id")
+                elif args[0] == "run":
+                    run.write_text(json.dumps(args))
+                elif args[0] != "build":
+                    sys.exit("unexpected Docker invocation")
+                """))
+            curl = root / "curl"
+            curl.write_text("#!/bin/bash\nprintf 200\n")
+            for command_file in (docker, curl):
+                command_file.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}", GLANCE_FIXTURE_ROOT=str(root))
+            options = [
+                f"TEST_ENV_FILE={root / 'unused.env'}", f"TEST_PROD_CONFIG_DIR={generated}",
+                f"TEST_PROD_CONFIG_APPEND_FILE={overlay}", "TEST_PROD_EXTRA_ENV=",
+                "TEST_RUNTIME_CONTAINER=fixture-production", "TEST_PROD_CONTAINER=fixture-test",
+                "TEST_PROD_IMAGE=fixture-image", "TEST_PROD_EDITOR_ISOLATION=true",
+            ]
+
+            def run_target(target, overrides=()):
+                return subprocess.run(
+                    ["make", "--no-print-directory", "-C", str(repository), target, *options, *overrides],
+                    env=env, capture_output=True, text=True, timeout=20,
+                )
+
+            result = run_target("test-editor-start", ("TEST_PROD_EDITOR_ISOLATION=false", "TEST_PROD_PROXIED=false"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("proxied: true", (generated / "config" / "glance.yml").read_text())
+            args = json.loads((root / "run.json").read_text())
+            actual_mounts = [arg for arg in args if arg.startswith("type=bind,")]
+            self.assertCountEqual(actual_mounts, [
+                f"type=bind,src={generated}/config,dst=/app/config",
+                f"type=bind,src={generated}/recovery,dst=/app/config-editor-recovery",
+                f"type=bind,src={root}/assets,dst=/app/assets,readonly,bind-propagation=rprivate,bind-recursive=readonly",
+            ])
+            env_copy = generated / "config" / ".env"
+            lock = generated / "recovery" / "transaction.lock"
+            self.assertEqual(env_copy.read_text(), "SOURCE=production-bind\n")
+            self.assertEqual(env_copy.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(lock.parent.stat().st_mode & 0o7777, 0o700)
+            self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+            page = generated / "config" / "includes" / "page.yml"
+            page.write_text("width: wide\n")
+            overlay.write_text("")
+            with lock.open("r+") as lock_file:
+                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                blocked = run_target("test-prod-config-refresh")
+                self.assertNotEqual(blocked.returncode, 0)
+                self.assertIn("retry refresh after Apply finishes", blocked.stdout)
+            refreshed = run_target("test-prod-config-refresh")
+            self.assertEqual(refreshed.returncode, 0, refreshed.stdout + refreshed.stderr)
+            self.assertNotIn("fixture-admin", (generated / "config" / "glance.yml").read_text())
+            self.assertEqual(page.read_text(), "width: wide\n")
+            self.assertEqual((source / "includes" / "page.yml").read_text(), "width: default\n")
+            self.assertEqual((root / "bind.env").read_text(), env_copy.read_text())
+
+    def prepare_config(self, source_text, proxied=False, overlay_text=None, origins=()):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "source.yml"
             destination = root / "generated.yml"
-            source.write_text(source_text, encoding="utf-8")
+            source.write_bytes(source_text.encode("utf-8"))
 
             overlay = None
             if overlay_text is not None:
                 overlay = root / "overlay.yml"
-                overlay.write_text(overlay_text, encoding="utf-8")
+                overlay.write_bytes(overlay_text.encode("utf-8"))
 
             config.prepare(
                 source=source,
@@ -25,9 +143,10 @@ class TestProductionConfigPreparation(unittest.TestCase):
                 frontend_diagnostics=True,
                 https=False,
                 proxied=proxied,
-                resource_proxy_origins=[],
+                resource_proxy_origins=origins,
             )
-            return destination.read_text(encoding="utf-8")
+            self.assertEqual(source.read_bytes(), source_text.encode("utf-8"))
+            return destination.read_bytes().decode("utf-8")
 
     def test_proxy_awareness_enabled(self):
         result = self.prepare_config(
@@ -54,7 +173,7 @@ class TestProductionConfigPreparation(unittest.TestCase):
         self.assertIn("  proxied: true\n", result)
 
     def test_duplicate_server_sections_rejected(self):
-        with self.assertRaisesRegex(ValueError, "exactly one top-level server"):
+        with self.assertRaisesRegex(ValueError, "duplicate mapping key"):
             self.prepare_config("server:\nserver:\n", proxied=True)
 
     def test_overlay_preserves_single_server_mapping(self):
@@ -66,6 +185,189 @@ class TestProductionConfigPreparation(unittest.TestCase):
         self.assertEqual(result.count("server:\n"), 1)
         self.assertIn("  proxied: true\n", result)
         self.assertIn("  guest:\n", result)
+
+    def test_overlay_adds_to_server_and_nested_auth(self):
+        source = (
+            "# source heading\nserver: # server comment\n  port: 8080\n"
+            "  frontend-diagnostics: true\n"
+            "auth:\n  config-inspector:\n    local-users: [local-admin]\n"
+            "pages:\n  !include: shared/pages.yml\n"
+        )
+        addon = (
+            "server:\n  # inspector comment\n  config-inspector:\n    enabled: true\n"
+            "auth:\n  config-inspector:\n    oidc-subjects:\n"
+            "      - issuer: https://accounts.google.com\n        subject: 'fixture-only'\n"
+            "branding:\n  custom-css: |\n    .example { color: red; }\n"
+        )
+        result = self.prepare_config(source, overlay_text=addon)
+        self.assertEqual(result.count("\nserver:"), 1)
+        self.assertIn("  # inspector comment\n  config-inspector:\n    enabled: true\n", result)
+        self.assertIn("    oidc-subjects:\n      - issuer: https://accounts.google.com\n", result)
+        self.assertIn("    local-users: [local-admin]\n", result)
+        self.assertIn("server: # server comment\n", result)
+        self.assertIn("pages:\n  !include: shared/pages.yml\n", result)
+        self.assertIn("branding:\n  custom-css: |\n    .example { color: red; }\n", result)
+
+    def test_real_mapping_wins_over_fake_key_in_multiline_scalar(self):
+        source = (
+            "branding:\n  custom-css: \"the next line is scalar text\n"
+            "server:\n    not-a-mapping\"\n"
+            "server:\n  frontend-diagnostics: true\n"
+        )
+        self.assertEqual(
+            self.prepare_config(source, overlay_text="server:\n  config-inspector:\n    enabled: true\n"),
+            source.replace("  frontend-diagnostics:", "  config-inspector:\n    enabled: true\n  frontend-diagnostics:"),
+        )
+
+    def test_source_layout_and_variable_survive(self):
+        source = (
+            "\ufeff---\r\n# header\r\n\"server\":\r\n  frontend-diagnostics: true\r\n"
+            "  # production comment\r\n  host: '$" + "{GLANCE_HOST}'\r\n"
+            "pages:\r\n  - $include: extras.yml\r\n"
+            "branding:\r\n  custom-css: |+\r\n    .example { color: red; }\r\n\r\n"
+        )
+        self.assertEqual(self.prepare_config(source, overlay_text="  # empty overlay\n"), source)
+        self.assertEqual(
+            self.prepare_config(source, overlay_text="server:\r\n  config-inspector:\r\n    enabled: true\r\n"),
+            source.replace("  frontend-diagnostics:", "  config-inspector:\r\n    enabled: true\r\n  frontend-diagnostics:"),
+        )
+        no_newline = "server:\n  frontend-diagnostics: true"
+        self.assertEqual(self.prepare_config(no_newline), no_newline)
+
+    def test_preserves_comments_on_managed_server_overrides(self):
+        source = (
+            "server:\n  # production server\n  https: true  # keep comment\n"
+            "  proxied: false\n  frontend-diagnostics: true\n"
+        )
+        result = self.prepare_config(source, proxied=True, origins=["https://test.example.invalid"])
+        self.assertIn("  https: false  # keep comment\n", result)
+        self.assertIn("  proxied: true\n", result)
+        self.assertIn("    allowed-origins:\n      - https://test.example.invalid\n", result)
+        self.assertIn("  https: false # keep comment\n", self.prepare_config("server:\n  https: # keep comment\n"))
+
+    def test_refuses_conflicts_and_ambiguous_mappings(self):
+        server = "server:\n  port: 8080\n"
+        cases = [
+            (server, "server:\n  port: 8080\n", "conflicts"),
+            (server, "server:\n  frontend-diagnostics: false\n", "conflicts"),
+            (server, "server:\n  \"port\": 8080\n  port: 8081\n", "duplicate"),
+            (server, "auth:\n  users:\n    - name: first\n      name: second\n", "duplicate"),
+            (server + 'other:\n  name: first\n  "name": second\n', "auth: {}\n", "duplicate"),
+            (server + "auth: {name: x}\n", "auth:\n  extra: true\n", "block mapping"),
+            (server + "auth: &shared\n  name: x\n", "auth:\n  extra: true\n", "block mapping"),
+            (server, "auth:\n  defaults: &shared {}\n  users: *shared\n", "anchor, alias, or tag"),
+            (server, "auth:\n  a: !!str ok\n", "anchor, alias, or tag"),
+            (server + "auth:\n  <<: {name: x}\n", "auth:\n  extra: true\n", "ambiguous"),
+            (server + "auth:\n  $" + "{KEY}: x\n", "auth:\n  extra: true\n", "ambiguous"),
+            (server + "auth:\n  $include: private.yml\n", "auth:\n  extra: true\n", "ambiguous"),
+            (server + "auth:\n  users:\n  - $include: private.yml\n", "auth:\n  extra: true\n", "include may supply keys"),
+            (server, "server:\n    new-setting: true\n", "indentation differs"),
+            (server, "auth: {}\n---\nauth: {}\n", "exactly one YAML document"),
+        ]
+        for source, overlay, message in cases:
+            with self.subTest(source=source, overlay=overlay), self.assertRaisesRegex(ValueError, message):
+                self.prepare_config(source, overlay_text=overlay)
+
+    def test_splice_must_reparse_to_expected_values(self):
+        # With no final newline the overlay's literal scalar has no trailing
+        # newline. Inserting this stanza before an existing key changes it.
+        with self.assertRaisesRegex(ValueError, "semantic verification"):
+            self.prepare_config("server:\n  port: 8080\n", overlay_text="branding:\n  custom-css: |\n    body {}")
+
+    def test_refresh_keeps_watched_root_until_preparation_succeeds(self):
+        repository = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, generated = root / "source", root / "generated"
+            (source / "includes").mkdir(parents=True)
+            generated.mkdir()
+            source_root = source / "glance.yml"
+            source_text = "server:\n  port: 8080\npages:\n  $include: includes/pages.yml\n"
+            source_root.write_text(source_text, encoding="utf-8")
+            (source / "includes" / "pages.yml").write_text("- name: Refreshed\n", encoding="utf-8")
+            (source / ".metadata").write_text("hidden file\n", encoding="utf-8")
+            (source / "link").symlink_to("includes")
+            watched = generated / "glance.yml"
+            watched.write_text("# previously prepared\n", encoding="utf-8")
+            inode = watched.stat().st_ino
+
+            # Exercise the actual Make recipe with fixtures for its two
+            # docker inspect calls. No Docker socket or private config is used.
+            docker = root / "docker"
+            docker.write_text(
+                '#!/bin/bash\n'
+                'if [[ $1 == inspect && $2 == fixture-production && $3 == --format ]]; then\n'
+                '  printf "%s\\n" "$GLANCE_FIXTURE_SOURCE"\n'
+                'else\n'
+                '  [[ $1 == inspect && $2 == fixture-test ]]\n'
+                'fi\n',
+                encoding="utf-8",
+            )
+            docker.chmod(0o755)
+            env = {"PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "GLANCE_FIXTURE_SOURCE": str(source)}
+            overlay = root / "test-prod.yml"
+            command = [
+                "make", "--no-print-directory", "-C", str(repository), "test-prod-config-refresh",
+                f"TEST_ENV_FILE={root / 'unused.env'}",
+                f"TEST_PROD_CONFIG_DIR={generated}",
+                f"TEST_PROD_CONFIG_APPEND_FILE={overlay}",
+                "TEST_PROD_CONFIG_OVERRIDE=true",
+                "TEST_RUNTIME_CONTAINER=fixture-production", "TEST_PROD_CONTAINER=fixture-test",
+            ]
+
+            # A missing overlay makes the existing helper fail before rename.
+            rejected = subprocess.run(command, env=env, text=True, capture_output=True, timeout=15)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("test-prod config preparation failed", rejected.stderr)
+            self.assertEqual(watched.read_text(encoding="utf-8"), "# previously prepared\n")
+            self.assertEqual(watched.stat().st_ino, inode)
+            self.assertEqual((generated / "includes" / "pages.yml").read_text(encoding="utf-8"), "- name: Refreshed\n")
+            self.assertEqual((generated / ".metadata").read_text(encoding="utf-8"), "hidden file\n")
+            self.assertEqual((generated / "link").readlink(), Path("includes"))
+
+            overlay.write_text(
+                "server:\n  config-inspector:\n    enabled: true\n"
+                "auth:\n  config-inspector:\n    local-users: [admin]\n"
+                "    oidc-subjects:\n      - issuer: https://accounts.google.com\n"
+                "        subject: 'temporary-fixture-subject'\n",
+                encoding="utf-8",
+            )
+            accepted = subprocess.run(command, env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertNotEqual(watched.stat().st_ino, inode)
+            prepared = watched.read_text(encoding="utf-8")
+            self.assertEqual(prepared.count("server:\n"), 1)
+            self.assertIn("  frontend-diagnostics: true\n", prepared)
+            self.assertIn("  $include: includes/pages.yml\n", prepared)
+            self.assertIn("  config-inspector:\n    enabled: true\n", prepared)
+            self.assertIn("subject: 'temporary-fixture-subject'\n", prepared)
+
+            overlay.write_text(
+                "server:\n  config-inspector:\n    enabled: true\n"
+                "auth:\n  config-inspector:\n    local-users: [admin]\n",
+                encoding="utf-8",
+            )
+            revoked = subprocess.run(command, env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(revoked.returncode, 0, revoked.stderr)
+            prepared = watched.read_text(encoding="utf-8")
+            self.assertIn("  config-inspector:\n    enabled: true\n", prepared)
+            self.assertIn("local-users: [admin]\n", prepared)
+            self.assertNotIn("oidc-subjects", prepared)
+
+            current_inode = watched.stat().st_ino
+            overlay.write_text("server:\n  port: 9090\n", encoding="utf-8")
+            conflict = subprocess.run(command, env=env, text=True, capture_output=True, timeout=15)
+            self.assertNotEqual(conflict.returncode, 0)
+            self.assertIn("conflicts with an existing property", conflict.stderr)
+            self.assertEqual(watched.stat().st_ino, current_inode)
+            self.assertEqual(watched.read_text(encoding="utf-8"), prepared)
+
+            overlapping = subprocess.run(
+                [*command, f"TEST_PROD_CONFIG_DIR={source}"], env=env, text=True, capture_output=True, timeout=15
+            )
+            self.assertNotEqual(overlapping.returncode, 0)
+            self.assertIn("must be isolated", overlapping.stdout)
+            self.assertEqual(source_root.read_text(encoding="utf-8"), source_text)
 
 
 if __name__ == "__main__":

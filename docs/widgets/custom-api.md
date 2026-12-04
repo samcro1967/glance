@@ -49,7 +49,7 @@ Fetch data from an HTTP API and render it with a Go template. Custom API support
 
 All widgets also support the [shared widget properties](../widgets.md#shared-properties).
 
-`template` is required for a normal Custom API widget. A Custom API embedded directly in a [Status Bar](status-bar.md) uses the Status Bar compact response contract instead and does not accept a template.
+`template` is required for a normal Custom API widget. A Custom API micro-widget in the footer or a [Status Bar](status-bar.md) uses the compact response contract instead. It requires a primary `url` and does not accept a template. Ordinary template-only widgets can still omit the primary `url`.
 
 ### `url`
 

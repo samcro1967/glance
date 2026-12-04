@@ -23,13 +23,15 @@ func readRepositoryMakefile(t *testing.T) string {
 func makeTargetRecipe(t *testing.T, makefile, target string) string {
 	t.Helper()
 
-	marker := target + ":"
+	makefile = "\n" + makefile
+	marker := "\n" + target + ":"
 	start := strings.Index(makefile, marker)
 	if start == -1 {
 		t.Fatalf("target %q not found in Makefile", target)
 	}
 
-	rest := makefile[start+len(marker):]
+	// The rule header can list prerequisites before its recipe starts.
+	_, rest, _ := strings.Cut(makefile[start+len(marker):], "\n")
 	lines := strings.Split(rest, "\n")
 	var recipe []string
 
@@ -180,6 +182,7 @@ func TestMakefileReleaseRecoveryContract(t *testing.T) {
 		`revision="$$(git rev-parse HEAD)"`,
 		`origin_revision="$$(git rev-parse origin/$(STABLE_BRANCH))"`,
 		`release_tag="$$(git tag --points-at HEAD`,
+		`python3 scripts/release_notes.py check-tag`,
 		`run_id="$$(gh run list`,
 		`.headSha ==`,
 		`$$revision`,
@@ -204,11 +207,34 @@ func TestMakefileReleaseRecoveryContract(t *testing.T) {
 		`$(MAKE) release`,
 		`$(MAKE) release-retry`,
 		`$(MAKE) release-watch`,
+		`python3 scripts/release_notes.py verify`,
 	)
 
 	if strings.Count(finish, "$(MAKE) release-retry") != 1 {
 		t.Fatal("release-finish must contain exactly one recovery invocation")
 	}
+}
+
+func TestMakefileReviewedReleaseNotesGuards(t *testing.T) {
+	makefile := readRepositoryMakefile(t)
+	requireRecipeFragmentsInOrder(t, makeTargetRecipe(t, makefile, "ship"),
+		`scripts/release_notes.py stage "$$RELEASE_NOTES_FILE"`,
+		`release-notes-preview RELEASE_NOTES_FILE="$$notes"`,
+		`git fetch origin --prune`,
+		`git switch`,
+		`pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"`,
+		`release-finish RELEASE_NOTES_FILE="$$notes"`,
+		`$(MAKE) deploy-finish`,
+	)
+	requireRecipeFragmentsInOrder(t, makeTargetRecipe(t, makefile, "deploy"),
+		`release_revision="$$(git rev-list -n 1 "$$release_tag")"`,
+		`scripts/release_notes.py verify "$$release_tag" "$$local_revision"`,
+		`docker compose config`,
+		`docker pull`,
+		`docker compose up`,
+	)
+	requireRecipeFragmentsInOrder(t, makeTargetRecipe(t, makefile, "deploy-finish"),
+		`$(MAKE) deploy`, `git switch "$(DEV_BRANCH)"`)
 }
 
 func TestMakefileImageVulnerabilityVisibility(t *testing.T) {
@@ -659,6 +685,11 @@ func TestCanonicalTestConfigurationPrivacy(t *testing.T) {
 
 func TestPrepareTestProdConfig(t *testing.T) {
 	root := filepath.Join("..", "..")
+	build := exec.Command("make", "--no-print-directory", ".glance-test-prod-config-tool")
+	build.Dir = root
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build test configuration helper: %v\n%s", err, output)
+	}
 	temp := t.TempDir()
 
 	source := filepath.Join(temp, "source.yml")
@@ -781,7 +812,7 @@ server:
 		if err == nil {
 			t.Fatalf("duplicate server mappings were accepted:\n%s", output)
 		}
-		if !strings.Contains(string(output), "expected exactly one top-level server mapping; found 2") {
+		if !strings.Contains(string(output), "source: duplicate mapping key at line 3") {
 			t.Fatalf("unexpected duplicate-server error:\n%s", output)
 		}
 	})

@@ -21,7 +21,8 @@
     flex-shrink: 0;
 }
 
-.widget-group-title-critical {
+/* Critical status must win over normal, selected and hovered tab colors. */
+.widget-group-header .widget-group-title.glance-tab.widget-group-title-critical {
     color: var(--color-negative);
 }
 

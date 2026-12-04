@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -994,22 +993,8 @@ type authenticatedSession struct {
 }
 
 func (a *application) oidcAuthorizationIdentityAllowed(identity string) bool {
-	if len(a.Config.Auth.OIDC.AllowedUsers) == 0 {
-		return true
-	}
-
-	normalized := strings.ToLower(strings.TrimSpace(identity))
-	if normalized == "" {
-		return false
-	}
-
-	for _, allowedUser := range a.Config.Auth.OIDC.AllowedUsers {
-		if normalized == strings.ToLower(strings.TrimSpace(allowedUser)) {
-			return true
-		}
-	}
-
-	return false
+	users := a.Config.Auth.OIDC.AllowedUsers
+	return len(users) == 0 || matchesOIDCEmail(identity, users)
 }
 
 // Guest tokens use a reserved identity distinct from local and OIDC principals.

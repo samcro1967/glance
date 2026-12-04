@@ -21,11 +21,11 @@ var weatherWidgetExpandedTemplate = mustParseTemplate("weather-expanded.html")
 type weatherWidget struct {
 	widgetBase   `yaml:",inline"`
 	Timeout      durationField `yaml:"timeout"`
-	Location     string        `yaml:"location"`
+	Location     string        `yaml:"location" editor-semantic:"place-name" editor-required:"true"`
 	ShowAreaName bool          `yaml:"show-area-name"`
-	HideLocation bool          `yaml:"hide-location"`
-	HourFormat   string        `yaml:"hour-format"`
-	Units        string        `yaml:"units"`
+	HideLocation bool          `yaml:"hide-location" editor-semantic:"display-flag"`
+	HourFormat   string        `yaml:"hour-format" config-choices:"12h,24h" config-choice-default:"12h"`
+	Units        string        `yaml:"units" config-choices:"metric,imperial" config-choice-default:"metric"`
 
 	ShowCurrentRaw  *bool `yaml:"show-current"`
 	ShowDetailsRaw  *bool `yaml:"show-details"`
@@ -58,7 +58,7 @@ func (widget *weatherWidget) initialize() error {
 
 	if widget.HourFormat == "" || widget.HourFormat == "12h" {
 		widget.TimeLabels = timeLabels12h
-	} else if widget.HourFormat == "24h" {
+	} else if configChoiceAllowed(widget, "hour-format", widget.HourFormat) {
 		widget.TimeLabels = timeLabels24h
 	} else {
 		return errors.New("hour-format must be either 12h or 24h")
@@ -66,7 +66,7 @@ func (widget *weatherWidget) initialize() error {
 
 	if widget.Units == "" {
 		widget.Units = "metric"
-	} else if widget.Units != "metric" && widget.Units != "imperial" {
+	} else if !configChoiceAllowed(widget, "units", widget.Units) {
 		return errors.New("units must be either metric or imperial")
 	}
 

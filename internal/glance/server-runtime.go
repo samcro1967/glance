@@ -92,7 +92,14 @@ func (r *applicationRuntime) start() {
 			r.wg.Add(1)
 			go func() {
 				defer r.wg.Done()
-				runForkReleaseStatusChecker(r.ctx, r.app.Version, &r.app.releaseStatus)
+				runForkReleaseStatusChecker(r.ctx, r.app.Version, &r.app.releaseStatus, r.app.Config.Branding.ShowWhatsNew)
+			}()
+		}
+		if r.app.Config.Branding.ShowAnnouncements && r.app.projectAnnouncements != nil {
+			r.wg.Add(1)
+			go func() {
+				defer r.wg.Done()
+				r.app.projectAnnouncements.run(r.ctx, r.app.projectClient, r.app.liveUpdates.publishProjectAnnouncements)
 			}()
 		}
 	})
@@ -117,8 +124,26 @@ func (r *applicationRuntime) stop() {
 }
 
 type runtimeGeneration struct {
+	mu      sync.Mutex
 	runtime *applicationRuntime
 	config  *config
+}
+
+func (g *runtimeGeneration) coordinate(operation func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	operation()
+}
+
+type preparedRuntimeGeneration struct {
+	runtime  *applicationRuntime
+	previous *applicationRuntime
+	reuse    widgetReloadReusePlan
+}
+
+func (prepared *preparedRuntimeGeneration) discard() {
+	prepared.runtime.stop()
+	prepared.runtime = nil
 }
 
 func (g *runtimeGeneration) reload(
@@ -126,7 +151,27 @@ func (g *runtimeGeneration) reload(
 	candidateConfig *config,
 	diagnostics *configRuntimeDiagnostics,
 	profilingDiagnostics *profilingRuntimeDiagnostics,
+	inspect ...func(*application),
 ) (*applicationRuntime, error) {
+	prepared, err := g.prepare(candidateConfig, diagnostics, profilingDiagnostics, false)
+	if err != nil {
+		return nil, err
+	}
+	defer prepared.discard()
+	if len(inspect) > 0 {
+		inspect[0](prepared.runtime.app)
+	}
+	return g.publish(server, prepared)
+}
+
+// The caller holds the generation coordinator during preparation and
+// publication, or revalidates the prepared generation under it before use.
+func (g *runtimeGeneration) prepare(
+	candidateConfig *config,
+	diagnostics *configRuntimeDiagnostics,
+	profilingDiagnostics *profilingRuntimeDiagnostics,
+	editor bool,
+) (*preparedRuntimeGeneration, error) {
 	if candidateConfig.Server.Host != g.config.Server.Host ||
 		candidateConfig.Server.Port != g.config.Server.Port {
 		return nil, fmt.Errorf(
@@ -138,26 +183,24 @@ func (g *runtimeGeneration) reload(
 		)
 	}
 
-	var reusableOIDC *oidcRuntime
-	var reusableProxy *resourceProxy
+	reuse := applicationPreparation{staged: true, editor: editor}
 	if g.runtime != nil && g.runtime.app != nil {
-		reusableOIDC = g.runtime.app.oidc
-		reusableProxy = g.runtime.app.resourceProxy
+		reuse.oidc = g.runtime.app.oidc
+		reuse.proxy = g.runtime.app.resourceProxy
+		reuse.personalState = g.runtime.app.personalState
+		reuse.projectAnnouncements = g.runtime.app.projectAnnouncements
+		reuse.projectClient = g.runtime.app.projectClient
 	}
 
-	candidateApp, err := newApplicationWithOIDCRuntime(candidateConfig, reusableOIDC, reusableProxy)
+	candidateApp, err := prepareApplication(candidateConfig, reuse)
 	if err != nil {
 		return nil, err
 	}
 
 	candidateApp.configDiagnostics = diagnostics
 	candidateApp.profilingDiagnostics = profilingDiagnostics
-
-	if g.runtime != nil && g.runtime.app != nil &&
-		g.runtime.app.personalState != nil &&
-		candidateApp.personalState != nil &&
-		g.runtime.app.personalState.path == candidateApp.personalState.path {
-		candidateApp.personalState = g.runtime.app.personalState
+	if g.runtime != nil && g.runtime.app != nil {
+		candidateApp.configEditor = g.runtime.app.configEditor
 	}
 
 	var reusePlan widgetReloadReusePlan
@@ -168,22 +211,38 @@ func (g *runtimeGeneration) reload(
 		}
 	}
 
-	candidateApp.applyWidgetReloadReusePlan(reusePlan)
-	// Prepare the candidate runtime without starting background work. The caller
-	// retires the previous runtime after accepting the generation, then starts
-	// this runtime. This gives reused widgets exactly one scheduler owner during
-	// the reload handoff while still allowing the HTTP handler to switch first.
-	candidateRuntime := candidateApp.newRuntime()
+	return &preparedRuntimeGeneration{candidateApp.newRuntime(), g.runtime, reusePlan}, nil
+}
 
-	previousRuntime := g.runtime
-
+func (g *runtimeGeneration) publish(server *processServer, prepared *preparedRuntimeGeneration) (*applicationRuntime, error) {
+	if prepared.runtime == nil || prepared.previous != g.runtime {
+		return nil, errors.New("prepared runtime generation is stale")
+	}
+	candidateRuntime := prepared.runtime
+	candidateApp := candidateRuntime.app
+	if path := candidateApp.pendingPersonalState; path != "" {
+		store, err := loadPersonalStateStore(path, true)
+		if err != nil {
+			return nil, err
+		}
+		candidateApp.personalState = store
+		candidateApp.pendingPersonalState = ""
+	}
+	if err := candidateApp.preparedProxyRegistrations.publish(); err != nil {
+		return nil, err
+	}
+	candidateApp.preparedProxyRegistrations = nil
+	candidateApp.applyWidgetReloadReusePlan(prepared.reuse)
+	// The caller retires the previous runtime before starting the replacement,
+	// giving reused widgets one scheduler owner during the handoff.
 	server.swap(candidateRuntime.handler)
 	server.setActiveApplication(candidateApp)
 	g.runtime = candidateRuntime
 	g.config = &candidateApp.Config
 	server.reconcileProfiling(candidateApp.Config.Server.FrontendDiagnostics)
 
-	return previousRuntime, nil
+	prepared.runtime = nil
+	return prepared.previous, nil
 }
 
 func (g *runtimeGeneration) completeReload(previousRuntime *applicationRuntime) {

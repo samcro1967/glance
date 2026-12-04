@@ -12,6 +12,7 @@
 .env.test
 /test-prod.yml
 /.glance-prod-test-config/
+/.glance-test-prod-config-tool
 *.pyc
 
 # Generated visual QA and documentation review output

@@ -1,0 +1,96 @@
+- name: Included news
+  columns:
+    - size: full
+      widgets:
+        - type: html
+          title: Monitor 0
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 1
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 2
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 3
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 4
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 5
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 6
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 7
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 8
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 9
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 10
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 11
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 12
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 13
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 14
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 15
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 16
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 17
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 18
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 19
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 20
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 21
+          source: |
+            $include: shared.yml
+        - type: html
+          title: Monitor 22
+          source: |
+            $include: shared.yml

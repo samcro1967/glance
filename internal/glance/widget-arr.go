@@ -20,9 +20,9 @@ var arrWidgetExpandedTemplate = mustParseTemplate("arr-expanded.html")
 type arrWidget struct {
 	widgetBase `yaml:",inline"`
 
-	Service       string        `yaml:"service"`
-	Server        string        `yaml:"server"`
-	APIKey        string        `yaml:"api-key"`
+	Service       string        `yaml:"service" editor-required:"true"`
+	Server        string        `yaml:"server" editor-required:"true"`
+	APIKey        string        `yaml:"api-key" editor-required:"true"`
 	View          string        `yaml:"view"`
 	Days          int           `yaml:"days"`
 	Limit         int           `yaml:"limit"`

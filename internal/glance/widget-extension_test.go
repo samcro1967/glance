@@ -11,6 +11,25 @@ import (
 	"time"
 )
 
+func TestFetchExtensionCanDisableSameOriginRedirect(t *testing.T) {
+	var targetRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			targetRequests.Add(1)
+			return
+		}
+		http.Redirect(w, r, "/target", http.StatusFound)
+	}))
+	defer server.Close()
+	policy := false
+	_, err := fetchExtension(t.Context(), extensionRequestOptions{
+		URL: server.URL + "/initial", FollowRedirects: &policy, Headers: map[string]string{"X-Profile": "fixture"},
+	})
+	if err == nil || targetRequests.Load() != 0 {
+		t.Fatal("extension followed a redirect despite the configured policy")
+	}
+}
+
 func TestFetchExtensionCancellation(t *testing.T) {
 	requestStarted := make(chan struct{})
 	serverRequestCanceled := make(chan struct{})

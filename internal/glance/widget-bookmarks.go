@@ -13,15 +13,15 @@ var (
 )
 
 type bookmarkLink struct {
-	Title        string          `yaml:"title"`
-	URL          string          `yaml:"url"`
+	Title        string          `yaml:"title" editor-semantic:"display-title"`
+	URL          string          `yaml:"url" editor-semantic:"navigation-url" editor-required:"true"`
 	Description  string          `yaml:"description"`
 	Icon         customIconField `yaml:"icon"`
 	SameTabRaw   *bool           `yaml:"same-tab"`
 	SameTab      bool            `yaml:"-"`
 	HideArrowRaw *bool           `yaml:"hide-arrow"`
 	HideArrow    bool            `yaml:"-"`
-	Target       string          `yaml:"target"`
+	Target       string          `yaml:"target" editor-semantic:"browser-target" config-choices:"_blank,_self,_parent,_top"`
 }
 
 type bookmarkGroup struct {
@@ -29,7 +29,7 @@ type bookmarkGroup struct {
 	Color            *hslColorField       `yaml:"color"`
 	SameTab          bool                 `yaml:"same-tab"`
 	HideArrow        bool                 `yaml:"hide-arrow"`
-	Target           string               `yaml:"target"`
+	Target           string               `yaml:"target" editor-semantic:"browser-target" config-choices:"_blank,_self,_parent,_top"`
 	Links            []bookmarkLink       `yaml:"links"`
 	configuredFields yamlConfiguredFields `yaml:"-"`
 }

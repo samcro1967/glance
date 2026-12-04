@@ -2,6 +2,9 @@ module github.com/samcro1967/glance
 
 go 1.27.4
 
+// Keep this replacement tied to the upstream version reviewed in third_party/yaml.v3.
+replace gopkg.in/yaml.v3 v3.0.1 => ./third_party/yaml.v3
+
 require (
 	github.com/arran4/golang-ical v0.3.8
 	github.com/chromedp/cdproto v0.157.8
@@ -21,6 +24,7 @@ require (
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0
 	golang.org/x/oauth2 v0.38.0
+	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -44,5 +48,4 @@ require (
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 )

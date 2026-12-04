@@ -1,0 +1,189 @@
+# Remaining unsupported and policy-restricted paths. Edit after reviewing the owning configuration and candidate behavior.
+# Path	Classification	Reason
+analytics	unsupported	The analytics endpoint selects a script loaded in dashboard pages. An editor capability would require separately authorized trusted origins.
+analytics.endpoint	unsupported	The analytics endpoint selects a script loaded in dashboard pages. An editor capability would require separately authorized trusted origins.
+analytics.provider	unsupported	GoatCounter is the only canonical provider. Enabling it requires a paired endpoint that selects the dashboard script origin.
+document	unsupported	The document head can inject markup and scripts into all dashboard pages. It belongs to operator-managed configuration.
+micro-widgets.astrology.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.astronomy.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.bookmark.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.clock.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.custom-api.body	unsupported	Select an approved request profile to change the payload. Payload values can contain secrets and can change the effect of a request.
+micro-widgets.custom-api.editor-template-json-fields	policy-restricted	This is the operator disclosure allowlist for restricted template authoring. The writer cannot extend its own data scope.
+micro-widgets.custom-api.method	policy-restricted	Select an approved request profile to change the HTTP method while retaining the operator's authority over the entire request.
+micro-widgets.custom-api.parameters	unsupported	Select an approved request profile to change typed query parameters. Existing values may contain credentials.
+micro-widgets.custom-api.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.custom-api.url	policy-restricted	Select an approved request profile to change the destination together with its method and credential references.
+micro-widgets.dns-stats.service	policy-restricted	An approved provider profile binds the service type and its associated connection and account settings.
+micro-widgets.dns-stats.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.dns-stats.url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+micro-widgets.dns-stats.username	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+micro-widgets.docker.sock-path	policy-restricted	Select an approved compact Docker profile that explicitly authorizes the socket or remote transport used by the application.
+micro-widgets.docker.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.environment.pollen-api-key	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+micro-widgets.environment.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.link.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.markets.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.monitor.sites[].check-url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+micro-widgets.monitor.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.now-playing.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+micro-widgets.now-playing.service	policy-restricted	An approved provider profile binds the service type and its associated connection and account settings.
+micro-widgets.now-playing.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.now-playing.username	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+micro-widgets.releases.repositories[].base-url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+micro-widgets.releases.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.repository.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.rss.feeds[].url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+micro-widgets.rss.feeds[].use-playwright	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+micro-widgets.rss.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.server-stats.servers[].type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.server-stats.servers[].url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+micro-widgets.server-stats.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+micro-widgets.weather.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+playwright	policy-restricted	Browser infrastructure and Reddit account settings are managed by the operator. They can change browser connectivity and authenticated sessions.
+playwright.endpoint	policy-restricted	Browser infrastructure and Reddit account settings are managed by the operator. They can change browser connectivity and authenticated sessions.
+playwright.reddit	policy-restricted	Browser infrastructure and Reddit account settings are managed by the operator. They can change browser connectivity and authenticated sessions.
+playwright.reddit.username	policy-restricted	Browser infrastructure and Reddit account settings are managed by the operator. They can change browser connectivity and authenticated sessions.
+server	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
+server.assets-path	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
+server.base-url	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
+server.config-inspector	policy-restricted	Editor enablement, origin and recovery configuration are operator-owned. The editor cannot change the controls governing its own authority or transactions.
+server.config-inspector.editor	policy-restricted	Editor enablement, origin and recovery configuration are operator-owned. The editor cannot change the controls governing its own authority or transactions.
+server.config-inspector.editor.coordination	policy-restricted	Editor enablement, origin and recovery configuration are operator-owned. The editor cannot change the controls governing its own authority or transactions.
+server.config-inspector.editor.enabled	policy-restricted	Editor enablement, origin and recovery configuration are operator-owned. The editor cannot change the controls governing its own authority or transactions.
+server.config-inspector.editor.origin	policy-restricted	Editor enablement, origin and recovery configuration are operator-owned. The editor cannot change the controls governing its own authority or transactions.
+server.config-inspector.editor.recovery-directory	policy-restricted	Editor enablement, origin and recovery configuration are operator-owned. The editor cannot change the controls governing its own authority or transactions.
+server.config-inspector.editor.restricted-templates	policy-restricted	Editor enablement, origin and recovery configuration are operator-owned. The editor cannot change the controls governing its own authority or transactions.
+server.config-inspector.enabled	policy-restricted	Editor enablement, origin and recovery configuration are operator-owned. The editor cannot change the controls governing its own authority or transactions.
+server.frontend-diagnostics	policy-restricted	This setting enables diagnostic collection and operator commands and starts or stops the profiling listener. It requires operator authorization.
+server.host	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
+server.https	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
+server.personal-state	policy-restricted	Persistent personal state configuration controls server-side storage and filesystem access.
+server.personal-state.enabled	policy-restricted	Persistent personal state configuration controls server-side storage and filesystem access.
+server.personal-state.path	policy-restricted	Persistent personal state configuration controls server-side storage and filesystem access.
+server.port	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
+server.proxied	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
+server.resource-proxy	policy-restricted	Resource proxy origins define which destinations the server may fetch. This is an operator-managed network boundary.
+server.resource-proxy.allowed-origins	policy-restricted	Resource proxy origins define which destinations the server may fetch. This is an operator-managed network boundary.
+widget-defaults.types.reddit.proxy	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+widget-defaults.types.reddit.proxy.timeout	policy-restricted	The timeout does not change the proxy destination or account. A safe nested leaf editor must also preserve widget-default inheritance.
+widget-defaults.types.reddit.proxy.url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+widgets.2048.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.analog-clock.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.animal-of-the-day.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.arr.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.arr.service	policy-restricted	An approved provider profile binds the service type and its associated connection and account settings.
+widgets.arr.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.astrology.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.astronomy.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.bookmarks.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.calculator.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.calendar-legacy.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.calendar.sources[].file	policy-restricted	Legacy file paths stay operator-owned. Select an approved rooted ICS file using the separate file-profile property.
+widgets.calendar.sources[].url	policy-restricted	Select an approved Calendar profile to change the remote calendar sources and credential references.
+widgets.calendar.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.change-detection.instance-url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.change-detection.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.clock.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.custom-api.body	unsupported	Select an approved request profile to change the payload. Payload values can contain secrets and can change the effect of a request.
+widgets.custom-api.editor-template-json-fields	policy-restricted	This is the operator disclosure allowlist for restricted template authoring. The writer cannot extend its own data scope.
+widgets.custom-api.method	policy-restricted	Select an approved request profile to change the HTTP method while retaining the operator's authority over the entire request.
+widgets.custom-api.options	unsupported	Select an approved request profile to change typed options. Operator-authored templates may use options in runtime HTTP helpers.
+widgets.custom-api.parameters	unsupported	Select an approved request profile to change typed query parameters. Existing values may contain credentials.
+widgets.custom-api.skip-json-validation	policy-restricted	Select an approved request profile to change whether the response must satisfy JSON validation.
+widgets.custom-api.subrequests.<key>.body	unsupported	Select an approved request profile to change the payload. Payload values can contain secrets and can change the effect of a request.
+widgets.custom-api.subrequests.<key>.body-type	unsupported	Select an approved request profile to change how the subrequest payload is encoded.
+widgets.custom-api.subrequests.<key>.method	unsupported	Select an approved request profile to change the HTTP method while retaining the operator's authority over the entire request.
+widgets.custom-api.subrequests.<key>.parameters	unsupported	Select an approved request profile to change typed query parameters. Existing values may contain credentials.
+widgets.custom-api.subrequests.<key>.skip-json-validation	unsupported	Select an approved request profile to change whether the response must satisfy JSON validation.
+widgets.custom-api.subrequests.<key>.url	unsupported	Select an approved request profile to change the destination together with its method and credential references.
+widgets.custom-api.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.custom-api.url	policy-restricted	Select an approved request profile to change the destination together with its method and credential references.
+widgets.dilbert.archive-url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.dilbert.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.dns-stats.service	policy-restricted	An approved provider profile binds the service type and its associated connection and account settings.
+widgets.dns-stats.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.dns-stats.url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.dns-stats.username	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+widgets.docker-containers.sock-path	policy-restricted	Select an approved Docker Containers profile that explicitly authorizes the socket or remote transport used by the application.
+widgets.docker-containers.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.environment.pollen-api-key	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+widgets.environment.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.extension.allow-potentially-dangerous-html	policy-restricted	This extension option participates in interpreting untrusted provider data for rendering. The existing rendering boundary remains operator-managed.
+widgets.extension.parameters	unsupported	Select an approved Extension request profile to change its typed parameter values without exposing prior entries.
+widgets.extension.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.extension.url	policy-restricted	Select an approved Extension request profile to change its destination and associated credential references.
+widgets.group.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.hacker-news.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.horoscope.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.html.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.ics-events.sources[].file	policy-restricted	Legacy file paths stay operator-owned. Select an approved rooted ICS file using the separate file-profile property.
+widgets.ics-events.sources[].url	policy-restricted	Select an approved ICS Events profile to change its remote calendar sources and credential references.
+widgets.ics-events.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.iframe.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.latest-media.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.latest-media.service	policy-restricted	An approved provider profile binds the service type and its associated connection and account settings.
+widgets.latest-media.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.latest-media.username	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+widgets.lobsters.custom-url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.lobsters.instance-url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.lobsters.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.markdown.file	policy-restricted	Legacy file paths stay operator-owned. Select an approved rooted Markdown file using the separate file-profile property.
+widgets.markdown.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.markets.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.media-history.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.media-history.service	policy-restricted	An approved provider profile binds the service type and its associated connection and account settings.
+widgets.media-history.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.media-history.user-id	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+widgets.minesweeper.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.monitor.sites[].check-url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+widgets.monitor.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.nasa-apod.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.now-playing.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.now-playing.service	policy-restricted	An approved provider profile binds the service type and its associated connection and account settings.
+widgets.now-playing.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.now-playing.username	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+widgets.on-this-day.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.prometheus.query	policy-restricted	Select an approved Prometheus profile. Queries affect which data the widget can retrieve from the configured server.
+widgets.prometheus.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.prometheus.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.quote-of-the-day.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.reddit.proxy.url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+widgets.reddit.request-url-template	policy-restricted	Select an approved Reddit profile. Request templates can retarget the underlying server request.
+widgets.reddit.search	policy-restricted	Reddit search syntax can affect subreddit scope, and the effective request can use a proxy, request URL template, or authenticated browser. A profile administrator can select an operator-defined Reddit profile specifying the search and request settings together.
+widgets.reddit.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.reddit.use-playwright	policy-restricted	Select an approved Reddit profile. The setting can change browser infrastructure and account use.
+widgets.releases.repositories[].base-url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.releases.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.repository.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.rss.feeds[].url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.rss.feeds[].use-playwright	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+widgets.rss.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.search.history.id	policy-restricted	This identifies or selects persistent state. Changing it needs ownership checks and a deliberate migration policy.
+widgets.search.history.storage	policy-restricted	This identifies or selects persistent state. Changing it needs ownership checks and a deliberate migration policy.
+widgets.search.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.seerr.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.seerr.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.server-stats.servers[].type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.server-stats.servers[].url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
+widgets.server-stats.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.split-column.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.stack.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.status-bar.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.stocks.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.stopwatch.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.sudoku.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.timer.id	policy-restricted	This identifies or selects persistent state. Changing it needs ownership checks and a deliberate migration policy.
+widgets.timer.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.to-do.id	policy-restricted	This identifies or selects persistent state. Changing it needs ownership checks and a deliberate migration policy.
+widgets.to-do.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.torrenting.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
+widgets.torrenting.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.torrenting.username	policy-restricted	An approved provider profile binds this account setting or credential reference. The current value remains unavailable to the editor.
+widgets.trivia.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.twitch-channels.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.twitch-top-games.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.unit-converter.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.videos.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.weather.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
+widgets.word-of-the-day.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.

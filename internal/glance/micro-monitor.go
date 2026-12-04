@@ -8,7 +8,7 @@ import (
 var microMonitorTemplate = mustParseTemplate("footer-micro-monitor.html")
 
 type microMonitor struct {
-	monitorWidget `yaml:",inline"`
+	monitorWidget `yaml:",inline" editor-required:"sites"`
 	Position      int `yaml:"position"`
 }
 

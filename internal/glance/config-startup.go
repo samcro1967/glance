@@ -1,6 +1,7 @@
 package glance
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,12 +12,15 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	glancedocs "github.com/samcro1967/glance/docs"
 )
+
+var errConfigEditStartupRecovery = errors.New("configuration editor recovery requires operator review; no configuration generation was activated")
 
 // Configuration recovery runs before an application or its authentication can
 // exist. Only safe diagnostics and bundled documentation are exposed here.
@@ -42,6 +46,8 @@ func startupConfigDiagnostic(configPath string, err error) startupConfigIssue {
 		issue.File = fileError.Path
 	}
 	switch {
+	case errors.Is(err, errConfigEditStartupRecovery):
+		issue.Summary = "Glance could not verify configuration editor recovery. Check the original recovery directory, its mount and permissions, and the container logs."
 	case errors.Is(err, fs.ErrNotExist):
 		issue.Summary = "A configuration file was not found. Create it or correct the volume mount. Check included files too."
 	case errors.Is(err, fs.ErrPermission):
@@ -55,8 +61,29 @@ func readStartupConfig(configPath string) (*parsedYAMLConfig, *config, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	captured, candidate, compileErr := compileRuntimeConfig(configPath, parsed)
+	if recovered, config, err, handled := recoverConfigEditStartup(configPath, parsed, candidate); handled {
+		return recovered, config, err
+	}
+	return captured, candidate, compileErr
+}
+
+func compileRuntimeConfig(path string, parsed *parsedYAMLConfig) (*parsedYAMLConfig, *config, error) {
 	candidate, err := newConfigFromParsedYAML(parsed)
-	return parsed, candidate, err
+	if err != nil || !candidate.Server.ConfigInspector.Enabled || parsed.inspector != nil {
+		return parsed, candidate, err
+	}
+	// Startup and enablement begin with the ordinary load. Adopt a captured
+	// candidate only by compiling that input, and only if its bytes and
+	// source map still match. A race leaves the original load usable and the
+	// inspector unavailable, with no provenance borrowed from the new read.
+	captured, err := readInspectorIncludes(path)
+	if err == nil && bytes.Equal(parsed.Contents, captured.Contents) && slices.Equal(parsed.Sources, captured.Sources) {
+		if compiled, err := newConfigFromParsedYAML(captured); err == nil {
+			return captured, compiled, nil
+		}
+	}
+	return parsed, candidate, nil
 }
 
 func loadStartupConfig(ctx context.Context, configPath string) (*parsedYAMLConfig, *config, error) {

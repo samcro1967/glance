@@ -1,3 +1,5 @@
+import { setupReleaseAnnouncement } from "./release-announcement.js";
+import { setupProjectAnnouncements } from "./project-announcements.js";
 import { createPageReadiness, runPageEnhancements } from "./page-readiness.js";
 import { reconcileLoadingWidgets } from "./widget-loading.js";
 import { setupPresentation } from './presentation.js';
@@ -971,7 +973,7 @@ async function refreshLiveWidget(widgetID) {
     }
 }
 
-function setupLiveWidgetUpdates() {
+function setupLiveWidgetUpdates(reconcileProjectAnnouncements) {
     if (typeof EventSource === "undefined") {
         frontendDiagnostic("live_updates_unsupported");
         return;
@@ -1057,8 +1059,12 @@ function setupLiveWidgetUpdates() {
 
         events = new EventSource(liveUpdateURL.toString());
         const currentEvents = events;
+        if (reconcileProjectAnnouncements) {
+            currentEvents.addEventListener("project-announcements", reconcileProjectAnnouncements);
+        }
 
         currentEvents.addEventListener("open", () => {
+            reconcileProjectAnnouncements?.();
             cancelRecovery(currentEvents, "native_reopen");
 
             reconcileLoadingWidgets(document, refreshLiveWidget);
@@ -1221,10 +1227,59 @@ function markPageContentReady() {
     pageReadiness.reveal();
 }
 
+function setupConfigEditorLinks() {
+    const links = document.querySelectorAll("[data-check-config-editor]");
+    if (links.length === 0) return;
+
+    let expires = 0;
+    let checking = false;
+    const rename = label => links.forEach(link => { link.textContent = label; });
+    async function refresh() {
+        if (checking || Date.now() < expires) return;
+        checking = true;
+        try {
+            const response = await fetch(`${pageData.baseURL}/api/config-inspector/editor/availability`, {
+                mode: "same-origin",
+                credentials: "same-origin",
+                cache: "no-store",
+                signal: AbortSignal.timeout(PAGE_CONTENT_FETCH_TIMEOUT_MS),
+            });
+            if (!response.ok) {
+                rename("Inspect config");
+                return;
+            }
+            const capability = await response.json();
+            expires = Date.parse(capability.expires);
+            rename(expires > Date.now() && capability.writable > 0 ? "Edit config" : "Inspect config");
+        } catch {
+            rename("Inspect config");
+        } finally {
+            checking = false;
+        }
+    }
+
+    // Expiry means the summary needs rechecking when the menu is used.
+    const dashboardSwitcher = document.querySelector(".dashboard-switcher");
+    dashboardSwitcher?.addEventListener("click", refresh);
+    dashboardSwitcher?.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") void refresh();
+    });
+    document.querySelector(".mobile-navigation-page-links-input")?.addEventListener("change", event => {
+        if (event.currentTarget.checked) void refresh();
+    });
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) void refresh();
+    });
+    void refresh();
+}
+
 async function setupPage() {
     const setupStarted = performance.now();
     frontendDiagnostic("page_setup_start");
     runFrontendDiagnosticStage("decorations", () => setupDecorations());
+    setupConfigEditorLinks();
+    runFrontendDiagnosticStage("release_announcement", () => setupReleaseAnnouncement());
+    const reconcileProjectAnnouncements = setupProjectAnnouncements(pageData);
 
     runFrontendDiagnosticStage(
         "theme_picker",
@@ -1287,7 +1342,7 @@ async function setupPage() {
                 // Preserve the DOM initialization/replacement boundary. Persistent
                 // controls below are static widgets and do not delay live updates.
                 await contentInitialization;
-                runFrontendDiagnosticStage("live_updates", () => setupLiveWidgetUpdates());
+                runFrontendDiagnosticStage("live_updates", () => setupLiveWidgetUpdates(reconcileProjectAnnouncements));
             }],
             ["timers", () => runFrontendDiagnosticAsyncStage("timers", () => setupTimers())],
             ["todos", () => runFrontendDiagnosticAsyncStage("todos", () => setupTodos())],

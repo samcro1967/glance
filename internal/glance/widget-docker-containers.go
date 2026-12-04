@@ -30,10 +30,10 @@ type dockerContainersWidget struct {
 	GroupBy              string        `yaml:"group-by"`
 	Style                string        `yaml:"style"`
 	searchTargets        searchTargetSnapshot
-	Containers           dockerContainerList          `yaml:"-"`
-	Groups               []dockerContainerGroup       `yaml:"-"`
-	LabelOverrides       map[string]map[string]string `yaml:"containers"`
-	DefaultNewTab        *bool                        `yaml:"-"`
+	Containers           dockerContainerList           `yaml:"-"`
+	Groups               []dockerContainerGroup        `yaml:"-"`
+	LabelOverrides       dockerContainerLabelOverrides `yaml:"containers" editor-semantic:"named-settings"`
+	DefaultNewTab        *bool                         `yaml:"-"`
 }
 
 func (widget *dockerContainersWidget) initialize() error {

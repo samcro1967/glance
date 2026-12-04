@@ -4,7 +4,6 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -85,22 +84,8 @@ func newProxyTrustTestApplication(
 	app.Config.Server.Proxied = proxied
 	app.Config.Server.TrustedProxies = trustedProxies
 
-	for _, trustedProxy := range trustedProxies {
-		trustedProxy = strings.TrimSpace(trustedProxy)
-
-		if prefix, err := netip.ParsePrefix(trustedProxy); err == nil {
-			app.trustedProxyPrefixes = append(app.trustedProxyPrefixes, prefix.Masked())
-			continue
-		}
-
-		addr, err := netip.ParseAddr(trustedProxy)
-		if err != nil {
-			t.Fatalf("ParseAddr(%q) error = %v", trustedProxy, err)
-		}
-		app.trustedProxyPrefixes = append(
-			app.trustedProxyPrefixes,
-			netip.PrefixFrom(addr, addr.BitLen()),
-		)
+	if err := app.initializeTrustedProxies(trustedProxies); err != nil {
+		t.Fatal(err)
 	}
 
 	return app

@@ -18,8 +18,8 @@ var latestMediaWidgetExpandedTemplate = mustParseTemplate("latest-media-expanded
 
 type latestMediaWidget struct {
 	widgetBase    `yaml:",inline"`
-	Service       string        `yaml:"service"`
-	Server        string        `yaml:"server"`
+	Service       string        `yaml:"service" editor-required:"true"`
+	Server        string        `yaml:"server" editor-required:"true"`
 	APIKey        string        `yaml:"api-key"`
 	Username      string        `yaml:"username"`
 	Password      string        `yaml:"password"`
