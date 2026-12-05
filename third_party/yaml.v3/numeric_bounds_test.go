@@ -125,3 +125,22 @@ func TestNumericNativeIntegerResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestNumericUnsignedToSignedBounds(t *testing.T) {
+	for _, base := range []int{10, 16, 2, 8} {
+		prefix := map[int]string{10: "", 16: "0x", 2: "0b", 8: "0o"}[base]
+		for _, value := range []uint64{1 << 63, math.MaxUint64} {
+			input := prefix + strconv.FormatUint(value, base)
+			t.Run(input, func(t *testing.T) {
+				var signed int64
+				if err := Unmarshal([]byte(input), &signed); err == nil {
+					t.Fatalf("unsigned overflow accepted: %d", signed)
+				}
+				var unsigned uint64
+				if err := Unmarshal([]byte(input), &unsigned); err != nil || unsigned != value {
+					t.Fatalf("unsigned decode: got %d, err=%v; want %d", unsigned, err, value)
+				}
+			})
+		}
+	}
+}
