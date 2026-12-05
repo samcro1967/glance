@@ -641,3 +641,66 @@ func TestConfigEditIncludeCreationPathBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigEditIncludeRootContainment(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "config")
+	pages := filepath.Join(root, "pages")
+	assets := filepath.Join(parent, "assets")
+	for _, dir := range []string{pages, assets} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := &config{}
+	target := filepath.Join(pages, "new.yml")
+
+	for _, path := range []string{
+		filepath.Join(parent, "outside.yml"),
+		filepath.Join(root+"-other", "outside.yml"),
+		root,
+		"relative.yml",
+		root + "/pages/../new.yml",
+	} {
+		if configEditIncludeCreationAllowed(c, root, path) {
+			t.Fatalf("unsafe destination accepted: %q", path)
+		}
+	}
+
+	if !configEditIncludeCreationAllowed(c, root, target) {
+		t.Fatal("valid destination rejected without assets")
+	}
+
+	c.Server.AssetsPath = assets
+	if !configEditIncludeCreationAllowed(c, root, target) {
+		t.Fatal("valid destination rejected with separate assets")
+	}
+
+	alias := filepath.Join(assets, "alias")
+	for _, served := range []string{pages, root, parent} {
+		c.Server.AssetsPath = served
+		if configEditIncludeCreationAllowed(c, root, target) {
+			t.Fatalf("served destination accepted: %q", served)
+		}
+		if err := os.Symlink(served, alias); err != nil {
+			t.Fatal(err)
+		}
+		c.Server.AssetsPath = alias
+		if configEditIncludeCreationAllowed(c, root, target) {
+			t.Fatalf("served ancestor alias accepted: %q", served)
+		}
+		if err := os.Remove(alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c.Server.AssetsPath = assets
+	link := filepath.Join(root, "escape")
+	if err := os.Symlink(parent, link); err != nil {
+		t.Fatal(err)
+	}
+	if configEditIncludeCreationAllowed(c, root, filepath.Join(link, "outside.yml")) {
+		t.Fatal("escaping directory symlink accepted")
+	}
+}
