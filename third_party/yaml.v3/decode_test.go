@@ -29,6 +29,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// expectedMinimumInt64 preserves the expected type on both integer widths.
+func expectedMinimumInt64() interface{} {
+	value := int64(math.MinInt64)
+	if math.MinInt == math.MinInt64 {
+		return int(value)
+	}
+	return value
+}
+
 var unmarshalIntTest = 123
 
 var unmarshalTests = []struct {
@@ -177,7 +186,7 @@ var unmarshalTests = []struct {
 		map[string]interface{}{"bin": -42},
 	}, {
 		"bin: -0b1000000000000000000000000000000000000000000000000000000000000000",
-		map[string]interface{}{"bin": -9223372036854775808},
+		map[string]interface{}{"bin": expectedMinimumInt64()},
 	}, {
 		"decimal: +685_230",
 		map[string]int{"decimal": 685230},
