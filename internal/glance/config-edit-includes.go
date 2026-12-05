@@ -357,7 +357,17 @@ func configEditExtractCreatedEntry(post []byte, filename string) ([]byte, []byte
 }
 
 func configEditCreateIncludeFile(inputs *frozenConfigEditInputs, c *config, parent, filename string, body []byte) (*configEditChange, error) {
+	// Validate at the shared creation boundary as well as at the callers.
+	if !filepath.IsLocal(filename) ||
+		(!configEditIncludeFilename.MatchString(filename) &&
+			(parent != inputs.root.path || !configEditRootPagePath(filename))) {
+		return nil, errConfigEditSource
+	}
 	path := filepath.Join(filepath.Dir(parent), filename)
+	relative, err := filepath.Rel(filepath.Dir(inputs.root.path), path)
+	if err != nil || !filepath.IsLocal(relative) || relative == "." {
+		return nil, errConfigEditSource
+	}
 	if _, exists := inputs.files[path]; exists {
 		return nil, errConfigEditConflict
 	}
@@ -370,6 +380,9 @@ func configEditCreateIncludeFile(inputs *frozenConfigEditInputs, c *config, pare
 // An extracted file may contain private configuration. Keep it outside the
 // browser asset tree, including an alternate path to the same asset root.
 func configEditIncludeCreationAllowed(c *config, path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || inspectorHasParentTraversal(path) {
+		return false
+	}
 	assets := c.Server.AssetsPath
 	if assets == "" {
 		return true

@@ -123,6 +123,14 @@ func resolvableTag(tag string) bool {
 
 var yamlStyleFloat = regexp.MustCompile(`^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$`)
 
+// resolveNativeInteger preserves native int values when representable.
+func resolveNativeInteger(value int64) interface{} {
+	if value >= math.MinInt && value <= math.MaxInt {
+		return int(value)
+	}
+	return value
+}
+
 func resolve(tag string, in string) (rtag string, out interface{}) {
 	tag = shortTag(tag)
 	if !resolvableTag(tag) {
@@ -191,11 +199,7 @@ func resolve(tag string, in string) (rtag string, out interface{}) {
 			plain := strings.Replace(in, "_", "", -1)
 			intv, err := strconv.ParseInt(plain, 0, 64)
 			if err == nil {
-				if intv == int64(int(intv)) {
-					return intTag, int(intv)
-				} else {
-					return intTag, intv
-				}
+				return intTag, resolveNativeInteger(intv)
 			}
 			uintv, err := strconv.ParseUint(plain, 0, 64)
 			if err == nil {
@@ -210,11 +214,7 @@ func resolve(tag string, in string) (rtag string, out interface{}) {
 			if strings.HasPrefix(plain, "0b") {
 				intv, err := strconv.ParseInt(plain[2:], 2, 64)
 				if err == nil {
-					if intv == int64(int(intv)) {
-						return intTag, int(intv)
-					} else {
-						return intTag, intv
-					}
+					return intTag, resolveNativeInteger(intv)
 				}
 				uintv, err := strconv.ParseUint(plain[2:], 2, 64)
 				if err == nil {
@@ -223,11 +223,7 @@ func resolve(tag string, in string) (rtag string, out interface{}) {
 			} else if strings.HasPrefix(plain, "-0b") {
 				intv, err := strconv.ParseInt("-"+plain[3:], 2, 64)
 				if err == nil {
-					if true || intv == int64(int(intv)) {
-						return intTag, int(intv)
-					} else {
-						return intTag, intv
-					}
+					return intTag, resolveNativeInteger(intv)
 				}
 			}
 			// Octals as introduced in version 1.2 of the spec.
@@ -237,11 +233,7 @@ func resolve(tag string, in string) (rtag string, out interface{}) {
 			if strings.HasPrefix(plain, "0o") {
 				intv, err := strconv.ParseInt(plain[2:], 8, 64)
 				if err == nil {
-					if intv == int64(int(intv)) {
-						return intTag, int(intv)
-					} else {
-						return intTag, intv
-					}
+					return intTag, resolveNativeInteger(intv)
 				}
 				uintv, err := strconv.ParseUint(plain[2:], 8, 64)
 				if err == nil {
@@ -250,11 +242,7 @@ func resolve(tag string, in string) (rtag string, out interface{}) {
 			} else if strings.HasPrefix(plain, "-0o") {
 				intv, err := strconv.ParseInt("-"+plain[3:], 8, 64)
 				if err == nil {
-					if true || intv == int64(int(intv)) {
-						return intTag, int(intv)
-					} else {
-						return intTag, intv
-					}
+					return intTag, resolveNativeInteger(intv)
 				}
 			}
 		default:

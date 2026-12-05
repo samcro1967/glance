@@ -595,3 +595,49 @@ func TestConfigEditorRestrictedTemplateGroupRemoval(t *testing.T) {
 		t.Fatalf("removal did not restore the exact original source: %v", err)
 	}
 }
+
+func TestConfigEditIncludeCreationPathBoundary(t *testing.T) {
+	root, dir, _ := configEditIncludeFixture(t)
+	document, err := readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := freezeConfigEditInputs(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	configuration := &config{}
+	if err := os.MkdirAll(filepath.Join(dir, "pages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{
+		"../escape.yml",
+		"/absolute.yml",
+		"pages/../../escape.yml",
+		"pages/../fragment.yml",
+		"child/fragment.yml",
+		".hidden.yml",
+		"fragment.txt",
+		"",
+	} {
+		t.Run("reject-"+name, func(t *testing.T) {
+			if _, err := configEditCreateIncludeFile(inputs, configuration, root, name, []byte("fixture")); err == nil {
+				t.Fatalf("unsafe include destination accepted: %q", name)
+			}
+		})
+	}
+
+	for _, name := range []string{"fragment.yml", "fragment.yaml", "pages/new-page.yml"} {
+		t.Run("accept-"+name, func(t *testing.T) {
+			change, err := configEditCreateIncludeFile(inputs, configuration, root, name, []byte("fixture"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change.source.path != filepath.Join(dir, name) {
+				t.Fatalf("unexpected destination: %q", change.source.path)
+			}
+		})
+	}
+}

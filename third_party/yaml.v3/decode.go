@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"reflect"
 	"strconv"
 	"time"
@@ -571,6 +572,16 @@ func (d *decoder) null(out reflect.Value) bool {
 	return false
 }
 
+// checkedFloatToInt64 rejects values outside the signed conversion range,
+// including NaN and infinities, before truncating toward zero.
+func checkedFloatToInt64(value float64) (int64, bool) {
+	if value >= -0x1p63 && value < 0x1p63 {
+		result, _ := new(big.Float).SetFloat64(value).Int64()
+		return result, true
+	}
+	return 0, false
+}
+
 func (d *decoder) scalar(n *Node, out reflect.Value) bool {
 	var tag string
 	var resolved interface{}
@@ -648,8 +659,8 @@ func (d *decoder) scalar(n *Node, out reflect.Value) bool {
 				return true
 			}
 		case float64:
-			if !isDuration && resolved <= math.MaxInt64 && !out.OverflowInt(int64(resolved)) {
-				out.SetInt(int64(resolved))
+			if value, ok := checkedFloatToInt64(resolved); ok && !isDuration && !out.OverflowInt(value) {
+				out.SetInt(value)
 				return true
 			}
 		case string:
@@ -679,7 +690,7 @@ func (d *decoder) scalar(n *Node, out reflect.Value) bool {
 				return true
 			}
 		case float64:
-			if resolved <= math.MaxUint64 && !out.OverflowUint(uint64(resolved)) {
+			if resolved >= 0 && resolved < 0x1p64 && !out.OverflowUint(uint64(resolved)) {
 				out.SetUint(uint64(resolved))
 				return true
 			}
