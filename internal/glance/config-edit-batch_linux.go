@@ -128,7 +128,7 @@ func persistConfigEditBatch(recovery *configEditRecovery, id string, candidate *
 		record.Version = 4
 	}
 	if candidate.changes[0].source.info == nil {
-		if !configEditIncludeCreationAllowed(candidate.compiled.config, candidate.changes[0].source.path) {
+		if !configEditIncludeCreationAllowed(candidate.compiled.config, root, candidate.changes[0].source.path) {
 			return nil, errConfigEditFilesystem
 		}
 		record.Version = 3

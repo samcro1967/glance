@@ -371,7 +371,7 @@ func configEditCreateIncludeFile(inputs *frozenConfigEditInputs, c *config, pare
 	if _, exists := inputs.files[path]; exists {
 		return nil, errConfigEditConflict
 	}
-	if !configEditIncludeCreationAllowed(c, path) {
+	if !configEditIncludeCreationAllowed(c, filepath.Dir(inputs.root.path), path) {
 		return nil, errConfigEditSource
 	}
 	return &configEditChange{configEditSource{path: path}, body}, nil
@@ -379,8 +379,13 @@ func configEditCreateIncludeFile(inputs *frozenConfigEditInputs, c *config, pare
 
 // An extracted file may contain private configuration. Keep it outside the
 // browser asset tree, including an alternate path to the same asset root.
-func configEditIncludeCreationAllowed(c *config, path string) bool {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || inspectorHasParentTraversal(path) {
+func configEditIncludeCreationAllowed(c *config, rootPath, path string) bool {
+	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath ||
+		!filepath.IsAbs(path) || filepath.Clean(path) != path || inspectorHasParentTraversal(path) {
+		return false
+	}
+	destination, err := filepath.Rel(rootPath, path)
+	if err != nil || !filepath.IsLocal(destination) || destination == "." {
 		return false
 	}
 	assets := c.Server.AssetsPath
@@ -399,7 +404,24 @@ func configEditIncludeCreationAllowed(c *config, path string) bool {
 	if err != nil {
 		return false
 	}
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+	// Inspect request-derived ancestors only through the trusted root.
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	for dir := filepath.Dir(destination); ; dir = filepath.Dir(dir) {
+		parent, err := root.Stat(dir)
+		if err != nil || !parent.IsDir() || os.SameFile(info, parent) {
+			return false
+		}
+		if dir == "." {
+			break
+		}
+	}
+	// Assets may also alias an ancestor above the configuration root.
+	// These paths are derived exclusively from the trusted root.
+	for dir := rootPath; ; dir = filepath.Dir(dir) {
 		parent, err := os.Stat(dir)
 		if err != nil || os.SameFile(info, parent) {
 			return false
