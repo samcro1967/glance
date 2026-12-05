@@ -65,7 +65,7 @@ The producer reads Restic snapshot metadata for the configured repository and re
 
 A latest snapshot less than 24 hours old produces an overall `ok` state. A snapshot from 24 to less than 48 hours ago produces `warning`, and a snapshot 48 hours old or older produces `error`.
 
-The expandable section identifies the latest snapshot time, snapshot ID, and repository. Collection failures do not intentionally replace a previously valid monitoring document.
+The expandable section identifies the latest snapshot time, snapshot ID, and repository. If collection fails or Restic returns no snapshots, the producer leaves any existing monitoring document in place.
 
 ## Glance configuration
 

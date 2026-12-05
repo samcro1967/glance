@@ -73,6 +73,22 @@ func TestParseConfigVariablesIgnoresComments(t *testing.T) {
 	}
 }
 
+func TestParseConfigVariablesAdjacentExpansions(t *testing.T) {
+	t.Setenv("GLANCE_TEST_FIRST", "first")
+	t.Setenv("GLANCE_TEST_SECOND", "second")
+	for _, test := range []struct{ input, want string }{
+		{`logo-text: ${GLANCE_TEST_FIRST}${env:GLANCE_TEST_SECOND}`, "logo-text: firstsecond"},
+		{`logo-text: \${GLANCE_TEST_FIRST}${GLANCE_TEST_SECOND}`, `logo-text: ${GLANCE_TEST_FIRST}second`},
+		{`logo-text: ${GLANCE_TEST_FIRST}\${GLANCE_TEST_SECOND}`, `logo-text: first${GLANCE_TEST_SECOND}`},
+		{`logo-text: "☀${GLANCE_TEST_FIRST}${GLANCE_TEST_SECOND}"`, `logo-text: "☀firstsecond"`},
+	} {
+		got, err := parseConfigVariables([]byte(test.input))
+		if err != nil || string(got) != test.want {
+			t.Errorf("input %q: got %q, error %v, want %q", test.input, got, err, test.want)
+		}
+	}
+}
+
 func TestParseConfigVariablesWithSourcesReportsSource(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -477,6 +493,35 @@ func TestParseYAMLIncludesWithSourcesIncludes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNestedIncludePathAndCompatibilitySpelling(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(dir, "glance.yml")
+	pages := filepath.Join(dir, "nested", "pages.yml")
+	page := filepath.Join(dir, "nested", "page.yml")
+	writeConfigTestFile(t, entry, "$include: nested/pages.yml\n")
+	writeConfigTestFile(t, pages, "pages:\n  !include: page.yml\n")
+	writeConfigTestFile(t, page, "- name: Included page\n  columns:\n    - size: full\n")
+	parsed, err := parseYAMLIncludesWithSources(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, err := newConfigFromParsedYAML(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(compiled.Pages) != 1 || compiled.Pages[0].Title != "Included page" {
+		t.Fatal("nested include did not create the configured page")
+	}
+	for _, included := range []string{pages, page} {
+		if _, ok := parsed.Includes[included]; !ok {
+			t.Errorf("%s is missing from the watched include graph", included)
+		}
 	}
 }
 

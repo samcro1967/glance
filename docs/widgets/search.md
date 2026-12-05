@@ -4,6 +4,11 @@
 
 Search the web and optionally find your Glance pages and application links, with named shortcuts, suggestions, retained history, bangs, and keyboard controls.
 
+With no options, Search sends submissions to DuckDuckGo. Enable [local search](#local-search)
+to find dashboard pages and services without leaving Glance, or add a [bang](#bangs)
+to send a query directly to a specific site. Suggestions and history are off
+until you enable them.
+
 ## Quick start
 
 ```yaml

@@ -51,17 +51,18 @@ func (widget *changeDetectionWidget) initialize() error {
 }
 
 func (widget *changeDetectionWidget) update(ctx context.Context) {
-	if len(widget.WatchUUIDs) == 0 {
+	watchIDs := widget.WatchUUIDs
+	if len(watchIDs) == 0 {
 		uuids, err := fetchWatchUUIDsFromChangeDetection(ctx, widget.InstanceURL, string(widget.Token), widget.Timeout, widget.AllowInsecure, widget.Headers)
 
 		if !widget.canContinueUpdateAfterHandlingErr(err) {
 			return
 		}
 
-		widget.WatchUUIDs = uuids
+		watchIDs = uuids
 	}
 
-	watches, err := fetchWatchesFromChangeDetection(ctx, widget.InstanceURL, widget.LinkURL, widget.WatchUUIDs, string(widget.Token), widget.Timeout, widget.AllowInsecure, widget.Headers)
+	watches, err := fetchWatchesFromChangeDetection(ctx, widget.InstanceURL, widget.LinkURL, watchIDs, string(widget.Token), widget.Timeout, widget.AllowInsecure, widget.Headers)
 
 	if !widget.canContinueUpdateAfterHandlingErr(err) {
 		return

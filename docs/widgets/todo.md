@@ -3,7 +3,7 @@
 [Widgets](../widgets.md) · [Configuration](../configuration.md) · [Glance README](../../README.md)
 
 
-A simple to-do list that allows you to add, edit and delete tasks. The tasks are stored in the browser's local storage.
+A simple to-do list that allows you to add, edit and delete tasks. Tasks are stored in the browser's local storage by default. Authenticated users can also use server-side personal state when enabled.
 
 Example:
 ## Quick start

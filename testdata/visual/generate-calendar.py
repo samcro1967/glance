@@ -81,6 +81,7 @@ def generate(today):
         ":" + floating_value(day(10), 11),
         "Multi-day timed regression",
         location="Test Lab",
+        url="https://example.com/calendar-event",
     )
     lines += event(
         "visual-qa-recurring",

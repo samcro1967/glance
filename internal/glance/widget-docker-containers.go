@@ -519,6 +519,7 @@ func dockerContainersRemoteSourceURL(source string) (string, error) {
 }
 
 func (widget *dockerContainersWidget) setDefaultNewTab(value bool) {
+	widget.widgetBase.setDefaultNewTab(value)
 	widget.DefaultNewTab = new(bool)
 	*widget.DefaultNewTab = value
 }

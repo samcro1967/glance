@@ -38,6 +38,7 @@ type calendarWidget struct {
 	widgetBase     `yaml:",inline"`
 	FirstDayOfWeek string                            `yaml:"first-day-of-week"`
 	CollapseAfter  int                               `yaml:"collapse-after"`
+	NewTab         *bool                             `yaml:"new-tab"`
 	FirstDay       int                               `yaml:"-"`
 	Sources        []icsEventSource                  `yaml:"sources"`
 	Events         []icsEvent                        `yaml:"-"`
@@ -52,6 +53,9 @@ type calendarWidget struct {
 
 func (widget *calendarWidget) initialize() error {
 	widget.withTitle("Calendar")
+	if widget.NewTab != nil {
+		widget.setDefaultNewTab(*widget.NewTab)
+	}
 
 	if widget.CollapseAfter == 0 || widget.CollapseAfter < -1 {
 		widget.CollapseAfter = -1

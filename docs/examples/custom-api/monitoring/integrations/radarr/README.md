@@ -44,7 +44,7 @@ Serve the generated JSON over HTTP from a location reachable by Glance. Keep cre
 
 The producer reports the total number of Radarr movies, monitored movies, downloaded movies, wanted movies, queue size, queued data size, and Radarr version.
 
-A successful Radarr collection produces an overall `ok` state even when monitored movies are wanted. Wanted content is monitoring information rather than an application-health failure, so the Wanted metric and individual wanted movies are highlighted as warnings without degrading the overall widget state.
+A successful Radarr collection produces an overall `ok` state even when monitored movies are wanted. The Wanted metric shows the count, and the expandable section lists the individual movies.
 
 The expandable Wanted Movies section lists up to 20 monitored movies that do not currently have a file.
 

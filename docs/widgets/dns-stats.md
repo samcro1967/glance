@@ -34,7 +34,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 
 | Name | Type | Required | Default |
 | ---- | ---- | -------- | ------- |
-| service | string | no | pihole |
+| service | string | yes | — |
 | timeout | duration string | no | |
 | allow-insecure | bool | no | false |
 | url | string | yes |  |
@@ -46,7 +46,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 | hour-format | string | no | 12h |
 
 ### `service`
-Either `adguard`, `blocky`, `controld`, `technitium`, `pihole` (major version 5 and below), or `pihole-v6` (major version 6 and above). Blocky reads Prometheus-format metrics directly from the configured URL and does not provide the time-series graph or top-domain list. Control D uses the reporting API and requires a token.
+Select `adguard`, `blocky`, `controld`, `technitium`, `pihole` (major version 5 and below), or `pihole-v6` (major version 6 and above). Glance requires an explicit service. Blocky reads Prometheus-format metrics directly from the configured URL and does not provide the time-series graph or top-domain list. Control D uses the reporting API and requires a token.
 
 ### `timeout`
 The maximum time to wait for a response from the DNS service.
@@ -79,7 +79,7 @@ Whether to hide the graph showing the number of queries over time.
 Whether to hide the list of top blocked domains.
 
 ### `hour-format`
-Whether to display the relative time in the graph in `12h` or `24h` format.
+Selects `12h` or `24h` clock labels for the graph.
 
 
 ## Expanded view

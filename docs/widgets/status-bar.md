@@ -24,11 +24,11 @@ A page can contain one or multiple status bars in `head-widgets`, one or multipl
 
 ## Supported micro-widgets
 
-Status Bar and footer micro-widgets use the same shared registry. The currently registered types are `bookmark`, `clock`, `custom-api`, `docker`, `link`, `markets`, `monitor`, `rss`, and `weather`. Registering a micro-widget makes it eligible in both containers.
+Status Bar and footer micro-widgets use the same registry. See the [supported micro-widget types](../configuration.md#footer-micro-widgets) for names and configuration details. Every registered micro-widget is eligible in both containers.
 
 Provider-backed types reuse their canonical widget configuration, fetching, caching, refresh, recovery, and error behavior while rendering compactly. Bookmark, Link, and Clock are lightweight local micro sources.
 
-A `custom-api` micro-widget uses a dedicated compact mode and requires a primary `url`. It retains the normal Custom API request, HTTP, caching, refresh, stale-content, recovery, and link behavior, but does not accept `template`, `subrequests`, `options`, `skip-json-validation`, `tables`, or `charts` inside a Status Bar. Its response must instead conform to the locked Status Bar Custom API contract described below.
+A `custom-api` micro-widget uses the [compact Custom API configuration](custom-api.md#status-bar-usage). Its response must conform to the envelope below.
 
 ## Quick start
 
@@ -94,7 +94,7 @@ Possible values are `slow`, `normal`, and `fast`. The default is `normal`.
 ### `widgets`
 
 
-An array of supported Glance widgets to display in compact form.
+An array of supported Glance micro-widgets to display in compact form. The Status Bar follows the YAML sequence. The `position` field controls footer placement only.
 
 A Custom API child must return this exact response envelope:
 
@@ -130,9 +130,7 @@ Unknown root or item fields are rejected. Every field that is present must be a 
 {"items":[]}
 ```
 
-The optional `url` applies to the complete compact item and honors the normal link destination behavior, including `new-tab` where configured. Omitting `url` renders a non-link item. Either icon may be omitted independently.
-
-Inside a Status Bar, Custom API is deliberately restricted to this contract. Do not configure `template`, `subrequests`, `options`, `skip-json-validation`, `tables`, or `charts` on the child. This keeps the Status Bar presentation deterministic and prevents arbitrary Custom API templates from becoming a second Status Bar rendering system.
+The optional `url` applies to the complete compact item and follows the Status Bar's `new-tab` policy from global or Status Bar type defaults. Omitting `url` renders a non-link item. Either icon may be omitted independently.
 
 The status bar intentionally provides an alternate presentation of existing widgets rather than a separate data-source system. Weather uses the configured location and units, Markets preserves configured symbols, names, sorting and links, and RSS preserves its configured feeds, limits, ordering and article links.
 

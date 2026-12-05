@@ -6,6 +6,39 @@ import (
 	"time"
 )
 
+// A forum page may contain only new submissions without any comments yet.
+func TestCalculateEngagementWithMissingSignals(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		low, high   forumPost
+		shouldOrder bool
+	}{
+		{"no comments", forumPost{Score: 1}, forumPost{Score: 10}, true},
+		{"no votes", forumPost{CommentCount: 1}, forumPost{CommentCount: 10}, true},
+		{"no signals", forumPost{}, forumPost{}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.low.Title, test.high.Title = "Low", "High"
+			stamp := time.Now().Add(-time.Hour)
+			test.low.TimePosted, test.high.TimePosted = stamp, stamp
+			posts := forumPostList{test.low, test.high}
+			posts.calculateEngagement()
+			for _, post := range posts {
+				if math.IsNaN(post.Engagement) || math.IsInf(post.Engagement, 0) {
+					t.Errorf("post %q has nonfinite engagement %v", post.Title, post.Engagement)
+				}
+			}
+			posts.sortByEngagement()
+			if test.shouldOrder && posts[0].Title != "High" {
+				t.Errorf("engagement order = %q, want High", posts[0].Title)
+			}
+			if !test.shouldOrder && (posts[0].Engagement != 0 || posts[1].Engagement != 0) {
+				t.Errorf("zero signals produced nonzero scores: %+v", posts)
+			}
+		})
+	}
+}
+
 // Every post is given an identical comment count and score so that each post's
 // pre-depreciation engagement is exactly 1.0. That isolates the time-based
 // depreciation applied by calculateEngagement, which is the only thing that

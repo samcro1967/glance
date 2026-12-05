@@ -567,13 +567,13 @@
         ) 16%,
         var(--theme-group-background-color, transparent)
     );
-    border-color: color-mix(
-        in srgb,
-        var(
-            --theme-group-accent-color,
-            var(--theme-accent-color, var(--color-primary))
-        ) 24%,
-        transparent
+    border-color: var(
+        --theme-group-border-color,
+        color-mix(
+            in srgb,
+            var(--theme-group-accent-color, var(--theme-accent-color, var(--color-primary))) 24%,
+            transparent
+        )
     );
 }
 

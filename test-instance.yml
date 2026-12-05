@@ -336,6 +336,7 @@ pages:
         mode: wrap
         widgets:
           - type: bookmark
+            position: 3
             title: GitHub
             url: https://github.com/samcro1967/glance
             icon: si:github
@@ -343,6 +344,7 @@ pages:
             hour-format: 12h
             label: Local
           - type: link
+            position: 1
             title: Documentation
             url: https://github.com/samcro1967/glance/tree/main/docs
           - type: rss
@@ -994,6 +996,7 @@ pages:
             title: Calendar
             css-class: visual-fixture-calendar
             first-day-of-week: sunday
+            new-tab: false
             sources:
               - file: testdata/visual/generated-calendar.ics
                 title: Visual QA
@@ -1700,12 +1703,18 @@ pages:
     theme:
       density: compact
       custom-css-file: /assets/theme-page.css
+      page:
+        background-position: bottom-right
       header:
         shadow: none
       widgets:
         shadow: none
       widget-header:
         font-size: small
+        background-color: 0 0 20
+        border-color: 0 0 60
+      groups:
+        border-color: 0 0 40
       cards:
         shadow: none
     columns:
@@ -1713,6 +1722,7 @@ pages:
         widgets:
           - type: markdown
             title: Typography
+            cache-cron: "15 6 * * *"
             source: |
               ## Typography hierarchy
 

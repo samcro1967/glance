@@ -140,7 +140,7 @@ Whether to hide the colored arrow on each link.
 
 ##### `target`
 
-Set a custom value for the link's `target` attribute. Possible values are `_blank`, `_self`, `_parent` and `_top`, you can read more about what they do [here](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/a#target). This property has precedence over `same-tab`.
+Sets the browser link target. YAML accepts `_blank`, `_self`, `_parent`, `_top`, and named browsing contexts. A link-level target takes precedence over the group target. The effective target takes precedence over `same-tab` in the vertical and horizontal layouts. Grid cards open in a new tab. [Browser link targets](https://developer.mozilla.org/en-US/docs/Web/HTML/Element/a#target)
 
 
 ---

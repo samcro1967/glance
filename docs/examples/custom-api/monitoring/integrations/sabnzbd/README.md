@@ -46,7 +46,7 @@ The producer reports SABnzbd status, queue depth, current speed, downloaded data
 
 SABnzbd warnings or a paused state produce an overall `warning` state. Downloading, fetching, idle, checking, repairing, extracting, and moving are healthy operational states and produce `ok`. An unknown status produces a warning.
 
-SABnzbd warnings are included in the details section. When the queue contains downloads, the expandable section shows active queue items and available status, remaining-size, and category information. When the queue is empty, the expandable section instead shows recent download history.
+SABnzbd warnings appear in the details section. When the queue contains downloads, the expandable section shows up to ten active queue items and available status, remaining size, and category information. An empty queue shows up to ten recent history items instead.
 
 ## Glance configuration
 

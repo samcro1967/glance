@@ -407,8 +407,10 @@ func TestRemainingValueDNSLifecycleAndRender(t *testing.T) {
 
 func TestRemainingValueProviderWidgetUpdateAndRenderPaths(t *testing.T) {
 	t.Run("changedetection", func(t *testing.T) {
+		var listings, watchA, watchB atomic.Int32
 		remainingValueTransport(t, func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/api/v1/watch" {
+				listings.Add(1)
 				/*
 					ChangeDetection's watch-list endpoint is decoded into
 					map[string]struct{}, not []string.
@@ -428,7 +430,11 @@ func TestRemainingValueProviderWidgetUpdateAndRenderPaths(t *testing.T) {
 				)
 
 				changed := "10"
-				if id == "b" {
+				switch id {
+				case "a":
+					watchA.Add(1)
+				case "b":
+					watchB.Add(1)
 					changed = "20"
 				}
 
@@ -465,7 +471,10 @@ func TestRemainingValueProviderWidgetUpdateAndRenderPaths(t *testing.T) {
 
 		w.update(context.Background())
 
-		if len(w.WatchUUIDs) != 2 ||
+		if listings.Load() != 1 || watchA.Load() != 1 || watchB.Load() != 1 {
+			t.Fatalf("expected one listing and both discovered watches, got listing=%d a=%d b=%d", listings.Load(), watchA.Load(), watchB.Load())
+		}
+		if len(w.WatchUUIDs) != 0 ||
 			len(w.ChangeDetections) != 1 ||
 			w.ChangeDetections[0].Title != "b" {
 			t.Fatalf("widget=%#v", w)

@@ -38,6 +38,7 @@ func (widget *markdownWidget) initialize() error {
 	widget.markdown = newMarkdownRenderer()
 
 	if hasSource {
+		widget.withoutRefresh()
 		content, err := renderMarkdown(widget.markdown, []byte(widget.Source))
 		if err != nil {
 			return err

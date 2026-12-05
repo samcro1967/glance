@@ -3,12 +3,79 @@ package glance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestChangeDetectionRefreshDiscoversCurrentWatches(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("explicit=%t", explicit), func(t *testing.T) {
+			var newestVersion atomic.Int32
+			var listings atomic.Int32
+			newestVersion.Store(1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var err error
+				switch r.URL.Path {
+				case "/api/v1/watch":
+					listings.Add(1)
+					_, err = fmt.Fprintf(w, `{"watch-%d":{}}`, newestVersion.Load())
+				case "/api/v1/watch/watch-1":
+					_, err = fmt.Fprint(w, `{"title":"First watch","url":"https://example.test/first"}`)
+				case "/api/v1/watch/watch-2":
+					_, err = fmt.Fprint(w, `{"title":"Replacement watch","url":"https://example.test/replacement"}`)
+				default:
+					http.NotFound(w, r)
+				}
+				if err != nil {
+					t.Errorf("writing fixture response for %s: %v", r.URL.Path, err)
+				}
+			}))
+			defer server.Close()
+
+			configuredWatches := ""
+			if explicit {
+				configuredWatches = "\n            watches: [watch-1]"
+			}
+			cfg, err := newConfigFromYAML([]byte(fmt.Sprintf(`pages:
+  - name: Watches
+    columns:
+      - size: full
+        widgets:
+          - type: change-detection
+            instance-url: %s%s
+`, server.URL, configuredWatches)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			widget := cfg.Pages[0].Columns[0].Widgets[0].(*changeDetectionWidget)
+			check := func(expected string) {
+				t.Helper()
+				if len(widget.ChangeDetections) != 1 || widget.ChangeDetections[0].Title != expected {
+					t.Fatalf("watches = %+v, want only %q", widget.ChangeDetections, expected)
+				}
+			}
+			widget.update(context.Background())
+			check("First watch")
+			newestVersion.Store(2)
+			widget.update(context.Background())
+			if explicit {
+				check("First watch")
+				if got := listings.Load(); got != 0 {
+					t.Errorf("explicit watches caused %d discovery requests", got)
+				}
+			} else {
+				check("Replacement watch")
+				if got := listings.Load(); got != 2 || len(widget.WatchUUIDs) != 0 {
+					t.Errorf("discovery requests = %d, configured watches = %v", got, widget.WatchUUIDs)
+				}
+			}
+		})
+	}
+}
 
 func TestFetchWatchUUIDsFromChangeDetectionCancellation(t *testing.T) {
 	requestStarted := make(chan struct{})

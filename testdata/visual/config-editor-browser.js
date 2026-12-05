@@ -2293,6 +2293,18 @@ async function responsiveWorkspace(browser, evidence) {
             await page.locator("[data-layout-management]")
                 .getByRole("button", { name: "Add widget", exact: true }).click();
             const library = page.getByRole('dialog', { name: 'Widget library', exact: true });
+            const search = library.getByRole('searchbox', { name: 'Search widgets' });
+            await search.fill('add, edit and delete tasks');
+            const todo = library.getByRole('button', { name: 'To Do', exact: true });
+            await todo.getByText(/A simple to-do list/).waitFor();
+            assert.match(await todo.getAttribute('aria-description'), /A simple to-do list/);
+            await screenshot(page, name + '-widget-library-todo-description.png');
+            await search.fill('data is taken from yahoo finance');
+            const stocks = library.getByRole('button', { name: 'Stocks', exact: true });
+            await stocks.getByText(/Data is taken from Yahoo Finance/).waitFor();
+            assert.match(await stocks.getAttribute('aria-description'), /Data is taken from Yahoo Finance/);
+            await screenshot(page, name + '-widget-library-stocks-description.png');
+            await search.clear();
             await library.getByRole('button', { name: 'Bookmarks', exact: true }).click();
             await capture('create-bookmarks');
             await library.getByRole('button', { name: 'Back to types', exact: true }).press('Enter');

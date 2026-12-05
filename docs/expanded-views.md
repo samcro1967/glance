@@ -12,7 +12,7 @@ Expanded views are part of the normal widget lifecycle. They are not a second wi
 - On mobile, the expanded view uses the available screen as a full-screen presentation.
 - The expand action appears only when that widget instance has expanded content available.
 - `hide-header: true` also hides the expand action because the widget header is hidden.
-- Opening an expanded view loads the widget's latest expanded presentation through Glance's authenticated widget-content API.
+- Opening an expanded view loads the latest expanded presentation through the widget-content API with the same access rules as the owning widget.
 - Opening or closing the dialog does not start another provider refresh.
 - Live replacement of the owning widget closes an open expanded view so detached stale content is not left visible.
 - Browser-side presentation behavior is initialized when expanded content is inserted and cleaned up when the dialog closes.
@@ -28,6 +28,13 @@ This distinction keeps expanded content synchronized with the widget's normal re
 The exact expanded content is widget-specific. Consult the individual widget documentation for what its compact and expanded presentations contain.
 
 ## Supported widgets
+
+In addition to Weather, Environment and Custom API below, the widget catalog documents expanded presentations for:
+
+- [2048](widgets/2048.md), [Minesweeper](widgets/minesweeper.md), and [Sudoku](widgets/sudoku.md)
+- [ARR](widgets/arr.md), [Latest Media](widgets/latest-media.md), [Media History](widgets/media-history.md), [Now Playing](widgets/now-playing.md), [Seerr](widgets/seerr.md), [Torrenting](widgets/torrenting.md), and [Videos](widgets/videos.md)
+- [Astronomy](widgets/astronomy.md), [Calendar](widgets/calendar.md), [Markets and its Stocks alias](widgets/markets.md), and [NASA APOD](widgets/nasa-apod.md)
+- [ChangeDetection.io](widgets/change-detection.md), [DNS Stats](widgets/dns-stats.md), [Docker Containers](widgets/docker-containers.md), [Monitor](widgets/monitor.md), [Prometheus](widgets/prometheus.md), [Releases](widgets/releases.md), [Repository](widgets/repository.md), and [Server Stats](widgets/server-stats.md)
 
 ### Weather
 

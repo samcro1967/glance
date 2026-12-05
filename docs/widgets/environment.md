@@ -49,7 +49,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 
 ### `location`
 
-The location to fetch environmental information for. Location resolution uses the same Open-Meteo geocoding resource as the Weather widget. Glance uses the first result when multiple locations match, so include the state or administrative area when needed to disambiguate common city names.
+The location to fetch environmental information for. Location resolution uses the same Open-Meteo geocoding resource as the Weather widget. Include the state or administrative area to select the first result in that area. Without an area, Glance uses the first geocoding result.
 
 ### `pollen-api-key`
 

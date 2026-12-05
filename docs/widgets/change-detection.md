@@ -29,6 +29,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 | Name | Type | Required | Default |
 | ---- | ---- | -------- | ------- |
 | instance-url | string | no | `https://www.changedetection.io` |
+| link-url | string | no | `instance-url` |
 | token | string | no |  |
 | timeout | duration string | no | |
 | allow-insecure | boolean | no | false |
@@ -39,6 +40,9 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 
 ### `instance-url`
 The URL pointing to your instance of `changedetection.io`.
+
+### `link-url`
+The base URL for diff links in the widget and the expanded review table. It defaults to `instance-url`. Set it when Glance reaches the API at an internal address and users open diffs at a different address. Watch links use the destinations returned by the API, and API requests use `instance-url`.
 
 ### `token`
 The API access token which can be found in `SETTINGS > API`. Optionally, you can specify this using an environment variable with the syntax `${VARIABLE_NAME}`.
@@ -59,7 +63,9 @@ The maximum number of watches to show.
 How many watches are visible before the "SHOW MORE" button appears. Set to `-1` to never collapse.
 
 ### `watches`
-By default all of the configured watches will be shown. Optionally, you can specify a list of UUIDs for the specific watches you want to have listed:
+Omit `watches` to discover the available watches on each refresh, up to the
+configured display limit. Set a list of UUIDs to keep the widget focused on
+specific watches:
 
 ```yaml
   - type: change-detection

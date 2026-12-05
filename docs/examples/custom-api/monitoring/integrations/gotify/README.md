@@ -42,7 +42,7 @@ Serve the generated JSON over HTTP from a location reachable by Glance. Keep cre
 
 ## Reported data
 
-The producer reports the number of Gotify applications and messages together with the server health and version.
+The producer reports the number of Gotify applications, the count in a batch of up to 100 returned messages, and the server health and available version.
 
 A successful collection produces an overall `ok` state. API or connectivity failures prevent a new monitoring document from being successfully produced rather than presenting failed collection as healthy application data.
 

@@ -44,7 +44,7 @@ Serve the generated JSON over HTTP from a location reachable by Glance. Keep cre
 
 The producer reports the latest download speed, upload speed, and ping returned by Speedtest Tracker.
 
-Download and upload benchmark results determine their metric states. A failed benchmark or an explicitly unhealthy result produces an overall `warning` state. A healthy result with no failed benchmark produces `ok`; otherwise the result remains neutral when health cannot be determined.
+Download and upload benchmark results appear in the test details. A failed benchmark or an explicitly unhealthy result produces an overall `warning` state. A healthy result with no failed benchmark produces `ok`. If health is unknown and no benchmark failed, the result remains neutral.
 
 Failed benchmarks are included in the details section. The expandable Test Details section includes the download and upload benchmark results together with ISP, server, jitter, packet loss, and test time when available.
 

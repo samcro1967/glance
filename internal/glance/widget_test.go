@@ -1082,6 +1082,66 @@ func TestWidgetBaseTitleIconRendering(t *testing.T) {
 	}
 }
 
+func TestStaticWidgetModesWithConfiguredCron(t *testing.T) {
+	for _, scope := range []string{"global", "type", "instance"} {
+		t.Run(scope, func(t *testing.T) {
+			const cron = `cache-cron: "15 6 * * *"`
+			var defaults, instance string
+			switch scope {
+			case "global":
+				defaults = "widget-defaults:\n  global:\n    " + cron + "\n"
+			case "type":
+				defaults = "widget-defaults:\n  types:\n"
+				for _, name := range []string{"clock", "calendar", "markdown", "html", "rss"} {
+					defaults += "    " + name + ":\n      " + cron + "\n"
+				}
+			case "instance":
+				instance = "            " + cron + "\n"
+			}
+			configuration := defaults + `pages:
+  - name: Cache schedule
+    columns:
+      - size: full
+        widgets:
+`
+			for _, widget := range []struct{ name, properties string }{
+				{"markdown", "            source: Inline Markdown stays visible\n"},
+				{"calendar", ""}, {"clock", ""}, {"html", "            source: Inline HTML stays visible\n"},
+				{"markdown", "            file: /fixture/file.md\n"},
+				{"calendar", "            sources:\n              - url: https://example.invalid/events.ics\n"},
+				{"rss", "            feeds:\n              - url: https://example.invalid/feed.xml\n"},
+			} {
+				configuration += "          - type: " + widget.name + "\n" + instance + widget.properties
+			}
+			cfg, err := newConfigFromYAML([]byte(configuration))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diagnostics := configValidationIssues(cfg); len(diagnostics) != 0 {
+				t.Fatal(diagnostics)
+			}
+			now := time.Date(2026, time.January, 5, 8, 0, 0, 0, time.UTC)
+			for i, widget := range cfg.Pages[0].Columns[0].Widgets {
+				base, _ := widgetBaseOf(widget)
+				if i >= 4 {
+					if !widget.requiresUpdate(&now) || base.cacheType != cacheTypeCron || base.cacheCronSchedule == nil {
+						t.Errorf("refreshable %s lost the configured cron schedule", widget.GetType())
+					}
+					continue
+				}
+				before := widget.Render()
+				if widget.requiresUpdate(&now) || base.cacheCronSchedule != nil {
+					t.Errorf("static %s entered the configured refresh schedule", widget.GetType())
+				}
+				refreshWidgetIfNeeded(context.Background(), widget, &now)
+				if base.Error != nil || base.refreshAttempts != 0 || widget.Render() != before {
+					t.Errorf("static %s refresh unexpectedly altered its state: %v", widget.GetType(), base.Error)
+				}
+			}
+		})
+	}
+}
+
 func TestWidgetCacheCronParsingAndScheduling(t *testing.T) {
 	tests := []struct {
 		name       string

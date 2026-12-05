@@ -149,7 +149,7 @@ Limits the number of articles accepted from a specific feed. This is useful when
 
 ### `item-link-prefix`
 
-Adds a prefix when a feed returns relative article links and Glance cannot determine the correct base URL automatically.
+Prepends the configured string to each article link before validating the result. For example, use `https://example.com` for a feed that returns links such as `/posts/first`. Leave this setting empty to resolve relative links against the feed link and feed URL automatically.
 
 ### `thumbnail-link-prefix`
 

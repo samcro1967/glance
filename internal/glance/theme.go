@@ -3,6 +3,7 @@ package glance
 import (
 	"fmt"
 	"html/template"
+	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -240,6 +241,7 @@ type themeProperties struct {
 	BackgroundColorAsHex string        `yaml:"-"`
 
 	configuredFields yamlConfiguredFields `yaml:"-"`
+	assetBaseURL     string               `yaml:"-"`
 }
 
 func captureThemeConfiguredFields(config *config, contents []byte) error {
@@ -774,7 +776,8 @@ func (t *themeProperties) validatePage(path string) error {
 	}
 
 	if t.Page.Overlay.configuredFields["opacity"] {
-		if t.Page.Overlay.Opacity == nil || *t.Page.Overlay.Opacity < 0 || *t.Page.Overlay.Opacity > 1 {
+		opacity := t.Page.Overlay.Opacity
+		if opacity == nil || math.IsNaN(float64(*opacity)) || *opacity < 0 || *opacity > 1 {
 			return fmt.Errorf("%s.page.overlay.opacity must be between 0 and 1", path)
 		}
 	}
@@ -812,6 +815,19 @@ func (t *themeProperties) validateComponentTypography(path string) error {
 }
 
 func (t *themeProperties) validate(path string) error {
+	for _, property := range []struct {
+		name  string
+		value float32
+	}{
+		{"contrast-multiplier", t.ContrastMultiplier},
+		{"text-saturation-multiplier", t.TextSaturationMultiplier},
+	} {
+		value := float64(property.value)
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return fmt.Errorf("%s.%s must be a finite number", path, property.name)
+		}
+	}
+
 	if t.configuredFields["density"] {
 		if err := validateThemeEnum(path+".density", t.Density, configChoiceValues(t, "density")...); err != nil {
 			return err
@@ -963,6 +979,14 @@ func themeAmbientAccentCSS(value string) string {
 
 func (t *themeProperties) PageAmbientAccentCSS() string {
 	return themeAmbientAccentCSS(t.Page.AmbientAccent)
+}
+
+func (t *themeProperties) PageBackgroundPositionCSS() string {
+	return strings.ReplaceAll(t.Page.BackgroundPosition, "-", " ")
+}
+
+func (t *themeProperties) PageBackgroundImageURL() string {
+	return t.assetBaseURL + t.Page.BackgroundImage
 }
 
 func (t *themeProperties) TypographyFontFamilyCSS() string {

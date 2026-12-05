@@ -41,11 +41,11 @@ Serve the generated JSON over HTTP from a location reachable by Glance. Keep cre
 
 ## Reported data
 
-The producer reads Argus Prometheus metrics and reports the number of monitored services, services with available updates, and skipped services.
+The producer reads Argus Prometheus metrics and reports the number of monitored services and services with available updates. The example includes a `Skipped` metric fixed at `0`.
 
 The overall widget state is `warning` when one or more services have an available update and `ok` when every monitored service is current.
 
-Services with available updates are included in the expandable section so the current and available versions can be reviewed without keeping those details permanently expanded.
+Services with available updates appear in the expandable section. When Argus returns both versions in the service summary, the row shows the deployed and available versions.
 
 ## Glance configuration
 

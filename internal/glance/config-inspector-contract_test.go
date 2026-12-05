@@ -23,6 +23,21 @@ func TestConfigInspectorWidgetDescriptions(t *testing.T) {
 	}
 }
 
+func TestConfigInspectorWidgetDescriptionAliases(t *testing.T) {
+	for _, test := range []struct{ name, documentedAs string }{
+		{"to-do", "todo"}, {"stocks", "markets"},
+	} {
+		for _, schema := range configInspectorSchema() {
+			if schema.Kind == "widget" && schema.Type == test.name {
+				want := inspectorWidgetDescription(test.documentedAs)
+				if want == "" || schema.Description != want {
+					t.Errorf("%s description = %q, want %q from %s documentation", test.name, schema.Description, want, test.documentedAs)
+				}
+			}
+		}
+	}
+}
+
 // This checks fixture semantics against literal expectations rather than
 // deriving them from the editor's schema or the widget defaults resolver.
 func TestConfigInspectorFixtureSemantics(t *testing.T) {

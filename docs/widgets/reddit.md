@@ -4,7 +4,8 @@
 
 Display posts from a subreddit with optional thumbnails, flairs, search, authentication, and custom request routing.
 
-When thumbnails are enabled, thumbnail images link to the post discussion and follow the widget's `open-links-in-new-tab` setting.
+When thumbnails are enabled, thumbnail images link to the post discussion and
+follow the [widget defaults link policy](../configuration.md#widget-defaults).
 
 ## Quick start
 
@@ -15,7 +16,11 @@ When thumbnails are enabled, thumbnail images link to the post discussion and fo
 
 > [!NOTE]
 >
-> Reddit may restrict unauthenticated requests from some hosting networks. The widget supports Reddit application authentication, an HTTP/HTTPS proxy, or a custom request URL template when direct access is unsuitable.
+> Omitting authentication settings selects the ordinary HTTP listing. If it
+> is unavailable from your deployment, review the [application authentication](#application-authentication)
+> and [browser-backed](#browser-backed-reddit-requests) options. Each has its own
+> prerequisites. The widget can also use an operator-managed HTTP proxy or
+> request relay.
 
 ## Configuration
 
@@ -155,7 +160,9 @@ Controls the time period when `sort-by` is `top`. Supported values are `hour`, `
 
 Searches within the configured subreddit instead of loading its normal listing.
 
-**Due to changes in Reddit API access, `search` requires `app-auth` to be configured.** Without application authentication, the widget reports a configuration error.
+HTTP search requires `app-auth`. In browser-backed mode, search uses the
+configured browser session. The unauthenticated HTTP listing cannot run a
+search, and Glance reports a configuration error for that combination.
 
 The search expression can select filters and affect query scope. The runtime may send it over the configured proxy, through a request URL template, or from an authenticated browser. To configure search through the editor, a profile administrator can select an operator-defined Reddit provider profile that specifies the search and request settings together.
 

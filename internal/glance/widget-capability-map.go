@@ -1,8 +1,9 @@
 package glance
 
 type widgetDescriptor struct {
-	constructor  func() widget
-	capabilities []widgetCapabilityDefinition
+	constructor   func() widget
+	capabilities  []widgetCapabilityDefinition
+	documentation string // Markdown basename when it differs from the YAML type.
 }
 
 // widgetRegistry is the authoritative registry of public widget types.
@@ -143,7 +144,8 @@ var widgetRegistry = map[string]widgetDescriptor{
 		},
 	},
 	"stocks": {
-		constructor: func() widget { return &marketsWidget{} },
+		constructor:   func() widget { return &marketsWidget{} },
+		documentation: "markets",
 		capabilities: []widgetCapabilityDefinition{
 			{widgetCapabilityTimeout, widgetCapabilityScopeGlobal | widgetCapabilityScopeType | widgetCapabilityScopeInstance},
 			{widgetCapabilityNewTab, widgetCapabilityScopeGlobal | widgetCapabilityScopeType | widgetCapabilityScopeInstance},
@@ -339,7 +341,8 @@ var widgetRegistry = map[string]widgetDescriptor{
 		constructor: func() widget { return &stopwatchWidget{} },
 	},
 	"to-do": {
-		constructor: func() widget { return &todoWidget{} },
+		documentation: "todo",
+		constructor:   func() widget { return &todoWidget{} },
 	},
 	"unit-converter": {
 		constructor: func() widget { return &unitConverterWidget{} },

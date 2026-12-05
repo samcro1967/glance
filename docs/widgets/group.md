@@ -36,19 +36,19 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 
 | Property | Type | Required | Default |
 | --- | --- | --- | --- |
-| `widgets` | array | yes | — |
+| `widgets` | array | no | empty |
 
 ### `widgets`
 
-Child widgets displayed as tabs. The child widget title is used as its tab label.
+Child widgets displayed as tabs. Add at least one child to populate the tab list. The child widget title is used as its tab label.
 
-Group hides its own header and the headers of its immediate child widgets because those child titles are rendered as tabs instead.
+A standalone Group with a title displays its own header unless `hide-header` is set. An untitled Group displays only its tabs. Child headers are suppressed because their titles appear in the tabs.
 
 ## Nesting rules
 
 - Groups can contain other Groups.
 - A `split-column` cannot be placed inside a Group.
-- Other widget types can be used as normal child widgets.
+- [Status Bars](status-bar.md) require `head-widgets` or `bottom-widgets` directly on a page.
 
 ## Nested groups
 
@@ -97,19 +97,18 @@ This produces an outer set of tabs for `Major Leagues` and `College`, with each 
 
 ## Reusing configuration with YAML anchors
 
-To avoid repetition you can use [YAML anchors](https://support.atlassian.com/bitbucket-cloud/docs/yaml-anchors/) and share properties between widgets.
+Use a [YAML anchor](https://support.atlassian.com/bitbucket-cloud/docs/yaml-anchors/) on the first widget to reuse its settings in later widgets. An explicitly specified property overrides the merged value.
 
 ### Example
 
 ```yaml
 - type: group
-  define: &shared-properties
+  widgets:
+    - &shared-properties
       type: reddit
+      subreddit: gamingnews
       show-thumbnails: true
       collapse-after: 6
-  widgets:
-    - subreddit: gamingnews
-      <<: *shared-properties
     - subreddit: games
       <<: *shared-properties
     - subreddit: pcgaming

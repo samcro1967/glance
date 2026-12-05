@@ -53,10 +53,10 @@ The PromQL expression to evaluate. It must return exactly one matrix series. Use
 An optional URL opened when the graph is clicked, such as a Grafana dashboard or Prometheus expression view.
 
 ### `range`
-How far back the graph queries. The value must be positive. The default is `24h`.
+How far back the graph queries. Set a positive duration to override the default of `24h`. Omission and `0s` both select the default.
 
 ### `step`
-The Prometheus query resolution. When configured, the value must be positive. When omitted, Glance targets approximately 120 samples across the configured range, with a minimum step of one second.
+The Prometheus query resolution. Set a positive duration to override the automatic step. When omitted or set to `0s`, Glance targets approximately 120 samples across the configured range, with a minimum step of one second.
 
 ### `headers`
 Optional request headers, for example an authorization header required by a reverse proxy.

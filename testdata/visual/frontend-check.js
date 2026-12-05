@@ -68,6 +68,15 @@ async function openPage(page, route, coveragePath = "") {
   }
 }
 
+async function waitForControlledWidgetContent(page, widgetID, marker) {
+  const url = `${BASE_URL}/api/widgets/${widgetID}/content/`;
+  await page.waitForFunction(async ({ url, marker }) => {
+    const response = await fetch(url);
+    return response.ok && (await response.text()).includes(marker);
+  }, { url, marker }, { polling: 100, timeout: 15000 });
+  return url;
+}
+
 
 async function getStatusBarTickerState(page) {
   return page.locator(".visual-fixture-status-bar .status-bar-mode-ticker").evaluate(statusBar => {
@@ -326,6 +335,17 @@ async function main() {
 
     const statusBar = page.locator('.visual-fixture-status-bar');
     await statusBar.waitFor({ state: 'attached', timeout: 10000 });
+
+    const wrapItemKinds = await page.locator(
+      '.visual-variant-status-bar-wrap .status-bar-items:not(.status-bar-items-duplicate) > .status-bar-item'
+    ).evaluateAll(items => items.slice(0, 3).map(item =>
+      [...item.classList].find(name => name.startsWith('status-bar-item-'))
+    ));
+    const expectedWrapItemKinds = ['status-bar-item-bookmark', 'status-bar-item-clock', 'status-bar-item-link'];
+    if (wrapItemKinds.join(',') !== expectedWrapItemKinds.join(',')) {
+      throw new Error(`Status Bar did not follow YAML order: ${wrapItemKinds.join(', ')}`);
+    }
+    console.log('PASS Status Bar follows YAML order with footer positions present');
 
     const statusBarWidgetID = await statusBar.getAttribute('data-widget-id');
     if (!statusBarWidgetID || !/^\d+$/.test(statusBarWidgetID)) {
@@ -1108,6 +1128,31 @@ async function main() {
       throw new Error("Expandable group child does not expose its widget ID");
     }
 
+    // This browser uses a controlled EventSource. Wait for canonical content,
+    // then drive the same child refresh notification the runtime would publish.
+    const groupedWidgetURL = await waitForControlledWidgetContent(page, groupedWidgetID, 'Grouped API compact content');
+
+    // Supply the server-owned loading marker through one real live replacement.
+    // The expansion assertions below still exercise the original control.
+    await page.route(groupedWidgetURL, async route => {
+      const response = await route.fetch();
+      const html = await response.text();
+      const opening = /<div class="widget [^"\n]*" data-widget-id="\d+"[^>]*>/;
+      if (!response.ok() || !opening.test(html)) {
+        throw new Error('Expandable group child did not return its widget root');
+      }
+      const loading = html.replace(opening, tag => tag.replace(/ data-widget-state="[^"]*"/g, '').slice(0, -1) + ' data-widget-state="loading">');
+      await route.fulfill({ response, body: loading });
+    }, { times: 1 });
+    await Promise.all([
+      page.waitForResponse(groupedWidgetURL),
+      page.evaluate(id => window.__glanceTestLiveUpdate(id), groupedWidgetID),
+    ]);
+    await expandableGroupPanels.first().locator(':scope > [data-widget-state="loading"]').waitFor({ state: 'attached' });
+    await expandableGroup.locator('[data-widget-expand]:disabled').waitFor({ state: 'visible' });
+    await page.evaluate(id => window.__glanceTestLiveUpdate(id), groupedWidgetID);
+    await expandableGroupPanels.first().locator(':scope > [data-widget-state="loading"]').waitFor({ state: 'detached' });
+
     await groupedExpandButton.click();
 
     const groupedExpandedDialog = page.locator(".widget-expand-dialog");
@@ -1120,6 +1165,7 @@ async function main() {
     await groupedExpandedDialog.getByText("Expanded grouped child details", {
       exact: true
     }).waitFor({ state: "visible", timeout: 10000 });
+    console.log('PASS grouped expansion recovers after its controlled child loading notification');
 
     await groupedExpandedDialog.locator(".widget-expand-dialog-close").click();
     await groupedExpandedDialog.waitFor({ state: "detached", timeout: 10000 });
@@ -1310,6 +1356,11 @@ async function main() {
     });
     const themedCard = page.locator('.visual-fixture-theme-components .glance-card').first();
     await themedCard.waitFor({ state: 'visible' });
+    await themedWidget.getByRole('heading', { name: 'Typography hierarchy', exact: true }).waitFor({ state: 'visible' });
+    if (await themedWidget.locator('.widget-error-header').count() !== 0) {
+      throw new Error('Inline Markdown unexpectedly attempted a scheduled file refresh');
+    }
+    console.log('PASS inline Markdown stays static with a configured cron schedule');
 
     const themeSemanticContract = await themedWidget.evaluate(widget => {
       const root = document.documentElement;
@@ -1318,14 +1369,19 @@ async function main() {
       const widgetHeader = widget.querySelector(':scope > .widget-header');
       const widgetTitle = widgetHeader?.querySelector('h2');
       const card = document.querySelector('.visual-fixture-theme-components .glance-card');
+      const selectedTab = document.querySelector('.widget-group-header .glance-tab[aria-selected="true"]');
 
-      if (!header || !widgetSurface || !widgetHeader || !widgetTitle || !card) {
+      if (!header || !widgetSurface || !widgetHeader || !widgetTitle || !card || !selectedTab) {
         return null;
       }
 
       const rootStyle = getComputedStyle(root);
 
       return {
+        pageBackgroundPosition: getComputedStyle(document.getElementById('page')).backgroundPosition,
+        widgetHeaderBackground: getComputedStyle(widgetHeader).backgroundColor,
+        widgetHeaderBorder: getComputedStyle(widgetHeader).outlineColor,
+        selectedTabBorder: getComputedStyle(selectedTab).borderColor,
         headerShadowVariable: rootStyle.getPropertyValue('--theme-header-shadow').trim(),
         widgetShadowVariable: rootStyle.getPropertyValue('--theme-widget-shadow').trim(),
         widgetHeaderFontSizeVariable:
@@ -1342,6 +1398,20 @@ async function main() {
     if (themeSemanticContract === null) {
       throw new Error('Theme semantic fixture elements are missing');
     }
+
+    if (themeSemanticContract.pageBackgroundPosition !== '100% 100%') {
+      throw new Error(`Theme background position should be bottom right: ${themeSemanticContract.pageBackgroundPosition}`);
+    }
+    console.log('PASS theme corner background position');
+
+    if (
+      themeSemanticContract.widgetHeaderBackground !== 'rgb(51, 51, 51)' ||
+      themeSemanticContract.widgetHeaderBorder !== 'rgb(153, 153, 153)' ||
+      themeSemanticContract.selectedTabBorder !== 'rgb(102, 102, 102)'
+    ) {
+      throw new Error(`Theme header or group colors are incorrect: ${JSON.stringify(themeSemanticContract)}`);
+    }
+    console.log('PASS theme header background, header border, and selected group tab border');
 
     if (
       themeSemanticContract.headerShadowVariable !== 'none' ||
@@ -1774,6 +1844,25 @@ async function main() {
 
     await openPage(page, '/date-time-weather', coveragePath);
 
+    // The controlled EventSource does not deliver the running instance's
+    // initial Calendar notification. Deliver it after the required fixture
+    // event is present in the canonical widget response.
+    const calendarEventTitle = 'Multi-day timed regression';
+    const calendarWidgetID = await page.locator('.visual-fixture-calendar').getAttribute('data-widget-id');
+    if (!calendarWidgetID || !/^\d+$/.test(calendarWidgetID)) {
+      throw new Error('Calendar fixture has no valid widget ID');
+    }
+    const calendarWidgetURL = await waitForControlledWidgetContent(page, calendarWidgetID, calendarEventTitle);
+    const [calendarResponse] = await Promise.all([
+      page.waitForResponse(calendarWidgetURL),
+      page.evaluate(id => window.__glanceTestLiveUpdate(id), calendarWidgetID),
+    ]);
+    if (!calendarResponse.ok() || !(await calendarResponse.text()).includes(calendarEventTitle)) {
+      throw new Error('Calendar live replacement did not receive the required fixture event');
+    }
+    const calendar = page.locator('.visual-fixture-calendar .calendar[data-calendar-displayed-month]');
+    await calendar.waitFor({ state: 'visible', timeout: 10000 });
+
     const stopwatch = page.locator('.visual-fixture-stopwatch');
     const stopwatchDisplay = stopwatch.locator('[data-stopwatch-display]');
     await stopwatch.locator('[data-stopwatch-toggle]').click();
@@ -1835,9 +1924,6 @@ async function main() {
       );
     }
 
-    const calendar = page.locator('.visual-fixture-calendar .calendar');
-    await calendar.waitFor({ state: 'visible', timeout: 10000 });
-
     const initialCalendarMonth = await calendar.getAttribute(
       'data-calendar-displayed-month'
     );
@@ -1884,7 +1970,7 @@ async function main() {
 
     const fixtureEventBlock = fixtureCalendarText
       .split("BEGIN:VEVENT")
-      .find(block => block.includes("SUMMARY:Multi-day timed regression"));
+      .find(block => block.includes(`SUMMARY:${calendarEventTitle}`));
 
     if (!fixtureEventBlock) {
       throw new Error("Multi-day timed regression fixture event is missing");
@@ -1948,10 +2034,16 @@ async function main() {
     await calendar.locator(`[data-calendar-date="${fixtureStartDate}"]`).click();
 
     const timedCalendarEvent = calendar.locator('.calendar-event', {
-      hasText: 'Multi-day timed regression'
+      hasText: calendarEventTitle
     });
 
     await timedCalendarEvent.waitFor({ state: 'visible', timeout: 10000 });
+
+    const calendarEventLink = timedCalendarEvent.getByRole('link', { name: calendarEventTitle });
+    if (await calendarEventLink.getAttribute('href') !== 'https://example.com/calendar-event' ||
+        await calendarEventLink.getAttribute('target') === '_blank') {
+      throw new Error('Calendar new-tab: false did not produce a same-tab event link');
+    }
 
     if (await timedCalendarEvent.locator('.calendar-event-time').count() !== 1) {
       throw new Error('Calendar timed event did not render its time label');
@@ -1966,7 +2058,7 @@ async function main() {
     await calendar.locator(`[data-calendar-date="${fixtureEndDate}"]`).click();
 
     const continuedCalendarEvent = calendar.locator('.calendar-event', {
-      hasText: 'Multi-day timed regression'
+      hasText: calendarEventTitle
     });
 
     await continuedCalendarEvent.waitFor({ state: 'visible', timeout: 10000 });
@@ -1985,6 +2077,7 @@ async function main() {
     console.log('PASS timer persistence interaction');
     console.log('PASS calendar month navigation interaction');
     console.log('PASS calendar continuation presentation');
+    console.log('PASS calendar instance new-tab override');
 
     await openPage(page, '/search-custom-content', coveragePath);
 
@@ -2083,6 +2176,13 @@ async function main() {
     console.log('PASS Custom API expanded presentation cleanup and reinitialization');
 
     await openPage(page, '/homelab-monitoring', coveragePath);
+
+    const monitorTitle = page.locator('.visual-fixture-monitor .widget-header h2 a');
+    if (await monitorTitle.getAttribute('href') !== 'https://github.com/samcro1967/glance' ||
+        await monitorTitle.getAttribute('target') === '_blank') {
+      throw new Error('Monitor title did not inherit its same-tab link policy');
+    }
+    console.log('PASS Monitor title uses the inherited same-tab link policy');
 
     const torrentWidget = page.locator('.visual-fixture-torrenting');
     await torrentWidget.locator('[data-widget-expand]').click();
