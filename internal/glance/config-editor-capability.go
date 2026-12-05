@@ -557,7 +557,7 @@ func (editor *configEditor) describeFieldsForScope(active *application, state *c
 		}
 		if field.CreateInclude {
 			source := document.parsed.inspector.editFiles[token.occurrence]
-			field.CreateInclude = configEditIncludeCreationAllowed(baseline.config, source.path)
+			field.CreateInclude = configEditIncludeCreationAllowed(baseline.config, root, source.path)
 		}
 		scan.sourceProven++
 		if len(field.OptionSources) == 0 {

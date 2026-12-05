@@ -866,3 +866,28 @@ Decoration timers belong to the page lifecycle, not the widget scheduler.
 The fork also adds per-feed `use-playwright: true` to the existing RSS widget for HTTPS Reddit subreddit Atom feeds. This reuses the shared authenticated Chromium CDP session to retrieve original Atom XML, then passes it through the existing RSS parser, sorting, and rendering. Ordinary RSS feeds retain their existing HTTP transport. Browser mode supports `/r/subreddit/.rss` only and excludes custom feed headers, Basic Authentication, and insecure TLS.
 
 See the [RSS widget](widgets/rss.md#browser-backed-reddit-atom-feeds) and [Playwright setup](playwright.md).
+
+## CodeQL security validation
+
+The repository-managed CodeQL workflow analyzes Go, JavaScript/TypeScript,
+Python and GitHub Actions. It runs on pull requests targeting `dev` or
+`main`, pushes to those branches, and the scheduled default-branch scan.
+
+The existing `Validate` workflow remains required. The shared `pr-watch`
+and `pr-merge` targets additionally verify successful CodeQL analysis for
+the current pull request revision. Merges are bound to the verified head
+commit. Missing, failed, cancelled or stale analysis must not be treated
+as successful security validation.
+
+GitHub code scanning rules enforce security finding thresholds on the
+protected integration and production branches. Successful analysis alone
+does not establish that existing security alerts have been resolved.
+
+Run `make pr-security-check` for the security orchestration regression
+suite. This suite is also included in `make check`. The
+`CODEQL_WAIT_TIMEOUT` Makefile variable controls the analysis readiness
+wait in seconds and defaults to 3600.
+
+Do not dismiss findings, exclude affected source files or reduce scanner
+coverage to obtain a passing security check. Investigate findings and
+verify corrections against fresh analysis results.

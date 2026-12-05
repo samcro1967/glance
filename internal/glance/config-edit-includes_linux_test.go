@@ -595,3 +595,112 @@ func TestConfigEditorRestrictedTemplateGroupRemoval(t *testing.T) {
 		t.Fatalf("removal did not restore the exact original source: %v", err)
 	}
 }
+
+func TestConfigEditIncludeCreationPathBoundary(t *testing.T) {
+	root, dir, _ := configEditIncludeFixture(t)
+	document, err := readConfigEditDocument(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := freezeConfigEditInputs(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	configuration := &config{}
+	if err := os.MkdirAll(filepath.Join(dir, "pages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{
+		"../escape.yml",
+		"/absolute.yml",
+		"pages/../../escape.yml",
+		"pages/../fragment.yml",
+		"child/fragment.yml",
+		".hidden.yml",
+		"fragment.txt",
+		"",
+	} {
+		t.Run("reject-"+name, func(t *testing.T) {
+			if _, err := configEditCreateIncludeFile(inputs, configuration, root, name, []byte("fixture")); err == nil {
+				t.Fatalf("unsafe include destination accepted: %q", name)
+			}
+		})
+	}
+
+	for _, name := range []string{"fragment.yml", "fragment.yaml", "pages/new-page.yml"} {
+		t.Run("accept-"+name, func(t *testing.T) {
+			change, err := configEditCreateIncludeFile(inputs, configuration, root, name, []byte("fixture"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change.source.path != filepath.Join(dir, name) {
+				t.Fatalf("unexpected destination: %q", change.source.path)
+			}
+		})
+	}
+}
+
+func TestConfigEditIncludeRootContainment(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "config")
+	pages := filepath.Join(root, "pages")
+	assets := filepath.Join(parent, "assets")
+	for _, dir := range []string{pages, assets} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := &config{}
+	target := filepath.Join(pages, "new.yml")
+
+	for _, path := range []string{
+		filepath.Join(parent, "outside.yml"),
+		filepath.Join(root+"-other", "outside.yml"),
+		root,
+		"relative.yml",
+		root + "/pages/../new.yml",
+	} {
+		if configEditIncludeCreationAllowed(c, root, path) {
+			t.Fatalf("unsafe destination accepted: %q", path)
+		}
+	}
+
+	if !configEditIncludeCreationAllowed(c, root, target) {
+		t.Fatal("valid destination rejected without assets")
+	}
+
+	c.Server.AssetsPath = assets
+	if !configEditIncludeCreationAllowed(c, root, target) {
+		t.Fatal("valid destination rejected with separate assets")
+	}
+
+	alias := filepath.Join(assets, "alias")
+	for _, served := range []string{pages, root, parent} {
+		c.Server.AssetsPath = served
+		if configEditIncludeCreationAllowed(c, root, target) {
+			t.Fatalf("served destination accepted: %q", served)
+		}
+		if err := os.Symlink(served, alias); err != nil {
+			t.Fatal(err)
+		}
+		c.Server.AssetsPath = alias
+		if configEditIncludeCreationAllowed(c, root, target) {
+			t.Fatalf("served ancestor alias accepted: %q", served)
+		}
+		if err := os.Remove(alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c.Server.AssetsPath = assets
+	link := filepath.Join(root, "escape")
+	if err := os.Symlink(parent, link); err != nil {
+		t.Fatal(err)
+	}
+	if configEditIncludeCreationAllowed(c, root, filepath.Join(link, "outside.yml")) {
+		t.Fatal("escaping directory symlink accepted")
+	}
+}

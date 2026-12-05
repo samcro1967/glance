@@ -50,6 +50,10 @@ func configEditorSafeSearchShortcutURL(text string) bool {
 	if !strings.HasPrefix(text, "/") {
 		return configEditorSafeNavigationURL(text)
 	}
+	// A relative destination must not begin with an authority delimiter.
+	if len(text) > 1 && (text[1] == '/' || text[1] == '\\') {
+		return false
+	}
 	if !safeSearchDestination(text) || !configEditorSafeNavigationURL("https://shortcut.invalid"+text) {
 		return false
 	}

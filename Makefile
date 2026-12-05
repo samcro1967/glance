@@ -55,6 +55,7 @@ PERFORMANCE_PASSWORD ?= performance-test
 
 CI_RUN_RETRIES ?= 12
 CI_RUN_RETRY_DELAY ?= 5
+CODEQL_WAIT_TIMEOUT ?= 3600
 
 REPO ?= samcro1967/glance
 PR_WORKFLOW ?= 345456314
@@ -419,7 +420,7 @@ docs-check: .glance-test-prod-config-tool
 	python3 -m unittest discover -s scripts -p test_check_docs.py -v
 	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
 
-check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check
+check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check pr-security-check
 
 lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
@@ -448,6 +449,10 @@ announcement-new announcement-publish announcement-list announcement-withdraw:
 
 project-announcement-tooling-check:
 	@python3 -m unittest discover -s scripts -p test_project_announcements.py -v
+
+.PHONY: pr-security-check
+pr-security-check:
+	@python3 -m unittest discover -s scripts -p test_pr_security.py -v
 
 release-engineering-check:
 	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
@@ -1014,7 +1019,9 @@ pr-watch:
 	echo "=== PR VALIDATION RESULT ==="; \
 	gh run view "$$run_id" \
 		--repo "$(REPO)" \
-		--json status,conclusion,headSha,url
+		--json status,conclusion,headSha,url; \
+	echo "=== VERIFY CODEQL ANALYSIS ==="; \
+	python3 scripts/pr_security.py --repo "$(REPO)" --pr "$$pr" --head "$$revision" --timeout "$(CODEQL_WAIT_TIMEOUT)"
 
 
 pr-merge:
@@ -1023,15 +1030,19 @@ pr-merge:
 		echo "PR is required. Example: make pr-merge PR=55"; \
 		exit 2; \
 	fi; \
+	revision="$$(gh pr view "$(PR)" --repo "$(REPO)" --json headRefOid --jq '.headRefOid')"; \
+	python3 scripts/pr_security.py --repo "$(REPO)" --pr "$(PR)" --head "$$revision" --timeout 0; \
 	head_branch="$$(gh pr view "$(PR)" --repo "$(REPO)" --json headRefName --jq '.headRefName')"; \
 	if [ "$$head_branch" = "$(DEV_BRANCH)" ] || [ "$$head_branch" = "$(STABLE_BRANCH)" ]; then \
 		echo "Preserving long-lived branch $$head_branch."; \
 		gh pr merge "$(PR)" \
 			--repo "$(REPO)" \
+			--match-head-commit "$$revision" \
 			--merge; \
 	else \
 		gh pr merge "$(PR)" \
 			--repo "$(REPO)" \
+			--match-head-commit "$$revision" \
 			--merge \
 			--delete-branch; \
 	fi

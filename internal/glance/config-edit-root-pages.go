@@ -267,7 +267,7 @@ func buildConfigEditRootPageCandidate(d *configEditDocument, inputs *frozenConfi
 			return nil, err
 		}
 		target := filepath.Join(filepath.Dir(inputs.root.path), filename)
-		if !configEditIncludeCreationAllowed(baseline.config, target) {
+		if !configEditIncludeCreationAllowed(baseline.config, filepath.Dir(inputs.root.path), target) {
 			return nil, errConfigEditSource
 		}
 		ending := "\n"
