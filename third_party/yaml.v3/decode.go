@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"reflect"
 	"strconv"
 	"time"
@@ -575,7 +576,8 @@ func (d *decoder) null(out reflect.Value) bool {
 // including NaN and infinities, before truncating toward zero.
 func checkedFloatToInt64(value float64) (int64, bool) {
 	if value >= -0x1p63 && value < 0x1p63 {
-		return int64(value), true
+		result, _ := new(big.Float).SetFloat64(value).Int64()
+		return result, true
 	}
 	return 0, false
 }
