@@ -300,6 +300,7 @@ func TestRSSWidgetsShareResourceWithoutSharingConfiguration(t *testing.T) {
 <link>/first</link>
 <description>First description</description>
 <category>News</category>
+<enclosure url="/first.jpg" type="image/jpeg" length="123"/>
 <pubDate>Sun, 30 Aug 2026 18:00:00 GMT</pubDate>
 </item>
 <item>
@@ -332,16 +333,20 @@ func TestRSSWidgetsShareResourceWithoutSharingConfiguration(t *testing.T) {
 	}
 
 	firstRequest := rssFeedRequest{
-		URL:   "https://example.invalid/shared.xml",
-		Title: "First Feed",
-		Limit: 1,
+		URL:                 "https://example.invalid/shared.xml",
+		Title:               "First Feed",
+		IncludeImages:       true,
+		ThumbnailLinkPrefix: "https://first.example.com",
+		Limit:               1,
 	}
 
 	secondRequest := rssFeedRequest{
-		URL:            "https://example.invalid/shared.xml",
-		Title:          "Second Feed",
-		ItemLinkPrefix: "https://proxy.example/?url=",
-		IsDetailed:     true,
+		URL:                 "https://example.invalid/shared.xml",
+		Title:               "Second Feed",
+		IncludeImages:       true,
+		ThumbnailLinkPrefix: "https://second.example.com",
+		ItemLinkPrefix:      "https://proxy.example/?url=",
+		IsDetailed:          true,
 	}
 
 	type result struct {
@@ -426,6 +431,13 @@ func TestRSSWidgetsShareResourceWithoutSharingConfiguration(t *testing.T) {
 			"First description",
 		)
 	}
+	if got := gotFirst.items[0].ImageURL; got != "https://first.example.com/first.jpg" {
+		t.Fatalf("first widget image = %q", got)
+	}
+	if got := gotSecond.items[0].ImageURL; got != "https://second.example.com/first.jpg" {
+		t.Fatalf("second widget image = %q", got)
+	}
+
 }
 
 type rssFailingReader struct{}
