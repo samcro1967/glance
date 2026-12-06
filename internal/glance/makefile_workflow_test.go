@@ -651,6 +651,27 @@ func TestMakefileCanonicalTestEnvironments(t *testing.T) {
 		}
 	}
 
+	requireRecipeFragmentsInOrder(t, start,
+		`Test storage intersects a reference mount.`,
+		`install -m 0600 -- "$$root_source" "$$generated_dir/baseline.yml"`,
+		`overlay_args+=(--allow-replacements)`,
+		`python3 scripts/prepare_test_prod_config.py`,
+	)
+	requireRecipeFragmentsInOrder(t, refresh,
+		`com.glance.test.editor-isolation`,
+		`.State.Running`,
+		`Test storage intersects a reference mount.`,
+		`The isolated test mounts do not match the generated directory.`,
+		`flock -n 9`,
+		`replacement_args+=(--allow-replacements)`,
+		`python3 scripts/prepare_test_prod_config.py`,
+	)
+	editorRefresh := makeTargetRecipe(t, makefile, "test-editor-refresh")
+	if !strings.Contains(editorRefresh, `test-prod-config-refresh TEST_PROD_PROXIED=true`) ||
+		strings.Contains(editorRefresh, "--allow-replacements") {
+		t.Error("test-editor-refresh must preserve the proxy profile and leave authorization to the refresh recipe")
+	}
+
 	for _, obsolete := range []string{
 		"diagnostics_count=",
 		"sed -i \"/^server:",

@@ -411,7 +411,8 @@ func coverageSecurityProperty(path, key string, typ reflect.Type) bool {
 		strings.HasPrefix(path, "server.config-inspector.editor.mountpoint-profiles") ||
 		strings.HasPrefix(path, "server.config-inspector.editor.provider-profiles") ||
 		path == "server.config-inspector.editor.file-profile-root" ||
-		path == "server.config-inspector.editor.access-rule-migration" {
+		path == "server.config-inspector.editor.access-rule-migration" ||
+		path == "server.config-inspector.editor.origins" {
 		return true
 	}
 	for _, part := range strings.Split(key, "-") {

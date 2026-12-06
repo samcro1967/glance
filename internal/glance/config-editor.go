@@ -165,6 +165,11 @@ func (editor *configEditor) fingerprint(domain, value string) [32]byte {
 	return [32]byte(hash.Sum(nil))
 }
 
+// Namespace drafts and transaction receipts by the verified destination.
+func (editor *configEditor) actorFingerprint(session authenticatedSession, origin string) [32]byte {
+	return editor.fingerprint("actor:"+string([]byte{byte(session.Method)})+":"+origin, session.Principal)
+}
+
 func (editor *configEditor) access(request *http.Request, mutation bool) (*application, authenticatedSession, [32]byte, [32]byte, int) {
 	return editor.accessApplication(editor.generation.runtime.app, request, mutation)
 }
@@ -179,7 +184,8 @@ func (editor *configEditor) accessApplication(active *application, request *http
 	if !ok || active.authorization.Enabled() && session.Method == authMethodOIDC && session.AuthorizationIdentity == "" {
 		return active, session, empty, empty, http.StatusUnauthorized
 	}
-	if !active.canWriteConfig(session) || !active.acceptsConfigEditorRequest(request, mutation) {
+	origin, ok := active.configEditorRequestOrigin(request, mutation)
+	if !active.canWriteConfig(session) || !ok {
 		return active, session, empty, empty, http.StatusForbidden
 	}
 	// Bind the draft to the presented, verified cookie. Ordinary Phase 1
@@ -188,7 +194,7 @@ func (editor *configEditor) accessApplication(active *application, request *http
 	if err != nil {
 		return active, session, empty, empty, http.StatusUnauthorized
 	}
-	actor := editor.fingerprint("actor:"+string([]byte{byte(session.Method)}), session.Principal)
+	actor := editor.actorFingerprint(session, origin)
 	return active, session, actor, editor.fingerprint("session", cookie.Value), 0
 }
 

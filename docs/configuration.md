@@ -904,10 +904,58 @@ auth:
 
 Writer grants accept the same local usernames, verified OIDC emails and pinned
 subjects as inspector grants. Access still requires authority for every
-dashboard and page. The editor requires HTTPS at the configured origin. For
-Caddy or another TLS-terminating proxy, set `server.proxied`, explicitly list
-the proxy peer under `server.trusted-proxies`, and preserve the public Host and
-HTTPS scheme.
+dashboard and page. HTTPS is required by default. Existing deployments can
+continue to use the singular `origin` property. Use `origins` to approve
+multiple addresses. Configure one of these properties. Glance rejects both
+properties together, empty lists, and duplicate origins after normalization.
+
+Each origin is an exact scheme, hostname or IP address, and effective port.
+Hostname case and explicit default ports are normalized. Put IPv6 literals in
+brackets. Leave off the trailing slash, paths, queries, fragments, credentials,
+and wildcards. A different scheme, hostname, or nondefault port requires its
+own entry. Editor API requests stay same-origin with the destination even
+when both origins are approved. An editor draft and its transaction receipt
+belong to the origin that issued them.
+
+For HTTP-only local-writer access over a LAN or VPN, replace the `origin`
+in the example above and add `allow-insecure` under the same `editor` mapping:
+
+```yaml
+      allow-insecure: true
+      origin: http://osu.glance:8092
+```
+
+For both a TLS-terminating reverse proxy and direct HTTP, replace `origin`
+with the following properties:
+
+```yaml
+      allow-insecure: true
+      origins:
+        - https://glance.example.net
+        - http://osu.glance:8092
+```
+
+HTTP exposes authentication credentials, session cookies, and configuration
+traffic to anyone who can observe or modify that traffic. HTTPS is recommended.
+An origin list does not restrict which clients can reach the server. Apply
+network restrictions independently. OIDC setup continues to require an
+HTTPS callback URL.
+
+For Caddy or another reverse proxy, set `server.proxied`, explicitly list
+the direct proxy peers under `server.trusted-proxies`, and pass the public
+Host and scheme. Any forwarded host must match Host. Direct HTTP access
+can coexist with proxy support when it comes from a peer outside the trusted
+proxy list. If `server.https` forces secure authentication cookies, ordinary
+HTTP clients may be unable to authenticate. Prefer trusted proxy scheme
+detection in mixed deployments to keep HTTPS cookies secure.
+
+If **Edit config** is unavailable, check the URL against the approved origin,
+the transport and proxy settings, and the signed-in user's writer and dashboard
+grants. Check Glance's startup or reload diagnostics for invalid settings and
+verify that the editor's recovery directory and writable configuration
+sources are available. A change to the approved origins takes effect when
+Glance accepts the configuration reload. The editor cannot modify its own
+origin settings or grant itself authority.
 
 On Docker, configure the reverse proxy service name (for example, caddy) under server.trusted-proxies when Glance and the proxy share a network with trusted DNS resolution. A reserved proxy IP address or dedicated trusted network CIDR can also be used, provided every member is trusted to assert forwarding headers. Leave the backend port unpublished.
 

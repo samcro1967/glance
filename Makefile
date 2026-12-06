@@ -188,6 +188,7 @@ help:
 	@echo "                                  TEST_PROD_EXTRA_ENV='VAR1 VAR2' forwards additional env"
 	@echo "                                  TEST_PROD_EDITOR_ISOLATION=true isolates editor writes and recovery"
 	@echo "    make test-prod-config-refresh Refresh includes and atomically publish the prepared test config"
+	@echo "    make test-editor-refresh     Refresh the isolated editor with its proxy profile"
 	@echo "                                  Use after changing the local overlay while running"
 	@echo "    make test-prod-restart        Cleanly replace the production-runtime current-source test"
 	@echo "    make test-prod-status         Show isolated production-runtime container status"
@@ -264,6 +265,7 @@ help:
 	@echo "  make frontend-check           Run frontend regression checks"
 	@echo "  make widget-loading-check     Check cold widget loading and late SSE delivery"
 	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
+	@echo "  make config-editor-origins-check  Verify approved HTTP and HTTPS editor origins"
 	@echo "  make config-editor-registry-check  Exercise the generated widget creation registry in Chromium"
 	@echo "  make config-editor-gallery    Capture and verify a deterministic editor review gallery"
 	@echo "  make config-editor-ux-check   Qualify nested layout, draft history and contextual editing"
@@ -2622,17 +2624,43 @@ test-prod-config-refresh: .glance-test-prod-config-tool
 		"$$config_override/"*) echo "Test config must be isolated from the production config directory."; exit 1;; \
 	esac; \
 	root_source="$$config_source/glance.yml"; \
+	replacement_args=(); \
 	if [ "$$isolated" = "true" ]; then \
-		private_root="$$(dirname -- "$$config_override")"; \
-		test_config_mount="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{range .Mounts}}{{if eq .Destination "/app/config"}}{{.Source}}{{end}}{{end}}')"; \
-		test_recovery_mount="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{range .Mounts}}{{if eq .Destination "/app/config-editor-recovery"}}{{.Source}}{{end}}{{end}}')"; \
+		reference_id="$$(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format '{{.Id}}')"; \
+		test_id="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{.Id}}')"; \
+		running="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{.State.Running}}')"; \
+		if [ -z "$$reference_id" ] || [ -z "$$test_id" ] || [ "$$reference_id" = "$$test_id" ] || [ "$$running" != true ]; then \
+			echo "Replacement refresh requires a distinct running isolated editor container."; exit 1; \
+		fi; \
+		private_root="$$(realpath -m -- "$(TEST_PROD_CONFIG_DIR)")"; \
+		if [ "$$config_override" != "$$private_root/config" ] || [ ! -d "$$private_root/recovery" ] || \
+			[ "$$(realpath -- "$$private_root/recovery")" != "$$private_root/recovery" ]; then \
+			echo "The isolated editor requires private configuration and recovery directories."; exit 1; \
+		fi; \
+		mount_sources="$$(docker inspect "$(TEST_RUNTIME_CONTAINER)" --format '{{range .Mounts}}{{println .Source}}{{end}}')"; \
+		while IFS= read -r source; do \
+			[ -n "$$source" ] || continue; \
+			source="$$(realpath -m -- "$$source")"; \
+			if [ "$$source" = "/" ] || [ "$$private_root" = "/" ]; then \
+				echo "Test storage intersects a reference mount."; exit 1; \
+			fi; \
+			case "$$private_root/" in "$$source/"*) echo "Test storage intersects a reference mount."; exit 1;; esac; \
+			case "$$source/" in "$$private_root/"*) echo "Test storage intersects a reference mount."; exit 1;; esac; \
+		done <<< "$$mount_sources"; \
+		test_config_mount="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{range .Mounts}}{{if and (eq .Destination "/app/config") (eq .Type "bind") .RW}}{{.Source}}{{end}}{{end}}')"; \
+		test_recovery_mount="$$(docker inspect "$(TEST_PROD_CONTAINER)" --format '{{range .Mounts}}{{if and (eq .Destination "/app/config-editor-recovery") (eq .Type "bind") .RW}}{{.Source}}{{end}}{{end}}')"; \
 		if [ "$$test_config_mount" != "$$config_override" ] || [ "$$test_recovery_mount" != "$$private_root/recovery" ]; then \
 			echo "The isolated test mounts do not match the generated directory."; exit 1; \
 		fi; \
 		root_source="$$private_root/baseline.yml"; \
+		lock="$$private_root/recovery/transaction.lock"; \
+		if [ ! -f "$$root_source" ] || [ -L "$$root_source" ] || [ ! -f "$$lock" ] || [ -L "$$lock" ]; then \
+			echo "The isolated editor requires its private baseline and transaction lock."; exit 1; \
+		fi; \
 		umask 077; \
-		exec 9<>"$$private_root/recovery/transaction.lock"; \
+		exec 9<>"$$lock"; \
 		flock -n 9 || { echo "Configuration is being updated; retry refresh after Apply finishes."; exit 1; }; \
+		replacement_args+=(--allow-replacements); \
 	else \
 		shopt -s dotglob nullglob; \
 		for entry in "$$config_source"/*; do \
@@ -2651,7 +2679,7 @@ test-prod-config-refresh: .glance-test-prod-config-tool
 		--frontend-diagnostics "$(TEST_FRONTEND_DIAGNOSTICS)" \
 		--https "$(TEST_PROD_HTTPS)" --proxied "$(TEST_PROD_PROXIED)" \
 		--resource-proxy-origins "$${TEST_PROD_RESOURCE_PROXY_ORIGINS:-}" \
-		"$${overlay_args[@]}"; \
+		"$${overlay_args[@]}" "$${replacement_args[@]}"; \
 	echo "Refreshed $$config_file; running test instance will process the filesystem change."
 
 test-prod-start: .glance-test-prod-config-tool
@@ -2762,6 +2790,7 @@ test-prod-start: .glance-test-prod-config-tool
 		fi; \
 		config_file="$$config_override/glance.yml"; \
 		overlay_args=(); \
+		if [ "$$isolated" = "true" ]; then overlay_args+=(--allow-replacements); fi; \
 		if [ -n "$(TEST_PROD_CONFIG_APPEND_FILE)" ]; then \
 			overlay_args+=(--overlay "$(TEST_PROD_CONFIG_APPEND_FILE)"); \
 		fi; \
@@ -2911,9 +2940,12 @@ test-prod-stop:
 test-prod-restart:
 	@$(MAKE) --no-print-directory test-prod-start TEST_FRONTEND_DIAGNOSTICS=$(TEST_FRONTEND_DIAGNOSTICS) TEST_PROD_CONFIG_OVERRIDE=$(TEST_PROD_CONFIG_OVERRIDE) TEST_PROD_HTTPS=$(TEST_PROD_HTTPS) TEST_PROD_PROXIED=$(TEST_PROD_PROXIED) TEST_PROD_EDITOR_ISOLATION=$(TEST_PROD_EDITOR_ISOLATION)
 
-.PHONY: test-editor-start test-editor-restart test-editor-status test-editor-stop test-editor-acceptance
+.PHONY: test-editor-start test-editor-restart test-editor-refresh test-editor-status test-editor-stop test-editor-acceptance
 test-editor-start test-editor-restart:
 	@$(MAKE) --no-print-directory $(@:test-editor-%=test-prod-%) TEST_PROD_EDITOR_ISOLATION=true TEST_PROD_PROXIED=true
+
+test-editor-refresh:
+	@$(MAKE) --no-print-directory test-prod-config-refresh TEST_PROD_PROXIED=true
 
 test-editor-status test-editor-stop:
 	@$(MAKE) --no-print-directory $(@:test-editor-%=test-prod-%)
@@ -3264,10 +3296,13 @@ test-container-restart:
 # Frontend validation and visual QA
 # -----------------------------------------------------------------------------
 
-.PHONY: frontend-audit frontend-unit frontend-check frontend-coverage config-editor-check config-editor-registry-check config-editor-docker-check visual-check visual-screenshots visual-docs visual-docs-promote visual-all
+.PHONY: frontend-audit frontend-unit frontend-check frontend-coverage config-editor-check config-editor-origins-check config-editor-registry-check config-editor-docker-check visual-check visual-screenshots visual-docs visual-docs-promote visual-all
 
 config-editor-check:
 	@bash testdata/visual/run.sh config-editor
+
+config-editor-origins-check:
+	@bash testdata/visual/run.sh config-editor-origins
 
 config-editor-registry-check:
 	@bash testdata/visual/run.sh config-editor-registry

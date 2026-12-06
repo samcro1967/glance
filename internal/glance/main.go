@@ -255,6 +255,9 @@ func serveApp(configPath string) error {
 		"assets_path", absAssetsPath,
 	)
 	slog.Info("Application configuration loaded successfully")
+	if initialApp.Config.Server.ConfigInspector.Editor.httpEditingEnabled() {
+		warnConfigEditorHTTP()
+	}
 
 	exitChannel := make(chan error, 1)
 	go func() {
@@ -335,6 +338,9 @@ func serveApp(configPath string) error {
 
 		configDiagnostics.recordReloadAccepted(time.Now())
 		slog.Info("Configuration reload accepted")
+		if candidateConfig.Server.ConfigInspector.Editor.httpEditingEnabled() && !active.Config.Server.ConfigInspector.Editor.httpEditingEnabled() {
+			warnConfigEditorHTTP()
+		}
 		reloadGuard.initialize(generation.runtime.app)
 		generation.completeReload(previousRuntime)
 		return nil
@@ -431,4 +437,8 @@ func reportExitError(exitChannel chan<- error, err error) {
 	case exitChannel <- err:
 	default:
 	}
+}
+
+func warnConfigEditorHTTP() {
+	slog.Warn("HTTP configuration editing is enabled; credentials and changes can be intercepted or modified in transit. HTTPS is recommended.")
 }

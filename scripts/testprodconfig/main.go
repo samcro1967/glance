@@ -25,6 +25,7 @@ type request struct {
 	Proxied              bool
 	FrontendDiagnostics  bool
 	ResourceProxyOrigins []string
+	AllowReplacements    bool
 }
 
 type document struct {
@@ -108,6 +109,9 @@ func validate(d document, node *yaml.Node, overlay bool) error {
 				return fmt.Errorf("duplicate mapping key at line %d", key.Line)
 			}
 			seen[token] = true
+			if overlay && node != d.root && key.Value == replaceMetadata {
+				return fmt.Errorf("test-replace must be a top-level overlay property at line %d", key.Line)
+			}
 			if overlay && (!ordinaryKey(key) || key.Value == "$include") {
 				return fmt.Errorf("unsupported overlay mapping key at line %d", key.Line)
 			}
@@ -220,7 +224,12 @@ func same(a, b *yaml.Node) bool {
 }
 
 func (d document) checked(edits []edit) (string, error) {
-	sort.SliceStable(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	sort.SliceStable(edits, func(i, j int) bool {
+		if edits[i].start == edits[j].start {
+			return edits[i].end < edits[j].end // Insertions precede replacement at a shared boundary.
+		}
+		return edits[i].start < edits[j].start
+	})
 	var out strings.Builder
 	cursor := 0
 	for _, e := range edits {
@@ -240,7 +249,179 @@ func (d document) checked(edits []edit) (string, error) {
 	return candidate, nil
 }
 
-func additions(base document, target *yaml.Node, targetEnd int, overlay document, extra *yaml.Node, extraEnd int, changes *[]edit) error {
+const replaceMetadata = "test-replace"
+
+// Only these complete test-owned properties can replace the corresponding
+// baseline values. The proxy enablement and other managed settings stay
+// outside the allowlist.
+var replaceable = map[string]yaml.Kind{
+	"server.config-inspector.editor": yaml.MappingNode,
+	"server.trusted-proxies":         yaml.SequenceNode,
+	"auth.config-inspector":          yaml.MappingNode,
+	"auth.config-inspector-writers":  yaml.MappingNode,
+	"auth.guest":                     yaml.MappingNode,
+}
+
+// Keep trailing separators and same-level or outer comments in place. A
+// deeper comment may belong to the old value or be literal scalar content.
+func (d document) propertyEnd(key *yaml.Node, limit int) int {
+	start := d.offsets[key.Line-1]
+	for limit > start {
+		lineStart := strings.LastIndexByte(strings.TrimSuffix(d.text[:limit], "\n"), '\n') + 1
+		if lineStart <= start {
+			break
+		}
+		line := d.text[lineStart:limit]
+		trimmed := strings.TrimSpace(line)
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if trimmed != "" && !(indent < key.Column && strings.HasPrefix(trimmed, "#")) &&
+			!(indent == 0 && (trimmed == "..." || strings.HasPrefix(trimmed, "... #"))) {
+			break
+		}
+		limit = lineStart
+	}
+	return limit
+}
+
+func checkReplacementValue(node *yaml.Node) error {
+	if node.Anchor != "" || node.Kind == yaml.AliasNode || node.Style&yaml.TaggedStyle != 0 {
+		return fmt.Errorf("unsupported replacement anchor, alias, or tag at line %d", node.Line)
+	}
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i < len(node.Content); i += 2 {
+			key := node.Content[i]
+			if !ordinaryKey(key) || key.Value == "$include" || key.Value == "<<" {
+				return fmt.Errorf("ambiguous replacement ownership at line %d", key.Line)
+			}
+		}
+	}
+	for _, child := range node.Content {
+		if err := checkReplacementValue(child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Resolve declarations against actual YAML nodes, so literal keys containing
+// dots cannot impersonate a nested property.
+func (d document) replacementKey(path string) (*yaml.Node, error) {
+	parent, limit := d.root, len(d.text)
+	parts := strings.Split(path, ".")
+	for depth, part := range parts {
+		if err := d.mergeable(parent, limit); err != nil {
+			return nil, err
+		}
+		index := member(parent, part)
+		if index < 0 {
+			return nil, fmt.Errorf("test-replace requires an overlay value for %s", path)
+		}
+		key, value := parent.Content[index], parent.Content[index+1]
+		if _, err := d.keyStart(key); err != nil {
+			return nil, err
+		}
+		limit = d.memberEnd(parent, index, limit)
+		if depth == len(parts)-1 {
+			if value.Kind != replaceable[path] {
+				return nil, fmt.Errorf("test-replace has the wrong value type for %s", path)
+			}
+			if err := checkReplacementValue(value); err != nil {
+				return nil, err
+			}
+			return key, nil
+		}
+		parent = value
+	}
+	return nil, errors.New("invalid test-replace path")
+}
+
+func (d document) takeReplacements(allowed bool) (document, map[*yaml.Node]bool, error) {
+	i := member(d.root, replaceMetadata)
+	if i < 0 {
+		return d, nil, nil
+	}
+	if !allowed {
+		return d, nil, errors.New("test-replace requires isolated editor configuration preparation")
+	}
+	key, value := d.root.Content[i], d.root.Content[i+1]
+	if value.Kind != yaml.SequenceNode || len(value.Content) == 0 {
+		return d, nil, errors.New("test-replace must contain a nonempty sequence of property paths")
+	}
+	seen := make(map[string]bool)
+	for _, item := range value.Content {
+		if !ordinaryKey(item) || replaceable[item.Value] == 0 {
+			return d, nil, fmt.Errorf("unsupported test-replace path at line %d", item.Line)
+		}
+		if seen[item.Value] {
+			return d, nil, fmt.Errorf("duplicate test-replace path at line %d", item.Line)
+		}
+		seen[item.Value] = true
+	}
+	start, err := d.keyStart(key)
+	if err != nil {
+		return d, nil, err
+	}
+	end := d.propertyEnd(key, d.memberEnd(d.root, i, len(d.text)))
+	d.root.Content = append(d.root.Content[:i], d.root.Content[i+2:]...)
+	if len(d.root.Content) == 0 {
+		return d, nil, errors.New("test-replace requires replacement values in the overlay")
+	}
+	cleaned, err := d.checked([]edit{{start, end, ""}})
+	if err != nil {
+		return d, nil, err
+	}
+	d, err = parse(cleaned)
+	if err != nil {
+		return d, nil, err
+	}
+	if index := member(d.root, "server"); index >= 0 {
+		server := d.root.Content[index+1]
+		if server.Kind == yaml.MappingNode {
+			for _, property := range []string{"https", "proxied", "frontend-diagnostics"} {
+				if member(server, property) >= 0 {
+					return d, nil, fmt.Errorf("test-replace overlay must inherit managed server.%s", property)
+				}
+			}
+		}
+	}
+	keys := make(map[*yaml.Node]bool)
+	for _, item := range value.Content {
+		key, err := d.replacementKey(item.Value)
+		if err != nil {
+			return d, nil, err
+		}
+		keys[key] = true
+	}
+	return d, keys, nil
+}
+
+func replaceProperty(base document, target *yaml.Node, index, limit int, overlay document, key, value *yaml.Node, end int) (edit, error) {
+	oldKey := target.Content[index]
+	var change edit
+	if oldKey.Column != key.Column {
+		return change, fmt.Errorf("replacement indentation differs from target at line %d", key.Line)
+	}
+	if err := checkReplacementValue(target.Content[index+1]); err != nil {
+		return change, err
+	}
+	start, err := base.keyStart(oldKey)
+	if err != nil {
+		return change, err
+	}
+	from, err := overlay.keyStart(key)
+	if err != nil {
+		return change, err
+	}
+	text := overlay.text[from:overlay.propertyEnd(key, end)]
+	to := base.propertyEnd(oldKey, base.memberEnd(target, index, limit))
+	if to < len(base.text) && !strings.HasSuffix(text, "\n") {
+		text += base.newline
+	}
+	target.Content[index+1] = value
+	return edit{start, to, text}, nil
+}
+
+func additions(base document, target *yaml.Node, targetEnd int, overlay document, extra *yaml.Node, extraEnd int, replacements map[*yaml.Node]bool, changes *[]edit) error {
 	if err := base.mergeable(target, targetEnd); err != nil {
 		return err
 	}
@@ -270,11 +451,19 @@ func additions(base document, target *yaml.Node, targetEnd int, overlay document
 			return fmt.Errorf("ambiguous overlay entry boundaries at line %d", key.Line)
 		}
 		if existing := member(target, key.Value); existing >= 0 {
+			if replacements[key] {
+				change, err := replaceProperty(base, target, existing, targetEnd, overlay, key, value, end)
+				if err != nil {
+					return err
+				}
+				*changes = append(*changes, change)
+				continue
+			}
 			if value.Kind != yaml.MappingNode || target.Content[existing+1].Kind != yaml.MappingNode {
 				return fmt.Errorf("overlay conflicts with an existing property at line %d", key.Line)
 			}
 			existingEnd := base.memberEnd(target, existing, targetEnd)
-			if err := additions(base, target.Content[existing+1], existingEnd, overlay, value, end, changes); err != nil {
+			if err := additions(base, target.Content[existing+1], existingEnd, overlay, value, end, replacements, changes); err != nil {
 				return err
 			}
 			continue
@@ -430,6 +619,9 @@ func prepare(req request) (string, error) {
 	if err := validate(base, base.root, false); err != nil {
 		return "", fmt.Errorf("source: %w", err)
 	}
+	if member(base.root, replaceMetadata) >= 0 {
+		return "", errors.New("test-replace is reserved for the private test overlay")
+	}
 	result, err := overrides(base, req)
 	if err != nil {
 		return "", err
@@ -447,12 +639,16 @@ func prepare(req request) (string, error) {
 	if err := validate(extra, extra.root, true); err != nil {
 		return "", fmt.Errorf("overlay: %w", err)
 	}
+	extra, replacements, err := extra.takeReplacements(req.AllowReplacements)
+	if err != nil {
+		return "", fmt.Errorf("overlay: %w", err)
+	}
 	base, err = parse(result)
 	if err != nil {
 		return "", err
 	}
 	var changes []edit
-	if err := additions(base, base.root, len(base.text), extra, extra.root, len(extra.text), &changes); err != nil {
+	if err := additions(base, base.root, len(base.text), extra, extra.root, len(extra.text), replacements, &changes); err != nil {
 		return "", err
 	}
 	return base.checked(changes)

@@ -22,27 +22,52 @@ async function selectEditorContext(page, picker, value) {
     await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
 }
 
-async function startProxy(directory) {
+const directEditorOrigin = 'http://editor-http.test:18080';
+
+function forwardFixtureRequest(request, response, options) {
+    const upstream = http.request({
+        host: '127.0.0.1', port: 18080, method: request.method, ...options,
+    }, result => {
+        response.writeHead(result.statusCode, result.headers);
+        result.pipe(response);
+    });
+    response.on('close', () => upstream.destroy());
+    upstream.on('error', () => {
+        if (!response.headersSent && !response.destroyed) response.writeHead(502).end();
+    });
+    request.pipe(upstream);
+}
+
+async function startProxy(directory, localAddress) {
     const server = https.createServer({
         key: await fs.readFile(path.join(directory, 'key.pem')),
         cert: await fs.readFile(path.join(directory, 'cert.pem')),
-    }, (request, response) => {
-        const upstream = http.request({
-            host: '127.0.0.1', port: 18080, path: request.url, method: request.method,
-            headers: { ...request.headers, 'x-forwarded-host': request.headers.host, 'x-forwarded-proto': 'https' },
-        }, result => {
-            response.writeHead(result.statusCode, result.headers);
-            result.pipe(response);
-        });
-        response.on('close', () => upstream.destroy());
-        upstream.on('error', () => {
-            if (!response.headersSent && !response.destroyed) response.writeHead(502).end();
-        });
-        request.pipe(upstream);
-    });
+    }, (request, response) => forwardFixtureRequest(request, response, {
+        path: request.url, localAddress,
+        headers: { ...request.headers, 'x-forwarded-host': request.headers.host, 'x-forwarded-proto': 'https' },
+    }));
     await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(18443, '127.0.0.1', resolve);
+    });
+    return server;
+}
+
+// Give Chromium a regular, non-secure HTTP origin without configuring test DNS.
+// The fixture proxy accepts only this origin and sends Glance the public Host.
+async function startDirectFixtureProxy() {
+    const server = http.createServer((request, response) => {
+        if (!request.url.startsWith(directEditorOrigin + '/')) {
+            response.writeHead(403).end();
+            return;
+        }
+        forwardFixtureRequest(request, response, {
+            path: request.url.slice(directEditorOrigin.length), headers: request.headers,
+        });
+    });
+    await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
     });
     return server;
 }
@@ -55,27 +80,33 @@ async function signIn(context, username, origin = base, password = 'editor-fixtu
     return response;
 }
 
-async function openDashboardFromAnotherSite(page) {
+async function openDashboardFromAnotherSite(page, origin = base) {
+    const source = new URL(origin).hostname === "127.0.0.1" ? "localhost" : "127.0.0.1";
     // Chromium assigns the fetch metadata from the initiating document.
     const launcher = http.createServer((_, response) => {
         response.writeHead(200, { 'Content-Type': 'text/html' });
-        response.end('<a href="' + base + '/">Open dashboard</a>');
+        response.end('<a href="' + origin + '/">Open dashboard</a>');
     });
     await new Promise((resolve, reject) => {
         launcher.once('error', reject);
         launcher.listen(0, '127.0.0.1', resolve);
     });
     try {
-        await page.goto('http://127.0.0.1:' + launcher.address().port);
+        await page.goto('http://' + source + ':' + launcher.address().port);
         const [navigation] = await Promise.all([
-            page.waitForResponse(response => response.url() === base + '/' && response.request().isNavigationRequest()),
+            page.waitForResponse(response => response.url() === origin + '/' && response.request().isNavigationRequest()),
             page.getByRole('link', { name: 'Open dashboard' }).click(),
         ]);
         assert.equal(navigation.status(), 200);
         const headers = await navigation.request().allHeaders();
-        assert.equal(headers['sec-fetch-site'], 'cross-site');
-        assert.equal(headers['sec-fetch-mode'], 'navigate');
-        assert.equal(headers['sec-fetch-dest'], 'document');
+        if (origin === directEditorOrigin) {
+            // Chromium omits Fetch Metadata on this non-secure HTTP origin.
+            assert.equal(headers['sec-fetch-site'], undefined);
+        } else {
+            assert.equal(headers['sec-fetch-site'], 'cross-site');
+            assert.equal(headers['sec-fetch-mode'], 'navigate');
+            assert.equal(headers['sec-fetch-dest'], 'document');
+        }
     } finally {
         launcher.closeAllConnections();
         await new Promise(resolve => launcher.close(resolve));
@@ -2428,6 +2459,132 @@ async function dashboardInitialPageChoices(browser, directory) {
     console.log('Both dashboard creation choices passed form and staged review checks in six viewport/theme combinations and activated in Chromium.');
 }
 
+async function originWorkflows(browser, directory) {
+    const direct = directEditorOrigin;
+    const signInFromPage = async (page, origin, username) => {
+        await page.goto(origin + '/login');
+        const status = await page.evaluate(async username => (await fetch('/api/authenticate', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password: 'editor-fixture-password' }),
+        })).status, username);
+        assert.equal(status, 200);
+    };
+    const statusOf = (page, route) => page.evaluate(async route => (await fetch(route, { cache: 'no-store' })).status, route);
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const capabilityRoute = '/api/config-inspector/editor';
+    const availabilityRoute = capabilityRoute + '/availability';
+    for (const [origin, label, viewport] of [
+        [direct, 'http-desktop', { width: 1440, height: 1000 }],
+        [direct, 'http-tablet', { width: 900, height: 1024 }],
+        [direct, 'http-mobile', { width: 390, height: 844 }],
+        [base, 'https-desktop', { width: 1440, height: 1000 }],
+        [base, 'https-mobile', { width: 390, height: 844 }],
+    ]) {
+        const context = await browser.newContext({ viewport, hasTouch: viewport.width <= 900, ignoreHTTPSErrors: true });
+        try {
+            const page = await context.newPage();
+            await signInFromPage(page, origin, 'fixture-writer');
+            const cookie = (await context.cookies(origin)).find(cookie => cookie.httpOnly);
+            assert.ok(cookie, 'authentication issued an HttpOnly session cookie');
+            assert.equal(cookie.secure, origin === base);
+            await openDashboardFromAnotherSite(page, origin);
+            assert.equal(await page.evaluate(() => isSecureContext), origin === base);
+            await page.locator('[data-check-config-editor]').filter({ hasText: /^Edit config$/ }).first()
+                .waitFor({ state: 'attached' });
+            // Use the visible dashboard navigation at this viewport.
+            const mobileMenu = await page.locator('.mobile-navigation').isVisible();
+            await openDashboardMenu(page, mobileMenu);
+            const menu = mobileMenu ? page.locator('.mobile-navigation-actions')
+                : page.locator('.dashboard-switcher-menu').filter({ visible: true });
+            await menu.getByRole('link', { name: 'Edit config', exact: true }).click();
+            await page.waitForURL(url => url.origin === origin && url.pathname === workspace);
+            await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
+            const [reply] = await Promise.all([
+                page.waitForResponse(isCapabilityResponse),
+                page.goto(origin + workspace),
+            ]);
+            assert.equal(reply.status(), 200);
+            assert.ok((await reply.json()).fields.length > 0);
+            await screenshot(page, label + '-workspace.png');
+            if (label.endsWith('-desktop')) {
+                await openProperties(page, false);
+                const width = page.getByRole('combobox', { name: 'Width', exact: true });
+                const apply = page.getByRole('button', { name: 'Review & apply', exact: true });
+                const initial = await width.inputValue();
+                assert.equal(initial, 'default');
+                await width.selectOption('wide');
+                await apply.click();
+                const review = page.getByRole('dialog', { name: 'Review changes' });
+                await review.getByText('Editor fixture · Width').waitFor();
+                await screenshot(page, label + '-review.png');
+                const [applied] = await Promise.all([
+                    page.waitForResponse(response => response.url() === origin + transactions && response.request().method() === 'POST'),
+                    review.getByRole('button', { name: 'Apply changes', exact: true }).click(),
+                ]);
+                assert.match(applied.request().postDataJSON().requestId, /^[0-9a-f]{32}$/);
+                assert.equal((await applied.json()).outcome, 'activated');
+                const status = page.locator('[data-inspector-status]');
+                await status.filter({ hasText: 'Changes applied.' }).waitFor();
+                assert.equal(await fs.readFile(root, 'utf8'), original.replace('width: default', 'width: wide'));
+                const runtime = await context.newPage();
+                await runtime.goto(origin);
+                await runtime.locator('.content-bounds.grow.content-bounds-wide').waitFor();
+                await runtime.close();
+                await width.selectOption(initial);
+                await submitReview(page, apply);
+                await status.filter({ hasText: 'Changes applied.' }).waitFor();
+                assert.equal(await fs.readFile(root, 'utf8'), original);
+                await context.clearCookies();
+                assert.equal(await statusOf(page, capabilityRoute), 401);
+                console.log(label + ': Preview, activation, runtime width, exact YAML restoration, and session loss passed.');
+            }
+            console.log(label + ': cross-site dashboard, menu, direct workspace, capabilities, and cookie attributes passed.');
+        } finally {
+            await context.close();
+        }
+    }
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+        const directPage = await context.newPage();
+        await signInFromPage(directPage, direct, 'fixture-reader');
+        assert.equal(await statusOf(directPage, snapshot), 200);
+        assert.equal(await statusOf(directPage, capabilityRoute), 403);
+        await context.clearCookies();
+        await directPage.goto(direct);
+        await directPage.getByRole('button', { name: 'CONTINUE AS GUEST' }).click();
+        await directPage.waitForURL(url => !url.pathname.endsWith('/login'));
+        assert.equal(await statusOf(directPage, capabilityRoute), 403);
+        const unapproved = await context.newPage();
+        await signInFromPage(unapproved, 'http://127.0.0.1:18080', 'fixture-writer');
+        assert.equal(await statusOf(unapproved, capabilityRoute), 403);
+        await unapproved.close();
+        await signInFromPage(directPage, direct, 'fixture-writer');
+        const securePage = await context.newPage();
+        await signInFromPage(securePage, base, 'fixture-writer');
+        const httpsOnly = original.replace('allow-insecure: true', 'allow-insecure: false')
+            .replace(', ' + direct, '');
+        try {
+            await fs.writeFile(root, httpsOnly);
+            let denied = false;
+            for (let attempt = 0; attempt < 50 && !denied; attempt++) {
+                denied = await statusOf(directPage, availabilityRoute) === 403;
+                if (!denied) await delay(200);
+            }
+            assert.equal(denied, true);
+            assert.equal(await statusOf(directPage, capabilityRoute), 403);
+            assert.equal(await statusOf(securePage, availabilityRoute), 200);
+            assert.equal(await statusOf(directPage, snapshot), 200);
+        } finally {
+            await fs.writeFile(root, original);
+        }
+        assert.equal(await fs.readFile(root, 'utf8'), original);
+        console.log('Reader, guest, unapproved origin, live removal of HTTP editing, and preserved HTTPS/inspection passed.');
+    } finally {
+        await context.close();
+    }
+}
+
 async function main() {
     if (process.argv[2] === '--production-derived') {
         await require('./config-editor-acceptance.js').run({ chromium, signIn, openManagement, submitReview });
@@ -2436,13 +2593,20 @@ async function main() {
     const directory = process.argv[2];
     const galleryPath = process.env.GLANCE_EDITOR_GALLERY;
     if (galleryPath) evidence = require("./config-editor-gallery.js").gallery(galleryPath, process.env.GLANCE_EDITOR_REVISION);
-    const proxy = process.argv.includes('--external-proxy') ? undefined : await startProxy(directory);
-    let browser;
+    const origins = process.argv.includes('--origins');
+    const tlsProxy = process.argv.includes('--external-proxy') ? undefined : await startProxy(directory, origins ? '127.0.0.2' : undefined);
+    let directProxy, browser;
     try {
+        const args = ['--no-sandbox'];
+        if (origins) {
+            directProxy = await startDirectFixtureProxy();
+            args.push('--proxy-server=http://127.0.0.1:' + directProxy.address().port);
+        }
         browser = await chromium.launch({
             executablePath: process.env.GLANCE_VISUAL_CHROME || '/usr/bin/google-chrome',
-            args: ['--no-sandbox'],
+            args,
         });
+        if (origins) return await originWorkflows(browser, directory);
         if (process.argv.includes('--registry')) {
             return await require('./config-editor-registry.js').run({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview });
         }
@@ -2548,9 +2712,11 @@ async function main() {
         throw error;
     } finally {
         if (browser) await browser.close();
-        if (proxy) {
-            proxy.closeAllConnections();
-            await new Promise(resolve => proxy.close(resolve));
+        for (const proxy of [directProxy, tlsProxy]) {
+            if (proxy) {
+                proxy.closeAllConnections();
+                await new Promise(resolve => proxy.close(resolve));
+            }
         }
     }
     if (evidence) assert.deepEqual(await evidence.finish(), [], "Missing required gallery captures");

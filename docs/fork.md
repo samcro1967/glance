@@ -566,6 +566,43 @@ the grant format. Edit the overlay and run `make test-prod-config-refresh`
 after each grant change. Removing a grant from the overlay removes it from
 the prepared configuration on refresh.
 
+The isolated editor profile also supports explicit replacements in the private
+overlay. List the complete properties under top-level `test-replace` and supply
+the full replacement values at their normal YAML locations. The allowlist is
+`server.config-inspector.editor`, `server.trusted-proxies`, `auth.config-inspector`,
+`auth.config-inspector-writers`, and `auth.guest`. A listed property with no
+source value is added. Missing overlay values, duplicate declarations, and
+ambiguous source ownership fail preparation. The helper consumes `test-replace`
+before publishing the YAML. Replaced entries use the overlay's formatting and
+contents, including its choices about comments inside the replaced value.
+Use the same indentation as the destination mapping.
+
+Declare only the entries that the isolated test needs to control. For example,
+replace the whole editor mapping to use a test HTTPS origin and an explicitly
+approved HTTP origin without inheriting the production `origin`.
+
+```yaml
+test-replace: [server.config-inspector.editor]
+server:
+  config-inspector:
+    editor:
+      enabled: true
+      allow-insecure: true
+      origins: [https://glance-test.example, http://glance-test.lan:18080]
+      recovery-directory: /app/config-editor-recovery
+      coordination: cooperative
+```
+
+Let existing settings such as `auth.secret-key`, existing local users, and
+`server.config-inspector.enabled` inherit when their production values are
+appropriate. Add distinct test users and OIDC settings where absent. Replace
+the inspector or writer grant mapping only when the test needs a different
+complete grant list. HTTPS, proxy enablement and frontend diagnostics remain
+Makefile-managed. Run `make test-editor-refresh` to keep the editor's proxy
+profile on refresh. The running container and its private writable mounts
+are checked before the helper may replace a property. The refresh takes the
+test transaction lock before preparing the new root.
+
 For live editor acceptance, use `make test-editor-start` or
 `make test-editor-restart`. Both enable editor isolation and proxy support
 on the production-derived test. Use `make test-editor-status` and
@@ -575,6 +612,10 @@ HTTPS origin and explicit trusted proxy in the private overlay. Set
 `/app/config-editor-recovery` and give the selected local and verified OIDC
 accounts writer grants. These include inspector access. Give a writer a
 separate inspector grant to retain read-only access after writer revocation.
+For direct HTTP and proxied HTTPS origin acceptance using isolated fixtures,
+run `make config-editor-origins-check`. See the [configuration editor
+setup](configuration.md#configuration-editor-api) for the opt-in and proxy
+requirements.
 This mode uses the invoking
 non-root UID and GID, private writable config and recovery directories, a
 private copy of the reference's separately mounted `.env`, and read-only
