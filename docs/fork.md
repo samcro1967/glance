@@ -899,3 +899,83 @@ wait in seconds and defaults to 3600.
 Do not dismiss findings, exclude affected source files or reduce scanner
 coverage to obtain a passing security check. Investigate findings and
 verify corrections against fresh analysis results.
+
+### Local development gate
+
+Local CodeQL uses the same four languages and the bundle's default code-scanning
+suites. It blocks medium, high and critical security findings and error-level
+non-security findings. Lower-severity findings are shown in the terminal. The
+public GitHub repository is eligible to use CodeQL without additional licensing
+charges under the [GitHub CodeQL terms](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md).
+
+On Linux x86-64, use Python 3.11 or newer, Git, curl, tar, taskset and the
+Go version from `go.mod`. Permit HTTPS access to GitHub's release assets
+and to the public Go module proxy and checksum database.
+
+```sh
+make codeql-install
+make codeql-status
+make codeql-check
+make codeql LANGUAGE=go
+make codeql
+```
+
+Use `LANGUAGE=javascript-typescript`, `LANGUAGE=python` or `LANGUAGE=actions`
+to investigate a single language. Git-index paths define the snapshot. Stage
+new source files you intend to ship before scanning them. For indexed files the
+scanner takes working-tree bytes, so regular unstaged edits are included. Keep
+deployment files, local credentials and generated output outside the Git index.
+Snapshot and scan subprocesses use a private directory and isolated caches.
+Git-linked submodules and symbolic links require an explicit scoping decision.
+Run the gate on source you trust. Go autobuild runs repository build
+commands with the development user’s permissions. The scan verifies the
+indexed snapshot and permits local Go replacements only inside that snapshot.
+Go autobuild can normalize module files in the isolated snapshot. The runner
+records changed module-file digests and restores the input before the other
+language scans.
+
+`make check` runs the tooling tests. `make validate` requires successful
+analysis for all four languages. `make push` checks the clean candidate
+before transmitting its exact commit, and `make pr-create` rechecks the
+candidate before invoking GitHub. A complete result can be reused when source,
+index, scanner, policy, toolchain and analysis settings match, and each SARIF
+checksum and required analysis category can be verified. GitHub still scans
+the PR merge revision and enforces the protected-branch policy.
+
+Read the language, rule, severity and file location printed for each finding.
+Exit 1 from the scanner script means findings blocked the gate. Exit 2 means
+analysis could not be verified. Fix the affected source and run the gate
+again. Accepted findings identify their historical alert number. The local
+exception file binds each entry to one rule, path, CodeQL fingerprint and the
+hashes of the source that justifies it. Reported code-flow locations must also
+match. Context changes, duplicate findings or
+new sinks require review. Full scans flag historical entries that no longer
+match. Local reports stay on the development machine.
+
+The default is two CPUs, a 3072 MiB CodeQL memory budget and a 3600-second
+deadline per extraction or analysis command. Set `CODEQL_THREADS`,
+`CODEQL_RAM` (MiB), and `CODEQL_TIMEOUT` (seconds) as Make variables.
+CPU affinity limits child processes. The scanner's memory budget controls its
+query engine and is advisory for subprocesses. Leave at least 3 GiB free on
+the cache filesystem before installation or a fresh scan. Databases are
+removed after each language by default. Set `CODEQL_KEEP_DATABASES=1` to run
+a fresh scan and retain databases for inspection. `make codeql-clean`
+clears this checkout's reports, databases and Go caches and keeps the shared
+bundle installed. Storage is under `glance-local-codeql` within
+`${XDG_CACHE_HOME:-~/.cache}`. Different worktrees have separate analysis
+directories. Operations in the same worktree take an exclusive lock.
+
+The pinned bundle and query-pack versions are visible in `make codeql-status`.
+For upgrades, compare the CLI version reported by the GitHub job, review the
+official release, update the version, asset digest and query-pack inventory in
+`scripts/local_codeql.py`, then reinstall and rerun all four analyses. Review
+extraction coverage, rule changes and exception identities before accepting
+the upgrade. GitHub's v4 action can roll forward independently. Local Go
+autobuild uses the repository's Linux/amd64 toolchain, including
+`third_party/yaml.v3`. Both standalone and automatically managed Go
+toolchains are supported. The exact version required by `go.mod` is
+resolved before analysis, then executed directly with automatic toolchain
+switching disabled. The selected toolchain is included in analysis
+provenance and rechecked before accepting results. GitHub also supplies event metadata, hosted build
+dependencies and service-side alert state. Compare scanner versions and query
+inventories before treating differences as regressions.

@@ -56,6 +56,11 @@ PERFORMANCE_PASSWORD ?= performance-test
 CI_RUN_RETRIES ?= 12
 CI_RUN_RETRY_DELAY ?= 5
 CODEQL_WAIT_TIMEOUT ?= 3600
+LANGUAGE ?=
+export CODEQL_THREADS ?= 2
+export CODEQL_RAM ?= 3072
+export CODEQL_TIMEOUT ?= 3600
+export CODEQL_KEEP_DATABASES ?= 0
 
 REPO ?= samcro1967/glance
 PR_WORKFLOW ?= 345456314
@@ -267,7 +272,12 @@ help:
 	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
 	@echo "  make check                    Tests + race + build + format + whitespace + docs + lint + frontend audit"
 	@echo "  make lint                     Run correctness-oriented Go static analysis"
-	@echo "  make validate                 Full release-gate validation including browser, visual, and vulnerability checks"
+	@echo "  make validate                 Full release gate including four-language local CodeQL"
+	@echo "  make codeql-install           Install the pinned official CodeQL bundle"
+	@echo "  make codeql-status            Show the bundle, query packs, prerequisites and analysis settings"
+	@echo "  make codeql [LANGUAGE=go]     Analyze all languages or one of go, javascript-typescript, python, actions"
+	@echo "  make codeql-check             Run local CodeQL tooling tests without the scanner"
+	@echo "  make codeql-clean             Remove this worktree's local analysis artifacts"
 	@echo "  make validate-all             Full validation plus coverage, benchmarks, Lighthouse, and observability checks"
 	@echo "  make goreleaser-check         Validate formal-release configuration"
 	@echo
@@ -421,7 +431,7 @@ docs-check: .glance-test-prod-config-tool
 	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
 	@$(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigReference'
 
-check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check pr-security-check
+check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check pr-security-check codeql-check
 
 lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
@@ -435,6 +445,7 @@ lint:
 	fi
 
 validate: check frontend-check visual-check vuln
+	@python3 scripts/local_codeql.py analyze --full
 	@$(MAKE) --no-print-directory config-editor-check
 	@$(MAKE) --no-print-directory config-editor-ux-check
 	@$(MAKE) --no-print-directory release-announcement-check
@@ -450,6 +461,17 @@ announcement-new announcement-publish announcement-list announcement-withdraw:
 
 project-announcement-tooling-check:
 	@python3 -m unittest discover -s scripts -p test_project_announcements.py -v
+
+.PHONY: codeql-install codeql-status codeql codeql-check codeql-clean
+codeql-install codeql-status codeql-clean:
+	@python3 scripts/local_codeql.py $(@:codeql-%=%)
+
+codeql: override export GLANCE_CODEQL_LANGUAGE := $(if $(filter environment,$(origin LANGUAGE)),,$(value LANGUAGE))
+codeql:
+	@python3 scripts/local_codeql.py analyze
+
+codeql-check:
+	@python3 -m unittest discover -s scripts -p test_local_codeql.py -v
 
 .PHONY: pr-security-check
 pr-security-check:
@@ -768,8 +790,15 @@ push:
 		git status --short; \
 		exit 1; \
 	fi; \
-	echo "Pushing $$branch to origin..."; \
-	git push -u origin "$$branch"
+	revision="$$(git rev-parse HEAD)"; \
+	python3 scripts/local_codeql.py analyze --revision "$$revision"; \
+	if [ "$$(git branch --show-current)" != "$$branch" ] || [ "$$(git rev-parse HEAD)" != "$$revision" ] || [ -n "$$(git status --porcelain)" ]; then \
+		echo "Push candidate changed during local CodeQL analysis."; \
+		exit 1; \
+	fi; \
+	echo "Pushing $$branch at $$revision to origin..."; \
+	git push origin "$$revision:refs/heads/$$branch"; \
+	git branch --set-upstream-to="origin/$$branch" "$$branch"
 
 pr-create:
 	@set -euo pipefail; \
@@ -814,12 +843,18 @@ pr-create:
 		exit 1; \
 	fi; \
 	local_revision="$$(git rev-parse HEAD)"; \
-	remote_revision="$$(git rev-parse '@{upstream}')"; \
+	remote_revision="$$(git ls-remote --exit-code origin "refs/heads/$$branch" | cut -f1)"; \
 	if [ "$$local_revision" != "$$remote_revision" ]; then \
 		echo "Current branch does not match its remote."; \
 		echo "Local:  $$local_revision"; \
 		echo "Remote: $$remote_revision"; \
 		echo "Run make push first."; \
+		exit 1; \
+	fi; \
+	python3 scripts/local_codeql.py analyze --revision "$$local_revision"; \
+	if [ "$$(git branch --show-current)" != "$$branch" ] || [ "$$(git rev-parse HEAD)" != "$$local_revision" ] || [ -n "$$(git status --porcelain)" ] || \
+		[ "$$(git ls-remote --exit-code origin "refs/heads/$$branch" | cut -f1)" != "$$local_revision" ]; then \
+		echo "PR candidate changed during local CodeQL analysis."; \
 		exit 1; \
 	fi; \
 	echo "Creating PR from $$branch to $(PR_BASE)..."; \
