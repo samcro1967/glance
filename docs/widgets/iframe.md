@@ -33,7 +33,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 The source of the iframe.
 
 ### `height`
-The height of the iframe in pixels. Omit it for a height of `300`. Values below `50` are raised to `50`. The legacy explicit value `50` also selects the `300`-pixel height.
+The height of the iframe in pixels. Omit it for a height of `300`. Values below `50` are raised to `50`. Explicit values of `50` or greater are used as configured.
 
 
 ---

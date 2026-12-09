@@ -208,12 +208,12 @@ func TestComprehensiveHTMLIframeTimerTodoWidgets(t *testing.T) {
 	if low.Height != 50 || len(low.Render()) == 0 {
 		t.Fatal("iframe minimum height/render failed")
 	}
-	legacy := &iframeWidget{Source: "https://example.invalid", Height: 50}
-	if err := legacy.initialize(); err != nil {
+	minimum := &iframeWidget{Source: "https://example.invalid", Height: 50}
+	if err := minimum.initialize(); err != nil {
 		t.Fatal(err)
 	}
-	if legacy.Height != 300 {
-		t.Fatalf("legacy height=%d", legacy.Height)
+	if minimum.Height != 50 {
+		t.Fatalf("minimum height=%d", minimum.Height)
 	}
 	normal := &iframeWidget{Source: "https://example.invalid", Height: 400}
 	if err := normal.initialize(); err != nil {
@@ -263,10 +263,12 @@ func TestIframeHeightFromYAML(t *testing.T) {
 		name, setting, height string
 	}{
 		{"omitted", "", "300px"},
+		{"negative height", ", height: -1", "50px"},
 		{"explicit zero", ", height: 0", "50px"},
 		{"below minimum", ", height: 49", "50px"},
-		{"legacy 50", ", height: 50", "300px"},
-		{"explicit height", ", height: 51", "51px"},
+		{"minimum height", ", height: 50", "50px"},
+		{"above minimum", ", height: 51", "51px"},
+		{"custom height", ", height: 400", "400px"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			input := "pages: [{name: Iframe, columns: [{size: full, widgets: [{type: iframe, source: 'https://example.invalid/'" + test.setting + "}]}]}]\n"
