@@ -61,6 +61,35 @@ func TestWriteInternalServerErrorLogsCauseWithoutExposingItToClient(t *testing.T
 	}
 }
 
+func TestTitleToSlug(t *testing.T) {
+	tests := []struct {
+		name  string
+		title string
+		want  string
+	}{
+		{"spaces", "RSS Feeds", "rss-feeds"},
+		{"repeated spaces", "RSS   Feeds", "rss-feeds"},
+		{"path separator", "RSS / Feeds", "rss-feeds"},
+		{"backslash", `Media\Music`, "media-music"},
+		{"query separator", "FAQ?", "faq"},
+		{"fragment separator", "Week #2", "week-2"},
+		{"percent", "100% Uptime", "100-uptime"},
+		{"leading and trailing separators", "/ Homelab /", "homelab"},
+		{"dots preserved", "Homelab 2.0", "homelab-2.0"},
+		{"apostrophes preserved", "Bob\x27s Setup", "bob\x27s-setup"},
+		{"only separators", ` / \ ? # % `, ""},
+		{"empty", "", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := titleToSlug(tt.title); got != tt.want {
+				t.Errorf("titleToSlug(%q) = %q, want %q", tt.title, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestSVGPolylineCoordsFromYValues(t *testing.T) {
 	tests := []struct {
 		name   string

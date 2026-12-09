@@ -2084,6 +2084,19 @@ Page icons are configured directly on individual pages and do not participate in
 #### `slug`
 The URL friendly version of the title which is used to access the page. For example if the title of the page is "RSS Feeds" you can make the page accessible via `localhost:8080/feeds` by setting the slug to `feeds`. If not defined, it will automatically be generated from the title.
 
+Generated slugs are lowercase, replace consecutive whitespace and URL separators
+(`/`, `\\`, `?`, `#`, and `%`) with a hyphen, and remove leading and trailing
+hyphens. For example, `RSS / Feeds` becomes `rss-feeds` and `Week #2` becomes
+`week-2`. Explicit nonempty slugs are not normalized.
+
+Effective page slugs must be nonempty, unique, and must not conflict with reserved
+Glance routes.
+
+When upgrading from an earlier version, review automatically generated slugs for
+titles containing these separators. Update affected dashboard memberships,
+authorization page references, bookmarks, and external links as necessary.
+Configuration references are not automatically rewritten.
+
 #### `width`
 The maximum width of the page on desktop. Possible values are `default`, `slim` and `wide`.
 
@@ -2229,6 +2242,11 @@ dashboards:
 ```
 
 Dashboard entries reference pages by their slug. If a page does not explicitly define a `slug`, its automatically generated slug is used.
+
+Named dashboard routes use the same title-to-slug normalization as pages.
+Review external links and possible page/dashboard route collisions when upgrading
+configurations with separator-containing dashboard names. Authorization dashboard
+references continue to use the configured dashboard name.
 
 Preview:
 

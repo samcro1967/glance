@@ -1747,6 +1747,81 @@ pages:
 	}
 }
 
+func TestConfigCompilationSlugNormalization(t *testing.T) {
+	tests := []struct {
+		name    string
+		yaml    string
+		want    []string
+		wantErr string
+	}{
+		{
+			name: "generated separators",
+			yaml: `pages: [{name: "RSS / Feeds", columns: [{size: full}]}, {name: "Week #2", columns: [{size: full}]}]`,
+			want: []string{"rss-feeds", "week-2"},
+		},
+		{
+			name: "explicit slug preserved",
+			yaml: `pages: [{name: "RSS / Feeds", slug: custom-route, columns: [{size: full}]}]`,
+			want: []string{"custom-route"},
+		},
+		{
+			name:    "generated collision",
+			yaml:    `pages: [{name: "RSS / Feeds", columns: [{size: full}]}, {name: RSS Feeds, columns: [{size: full}]}]`,
+			wantErr: `page slug "rss-feeds" is duplicated`,
+		},
+		{
+			name:    "explicit collision",
+			yaml:    `pages: [{name: "RSS / Feeds", columns: [{size: full}]}, {name: Other, slug: rss-feeds, columns: [{size: full}]}]`,
+			wantErr: `page slug "rss-feeds" is duplicated`,
+		},
+		{
+			name:    "empty generated slug",
+			yaml:    `pages: [{name: "/ ? # %", columns: [{size: full}]}]`,
+			wantErr: "has an invalid slug",
+		},
+		{
+			name:    "normalized reserved slug",
+			yaml:    `pages: [{name: "/ Login /", columns: [{size: full}]}]`,
+			wantErr: `page slug "login" is reserved`,
+		},
+		{
+			name: "normalized dashboard membership",
+			yaml: `pages: [{name: "RSS / Feeds", columns: [{size: full}]}]
+dashboards: {Default: [rss-feeds]}`,
+			want: []string{"rss-feeds"},
+		},
+		{
+			name: "stale dashboard membership",
+			yaml: `pages: [{name: "RSS / Feeds", columns: [{size: full}]}]
+dashboards: {Default: [rss-/-feeds]}`,
+			wantErr: "references unknown page slug",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := newConfigFromYAML([]byte(tt.yaml))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Pages) != len(tt.want) {
+				t.Fatalf("page count = %d, want %d", len(cfg.Pages), len(tt.want))
+			}
+			for i, want := range tt.want {
+				if cfg.Pages[i].Slug != want {
+					t.Errorf("page %d slug = %q, want %q", i, cfg.Pages[i].Slug, want)
+				}
+			}
+		})
+	}
+}
+
 func TestConfigCompilationNormalizesPageRoutingProperties(t *testing.T) {
 	c, err := newConfigFromYAML([]byte(`
 pages:

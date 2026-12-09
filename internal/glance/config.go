@@ -466,6 +466,19 @@ func normalizeAndValidateCompiledConfigWithSources(
 			return diagnostic(line, fmt.Errorf("page slug %q is reserved", page.Slug))
 		}
 
+		line := rootLine
+		if sources != nil && p < len(sources.page) {
+			line = semanticSourceLine(sources.page[p].slug, sources.page[p].line, sources.pages, rootLine)
+		}
+
+		if strings.TrimSpace(page.Slug) == "" {
+			return diagnostic(line, fmt.Errorf("%s has an invalid slug", configPageDescription(page, p)))
+		}
+
+		if _, exists := pageSlugs[page.Slug]; exists {
+			return diagnostic(line, fmt.Errorf("page slug %q is duplicated", page.Slug))
+		}
+
 		pageSlugs[page.Slug] = struct{}{}
 
 		if page.Width == "default" {
