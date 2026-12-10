@@ -68,6 +68,48 @@ auth:
 
 
 class TestProductionConfigPreparation(unittest.TestCase):
+    def test_recovery_directory_is_always_isolated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.yml"
+            destination = root / "prepared.yml"
+            overlay = root / "overlay.yml"
+            source.write_text(PRODUCTION_CONFIG)
+
+            for name, content in (
+                ("absent", None),
+                ("empty", ""),
+                ("ordinary", "server:\n  host: 127.0.0.1\n"),
+                ("replacement", REPLACEMENT_OVERLAY.replace(
+                    "/app/config-editor-recovery", "/alternate-recovery"
+                )),
+            ):
+                with self.subTest(overlay=name):
+                    if content is not None:
+                        overlay.write_text(content)
+                    config.prepare(
+                        source=source,
+                        destination=destination,
+                        overlay=overlay if content is not None else None,
+                        frontend_diagnostics=True,
+                        https=False,
+                        proxied=True,
+                        resource_proxy_origins=[],
+                        allow_replacements=True,
+                    )
+                    prepared = destination.read_text()
+                    self.assertIn(
+                        "recovery-directory: /app/config-editor-recovery",
+                        prepared,
+                    )
+                    self.assertNotIn("/production-recovery", prepared)
+                    self.assertNotIn("/alternate-recovery", prepared)
+                    self.assertIn(
+                        "secret-key: ${FIXTURE_AUTH_SECRET} # preserved verbatim",
+                        prepared,
+                    )
+                    self.assertEqual(source.read_text(), PRODUCTION_CONFIG)
+
     @unittest.skipIf(os.geteuid() == 0, "the editor isolation profile requires a non-root operator")
     def test_editor_isolation_start_and_refresh(self):
         repository = Path(__file__).resolve().parents[1]
@@ -134,6 +176,8 @@ class TestProductionConfigPreparation(unittest.TestCase):
                     print("image-id")
                 elif args[0] == "run":
                     run.write_text(json.dumps(args))
+                elif args[0] == "rm" or args[:2] == ["image", "rm"]:
+                    run.unlink(missing_ok=True)
                 elif args[0] != "build":
                     sys.exit("unexpected Docker invocation")
                 """))
@@ -146,7 +190,7 @@ class TestProductionConfigPreparation(unittest.TestCase):
                 f"TEST_ENV_FILE={root / 'unused.env'}", f"TEST_PROD_CONFIG_DIR={generated}",
                 f"TEST_PROD_CONFIG_APPEND_FILE={overlay}", "TEST_PROD_EXTRA_ENV=",
                 "TEST_RUNTIME_CONTAINER=fixture-production", "TEST_PROD_CONTAINER=fixture-test",
-                "TEST_PROD_IMAGE=fixture-image", "TEST_PROD_EDITOR_ISOLATION=true",
+                "TEST_PROD_IMAGE=fixture-image",
             ]
 
             def run_target(target, overrides=()):
@@ -156,14 +200,14 @@ class TestProductionConfigPreparation(unittest.TestCase):
                 )
 
             original = (source / "glance.yml").read_bytes()
-            conflict = run_target("test-editor-start")
+            conflict = run_target("test-prod-start")
             self.assertNotEqual(conflict.returncode, 0)
             self.assertIn("overlay conflicts with an existing property", conflict.stderr)
             self.assertFalse((root / "run.json").exists())
             self.assertFalse(generated.exists())
             overlay.write_text(REPLACEMENT_OVERLAY)
 
-            result = run_target("test-editor-start", ("TEST_PROD_EDITOR_ISOLATION=false", "TEST_PROD_PROXIED=false"))
+            result = run_target("test-prod-start", ())
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             prepared = generated / "config" / "glance.yml"
             first = prepared.read_text()
@@ -201,7 +245,7 @@ class TestProductionConfigPreparation(unittest.TestCase):
                 sentinel = root / marker
                 sentinel.touch()
                 try:
-                    denied = run_target("test-editor-refresh")
+                    denied = run_target("test-prod-config-refresh")
                     self.assertNotEqual(denied.returncode, 0)
                     self.assertIn(diagnostic, denied.stdout)
                     self.assertEqual(prepared.stat().st_ino, inode)
@@ -214,7 +258,7 @@ class TestProductionConfigPreparation(unittest.TestCase):
                 self.assertNotEqual(blocked.returncode, 0)
                 self.assertIn("retry refresh after Apply finishes", blocked.stdout)
             self.assertEqual(prepared.stat().st_ino, inode)
-            refreshed = run_target("test-editor-refresh")
+            refreshed = run_target("test-prod-config-refresh")
             self.assertEqual(refreshed.returncode, 0, refreshed.stdout + refreshed.stderr)
             self.assertIn("refreshed-admin", prepared.read_text())
             self.assertNotIn("fixture-admin", prepared.read_text())
@@ -224,7 +268,7 @@ class TestProductionConfigPreparation(unittest.TestCase):
             overlay.write_text(REPLACEMENT_OVERLAY.replace("auth.guest", "auth.secret-key"))
             latest = prepared.read_bytes()
             inode = prepared.stat().st_ino
-            invalid = run_target("test-editor-refresh")
+            invalid = run_target("test-prod-config-refresh")
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn("unsupported test-replace path", invalid.stderr)
             self.assertEqual(prepared.stat().st_ino, inode)
@@ -235,6 +279,8 @@ class TestProductionConfigPreparation(unittest.TestCase):
             self.assertEqual(reset.returncode, 0, reset.stdout + reset.stderr)
             self.assertNotIn("fixture-admin", prepared.read_text())
             self.assertIn("origin: https://production.example.test", prepared.read_text())
+            self.assertIn("recovery-directory: /app/config-editor-recovery", prepared.read_text())
+            self.assertNotIn("/production-recovery", prepared.read_text())
             self.assertEqual((source / "glance.yml").read_bytes(), original)
             self.assertEqual(page.read_text(), "width: wide\n")
             self.assertEqual((source / "includes" / "page.yml").read_text(), "width: default\n")
@@ -472,45 +518,67 @@ class TestProductionConfigPreparation(unittest.TestCase):
             root = Path(directory)
             source, generated = root / "source", root / "generated"
             (source / "includes").mkdir(parents=True)
-            generated.mkdir()
+            private = generated
+            generated = private / "config"
+            generated.mkdir(parents=True)
+            (private / "recovery").mkdir()
+            (private / "recovery" / "transaction.lock").touch()
             source_root = source / "glance.yml"
             source_text = "server:\n  port: 8080\npages:\n  $include: includes/pages.yml\n"
             source_root.write_text(source_text, encoding="utf-8")
             (source / "includes" / "pages.yml").write_text("- name: Refreshed\n", encoding="utf-8")
             (source / ".metadata").write_text("hidden file\n", encoding="utf-8")
             (source / "link").symlink_to("includes")
+            (private / "baseline.yml").write_text(source_text, encoding="utf-8")
+            (generated / "includes").mkdir()
+            (generated / "includes" / "pages.yml").write_text("- name: Refreshed\n")
+            (generated / ".metadata").write_text("hidden file\n")
+            (generated / "link").symlink_to("includes")
             watched = generated / "glance.yml"
             watched.write_text("# previously prepared\n", encoding="utf-8")
             inode = watched.stat().st_ino
 
-            # Exercise the actual Make recipe with fixtures for its two
-            # docker inspect calls. No Docker socket or private config is used.
+            # Exercise the isolated refresh recipe without Docker or private configuration.
             docker = root / "docker"
-            docker.write_text(
-                '#!/bin/bash\n'
-                'if [[ $1 == inspect && $2 == fixture-production && $3 == --format ]]; then\n'
-                '  printf "%s\\n" "$GLANCE_FIXTURE_SOURCE"\n'
-                'else\n'
-                '  [[ $1 == inspect && $2 == fixture-test ]]\n'
-                'fi\n',
-                encoding="utf-8",
-            )
+            docker.write_text("#!/usr/bin/env python3\n" + textwrap.dedent("""\
+                import os, sys
+                from pathlib import Path
+                source = Path(os.environ["GLANCE_FIXTURE_SOURCE"])
+                private = Path(os.environ["GLANCE_FIXTURE_PRIVATE"])
+                args = sys.argv[1:]
+                if args[0] != "inspect":
+                    sys.exit(1)
+                fmt = args[3] if len(args) == 4 else ""
+                if args[1] == "fixture-production":
+                    print("production-id" if ".Id" in fmt else source)
+                elif args[1] == "fixture-test":
+                    if "editor-isolation" in fmt or ".State.Running" in fmt:
+                        print("true")
+                    elif ".Id" in fmt:
+                        print("test-id")
+                    elif "/app/config-editor-recovery" in fmt:
+                        print(private / "recovery")
+                    elif "/app/config" in fmt:
+                        print(private / "config")
+                else:
+                    sys.exit(1)
+                """))
             docker.chmod(0o755)
-            env = {"PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "GLANCE_FIXTURE_SOURCE": str(source)}
+            env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ["PATH"]}",
+                       GLANCE_FIXTURE_SOURCE=str(source), GLANCE_FIXTURE_PRIVATE=str(private))
             overlay = root / "test-prod.yml"
             command = [
                 "make", "--no-print-directory", "-C", str(repository), "test-prod-config-refresh",
                 f"TEST_ENV_FILE={root / 'unused.env'}",
-                f"TEST_PROD_CONFIG_DIR={generated}",
+                f"TEST_PROD_CONFIG_DIR={private}",
                 f"TEST_PROD_CONFIG_APPEND_FILE={overlay}",
-                "TEST_PROD_CONFIG_OVERRIDE=true",
                 "TEST_RUNTIME_CONTAINER=fixture-production", "TEST_PROD_CONTAINER=fixture-test",
             ]
 
             # A missing overlay makes the existing helper fail before rename.
             rejected = subprocess.run(command, env=env, text=True, capture_output=True, timeout=15)
             self.assertNotEqual(rejected.returncode, 0)
-            self.assertIn("test-prod config preparation failed", rejected.stderr)
+            self.assertIn("Test overlay does not exist", rejected.stderr)
             self.assertEqual(watched.read_text(encoding="utf-8"), "# previously prepared\n")
             self.assertEqual(watched.stat().st_ino, inode)
             self.assertEqual((generated / "includes" / "pages.yml").read_text(encoding="utf-8"), "- name: Refreshed\n")
@@ -554,6 +622,8 @@ class TestProductionConfigPreparation(unittest.TestCase):
             self.assertEqual(watched.stat().st_ino, current_inode)
             self.assertEqual(watched.read_text(encoding="utf-8"), prepared)
 
+            (source / "config").mkdir()
+            (source / "config" / "glance.yml").write_text(source_text)
             overlapping = subprocess.run(
                 [*command, f"TEST_PROD_CONFIG_DIR={source}"], env=env, text=True, capture_output=True, timeout=15
             )

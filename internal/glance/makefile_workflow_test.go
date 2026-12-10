@@ -602,8 +602,8 @@ func TestMakefileCanonicalTestEnvironments(t *testing.T) {
 	for _, contract := range []string{
 		"TEST_CONFIG ?= test-instance.yml",
 		"TEST_RUNTIME_CONTAINER ?= $(DEPLOY_CONTAINER)",
-		"TEST_PROD_CONFIG_OVERRIDE ?= true",
-		"TEST_PROD_CONFIG_APPEND_FILE ?= test-prod.yml",
+		"TEST_PROD_PROXIED ?= true",
+		"TEST_PROD_CONFIG_APPEND_FILE ?= $(wildcard test-prod.yml)",
 		"test-instance = deterministic current source",
 		"test-prod     = current source + production runtime/integrations",
 		"test-container= published dev artifact",
@@ -654,7 +654,7 @@ func TestMakefileCanonicalTestEnvironments(t *testing.T) {
 	requireRecipeFragmentsInOrder(t, start,
 		`Test storage intersects a reference mount.`,
 		`install -m 0600 -- "$$root_source" "$$generated_dir/baseline.yml"`,
-		`overlay_args+=(--allow-replacements)`,
+		`overlay_args=(--allow-replacements)`,
 		`python3 scripts/prepare_test_prod_config.py`,
 	)
 	requireRecipeFragmentsInOrder(t, refresh,
@@ -666,11 +666,18 @@ func TestMakefileCanonicalTestEnvironments(t *testing.T) {
 		`replacement_args+=(--allow-replacements)`,
 		`python3 scripts/prepare_test_prod_config.py`,
 	)
-	editorRefresh := makeTargetRecipe(t, makefile, "test-editor-refresh")
-	if !strings.Contains(editorRefresh, `test-prod-config-refresh TEST_PROD_PROXIED=true`) ||
-		strings.Contains(editorRefresh, "--allow-replacements") {
-		t.Error("test-editor-refresh must preserve the proxy profile and leave authorization to the refresh recipe")
-	}
+
+	requireRecipeFragmentsInOrder(t, start,
+		`python3 scripts/prepare_test_prod_config.py`,
+		`--cap-drop ALL --security-opt no-new-privileges`,
+		`docker build`,
+		`docker run`,
+	)
+	requireRecipeFragmentsInOrder(t, refresh,
+		`Production-runtime refresh requires an isolated test container.`,
+		`flock -n 9`,
+		`python3 scripts/prepare_test_prod_config.py`,
+	)
 
 	for _, obsolete := range []string{
 		"diagnostics_count=",

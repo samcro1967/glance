@@ -611,6 +611,54 @@ func overrides(base document, req request) (string, error) {
 	return base.checked(updates)
 }
 
+// isolatedRecovery keeps editor recovery inside the private test mount.
+func isolatedRecovery(input string) (string, error) {
+	base, err := parse(input)
+	if err != nil {
+		return "", err
+	}
+	parent, limit := base.root, len(base.text)
+	for _, name := range []string{"server", "config-inspector", "editor"} {
+		if parent.Kind != yaml.MappingNode {
+			return input, nil
+		}
+		i := member(parent, name)
+		if i < 0 {
+			return input, nil
+		}
+		if err := base.mergeable(parent, limit); err != nil {
+			return "", err
+		}
+		limit = base.memberEnd(parent, i, limit)
+		parent = parent.Content[i+1]
+	}
+	if parent.Kind != yaml.MappingNode {
+		return input, nil
+	}
+	i := member(parent, "recovery-directory")
+	if i < 0 {
+		return input, nil
+	}
+	if err := base.mergeable(parent, limit); err != nil {
+		return "", err
+	}
+	const recovery = "/app/config-editor-recovery"
+	value := parent.Content[i+1]
+	if value.ShortTag() == "!!str" && value.Value == recovery && value.Anchor == "" {
+		return input, nil
+	}
+	begin, end, err := lineSlot(base, parent.Content[i], value)
+	if err != nil {
+		return "", err
+	}
+	replacement := recovery
+	if value.ShortTag() == "!!null" && value.Value == "" {
+		replacement = " " + recovery
+	}
+	parent.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: recovery}
+	return base.checked([]edit{{begin, end, replacement}})
+}
+
 func prepare(req request) (string, error) {
 	base, err := parse(req.Source)
 	if err != nil {
@@ -627,11 +675,11 @@ func prepare(req request) (string, error) {
 		return "", err
 	}
 	if strings.TrimSpace(req.Overlay) == "" {
-		return result, nil
+		return isolatedRecovery(result)
 	}
 	extra, err := parse(req.Overlay)
 	if errors.Is(err, errEmptyDocument) {
-		return result, nil
+		return isolatedRecovery(result)
 	}
 	if err != nil {
 		return "", fmt.Errorf("overlay: %w", err)
@@ -651,7 +699,11 @@ func prepare(req request) (string, error) {
 	if err := additions(base, base.root, len(base.text), extra, extra.root, len(extra.text), replacements, &changes); err != nil {
 		return "", err
 	}
-	return base.checked(changes)
+	result, err = base.checked(changes)
+	if err != nil {
+		return "", err
+	}
+	return isolatedRecovery(result)
 }
 
 func main() {

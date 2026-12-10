@@ -540,16 +540,33 @@ The repository also maintains a canonical visual QA system under `testdata/visua
 
 Documentation screenshots use the same maintained browser-validation pages instead of being maintained as unrelated hand-created images. Desktop widget documentation captures isolate the widget element; mobile widget documentation captures preserve the full 430x900 viewport and its surrounding dashboard context. Provider-backed widget screenshots use real production provider data by default when feasible and safe; deterministic fixtures remain appropriate when stable or non-public data is required. Browser-managed documentation images live in stable `docs/images/widgets`, `docs/images/pages`, and `docs/images/themes` namespaces, while instruction images that cannot be generated from the Glance test environment remain statically managed under `docs/images/instructions`. `make visual-docs` generates browser-managed documentation images into staging, `make visual-docs-promote` promotes the generated set into the documentation tree, and the visual contract verifies that every referenced documentation image exists and that no unmanaged image remains in the managed namespace. `make visual-all` captures canonical visual QA and stages browser-managed documentation images in one browser run. `make visual-final` is the normal finalization workflow: it performs that single aggregate capture, promotes the resulting staged documentation images, and verifies the final visual contract without recapturing the same screenshots through separate component targets. This keeps widget documentation, theme examples, screenshots, and the actual current UI synchronized as the presentation system evolves.
 
-Production-runtime browser validation uses the same isolated port 18080 while preserving the running production container. The `test-prod-start` target builds the current source tree into a local test image carrying the current source revision and starts it using `TEST_RUNTIME_CONTAINER` as its runtime reference. This provides pre-commit validation of current local changes against the real production environment, configuration, assets, bind mounts, Docker networks, environment, and sysctls. `TEST_FRONTEND_DIAGNOSTICS=true` creates an isolated temporary copy of the production configuration with frontend diagnostics enabled, leaving the real production configuration unchanged; this supports production-representative browser telemetry, backend HTTP timing, typed diagnostic commands, and loopback-only Go profiling before a change is committed. The `test-prod-status` target reports container and HTTP status, while `test-prod-stop` removes the isolated container, temporary local image, and standard temporary diagnostic configuration.
+Production-runtime browser validation uses the isolated port 18080 while
+preserving the running production container. The `test-prod-start` target
+builds the current source into a local test image using
+`TEST_RUNTIME_CONTAINER` as its runtime reference.
 
-Run `make test-prod-config-refresh` to refresh the isolated configuration while
-the test container is running. It copies includes and other configuration
-files, reapplies the private `test-prod.yml` and existing Makefile overrides,
-then atomically replaces the prepared `glance.yml`. A preparation failure
-leaves the previous root in place. Includes are copied individually, so the
-watcher can observe include changes before the prepared root is published.
+Isolation is mandatory. Configuration and recovery storage are private and
+writable, shared assets are read-only, and the container runs as the invoking
+non-root UID and GID with all capabilities dropped and no new privileges.
+Production configuration and containers remain unchanged.
 
-`test-prod.yml` is an additive overlay. Add new root keys or add properties
+The local, private `test-prod.yml` overlay is applied automatically when
+present. Startup without an overlay is supported. Set
+`TEST_PROD_CONFIG_APPEND_FILE` to select another overlay; an explicitly
+selected missing or invalid file fails preparation before the image build.
+Frontend diagnostics and proxy awareness default to enabled.
+`TEST_PROD_HTTPS` defaults to false.
+
+Use `make test-prod-status` to inspect the runtime and `make test-prod-stop`
+to remove its container, local image, and private storage.
+
+Run `make test-prod-config-refresh` to reapply the overlay and Makefile
+overrides to the private baseline while the test container is running.
+Refresh preserves edited include files, takes the transaction lock, and
+atomically replaces the prepared root configuration. Preparation failure
+leaves the existing root unchanged.
+
+`test-prod.yml` is additive by default. Add new root keys or add properties
 inside existing block mappings, using the same indentation as the target
 mapping. A scalar, sequence, null value, or flow mapping already present in the
 source cannot be replaced or extended by the overlay. Existing Makefile
@@ -568,7 +585,7 @@ the grant format. Edit the overlay and run `make test-prod-config-refresh`
 after each grant change. Removing a grant from the overlay removes it from
 the prepared configuration on refresh.
 
-The isolated editor profile also supports explicit replacements in the private
+The production-runtime test also supports explicit replacements in the private
 overlay. List the complete properties under top-level `test-replace` and supply
 the full replacement values at their normal YAML locations. The allowlist is
 `server.config-inspector.editor`, `server.trusted-proxies`, `auth.config-inspector`,
@@ -600,15 +617,13 @@ Let existing settings such as `auth.secret-key`, existing local users, and
 appropriate. Add distinct test users and OIDC settings where absent. Replace
 the inspector or writer grant mapping only when the test needs a different
 complete grant list. HTTPS, proxy enablement and frontend diagnostics remain
-Makefile-managed. Run `make test-editor-refresh` to keep the editor's proxy
-profile on refresh. The running container and its private writable mounts
+Makefile-managed. Run `make test-prod-config-refresh` to reapply the overlay. The running container and its private writable mounts
 are checked before the helper may replace a property. The refresh takes the
 test transaction lock before preparing the new root.
 
-For live editor acceptance, use `make test-editor-start` or
-`make test-editor-restart`. Both enable editor isolation and proxy support
-on the production-derived test. Use `make test-editor-status` and
-`make test-editor-stop` for the same container. Keep the test site's
+For live editor acceptance, use `make test-prod-start` or
+`make test-prod-restart`. Both enforce isolation and enable proxy support by default. Use `make test-prod-status` and
+`make test-prod-stop` for the same container. Keep the test site's
 HTTPS origin and explicit trusted proxy in the private overlay. Set
 `server.config-inspector.editor.recovery-directory` to
 `/app/config-editor-recovery` and give the selected local and verified OIDC
@@ -618,14 +633,14 @@ For direct HTTP and proxied HTTPS origin acceptance using isolated fixtures,
 run `make config-editor-origins-check`. See the [configuration editor
 setup](configuration.md#configuration-editor-api) for the opt-in and proxy
 requirements.
-This mode uses the invoking
+The production-runtime test uses the invoking
 non-root UID and GID, private writable config and recovery directories, a
 private copy of the reference's separately mounted `.env`, and read-only
 reference assets and time settings. The test container keeps the same name,
 port, and networks. The protected recovery directory and generated config
 are removed by `test-prod-stop`.
 
-To exercise the production-derived editor, run `make test-editor-acceptance`
+To exercise the production-derived editor, run `make test-prod-editor-acceptance`
 while the isolated instance is running. The target reuses the test editor’s
 configured HTTPS route and the existing Playwright browser. Set these values
 in the private `.env.test` file:
@@ -657,14 +672,12 @@ cannot be verified. The emitted diagnostic report contains stage results,
 counts, timings and fixed reasons. The report contains no browser trace,
 screenshots, configuration values or session state.
 
-Portable fixture checks remain in `make validate`. Run `make test-editor-stop`
+Portable fixture checks remain in `make validate`. Run `make test-prod-stop`
 before the fixture suite uses the shared test port.
 
-For an isolated editor test, refresh reapplies the private overlay to the
+Refresh reapplies the private overlay to the
 staged root baseline under the editor lock and preserves edited include
-files. Refresh resets edits made to the generated root file. Use
-`TEST_PROD_PROXIED=true` on refresh as on start. Restart with the same
-isolation flag to take a fresh copy of the reference.
+files. Refresh resets edits made to the generated root file. Keep any explicit HTTPS or proxy overrides consistent between startup and refresh. Restart to take a fresh copy of the reference.
 
 The helper uses Glance's YAML parser to locate mappings and verify the
 prepared result. It preserves source comments, formatting, line endings,

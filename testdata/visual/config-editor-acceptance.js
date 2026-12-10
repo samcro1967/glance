@@ -74,7 +74,7 @@ function inspect(name) {
         ).trim().split('\n').map(line => JSON.parse(line));
         return { id, running, isolated, user, mounts, ports };
     } catch {
-        throw new AcceptanceError('Cannot inspect both test and reference containers. Start the isolated editor with make test-editor-start.');
+        throw new AcceptanceError('Cannot inspect both test and reference containers. Start the isolated editor with make test-prod-start.');
     }
 }
 

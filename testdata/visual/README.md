@@ -225,7 +225,7 @@ when a canonical validator accepts a different documented alternative.
 Add named gallery states to the scenario inventory when adding a workflow
 capture. Add independent runtime or YAML assertions for new editing semantics.
 
-Use `make test-editor-start` and `make test-editor-acceptance` to exercise
+Use `make test-prod-start` and `make test-prod-editor-acceptance` to exercise
 production-derived structure on the host with its isolated configuration
 copy. Use the configured HTTPS test endpoint and keep credentials in the
 existing local environment. If a review outside the host needs a realistic
