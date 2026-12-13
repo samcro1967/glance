@@ -78,13 +78,15 @@ The number of events to show for the currently selected day before displaying a 
 `collapse-after` participates in the widget-default hierarchy at the Calendar type and individual widget levels. An individual Calendar can use `-1` to disable collapsing even when a type-level default is configured.
 
 ### `sources`
-An optional array of iCalendar sources. Each source must specify exactly one of `url` or `file`.
+An optional array of iCalendar sources. Each source must specify exactly one of `url`, `file`, or `file-profile`.
 
 When `sources` is omitted, the Calendar retains its standalone behavior and does not perform background refreshes.
 
 When sources are configured, Glance loads events for the Calendar's bounded navigation range. The Calendar can navigate up to 12 months before or after the current month, with the additional spillover dates needed to render complete calendar grids.
 
 Remote sources are fetched over HTTP or HTTPS and use conditional requests when the server provides `ETag` or `Last-Modified` headers. Local file paths refer to files accessible to the Glance process. When running Glance in a container, local calendar files must therefore be mounted into the container.
+
+Remote sources with different request headers or credentials keep separate conditional caches even when they use the same URL.
 
 If one source fails while another succeeds, events from the successful sources remain available and the widget reports a degraded refresh. If all sources fail, previously fetched widget content is retained while the widget reports the refresh error.
 
@@ -94,6 +96,7 @@ Properties for each source:
 | --- | --- | --- | --- |
 | `url` | string | conditional | — |
 | `file` | string | conditional | — |
+| `file-profile` | string | conditional | — |
 | `title` | string | no | — |
 | `timeout` | duration | no | — |
 | `allow-insecure` | boolean | no | `false` |
@@ -101,10 +104,13 @@ Properties for each source:
 | `basic-auth` | object | no | — |
 
 #### `url`
-The HTTP or HTTPS URL of a remote iCalendar source. Specify either `url` or `file`, but not both.
+The HTTP or HTTPS URL of a remote iCalendar source.
 
 #### `file`
-The path to a local iCalendar file. Specify either `file` or `url`, but not both.
+The path to a local iCalendar file.
+
+#### `file-profile`
+The label of an [approved ICS file](../configuration.md#approved-local-content-files) in the operator-configured file profile root on Linux.
 
 #### `title`
 An optional source label shown with events from this source.

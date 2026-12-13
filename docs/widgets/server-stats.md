@@ -2,11 +2,11 @@
 
 [Widgets](../widgets.md) · [Configuration](../configuration.md) · [Glance README](../../README.md)
 
-Display statistics such as CPU usage, memory usage and disk usage of the server Glance is running on or other servers.
+See CPU load, memory and disk usage for the system running Glance and for
+remote systems that run the Glance Agent. Use one widget to compare several
+servers or add a widget per server to separate their layouts.
 
-Example:
 ## Quick start
-
 
 ```yaml
 - type: server-stats
@@ -15,14 +15,22 @@ Example:
       name: Services
 ```
 
-Preview:
+Omit `servers` to show the local system. In a container, the local collector's
+view depends on which host resources are available to the container. For a
+different machine, install the [Glance Agent](https://github.com/glanceapp/agent)
+and add its URL. If the agent requires a token, reference it from Glance's
+environment.
 
-
-> [!NOTE]
->
-> This widget is currently under development, some features might not function as expected or may change.
-
-To display data from a remote server you need to have the Glance Agent running on that server. You can download the agent from [here](https://github.com/glanceapp/agent), though keep in mind that it is still in development and may not work as expected. Support for other providers such as Glances will be added in the future.
+```yaml
+- type: server-stats
+  servers:
+    - type: local
+      name: Dashboard host
+    - type: remote
+      name: Backup server
+      url: https://agent.example.net
+      token: ${BACKUP_AGENT_TOKEN}
+```
 
 In the event that the CPU temperature goes over 80°C, a flame icon will appear next to the CPU. The progress indicators will also turn red (or the equivalent of your negative color) to hopefully grab your attention if anything is unusually high:
 
@@ -40,6 +48,9 @@ On Linux, the CPU value represents the 1-minute system load average divided by t
 Linux load average includes runnable tasks and tasks in uninterruptible sleep, commonly waiting for disk I/O. Consequently, heavy disk activity can raise this value even when actual CPU utilization is low. This is a measure of system load rather than a direct measurement of CPU utilization.
 
 The local Windows collector uses a separate calculation without dividing by the logical CPU count. For remote servers, Glance displays the values supplied by the agent without recalculating them.
+
+The widget header identifies Server Stats as a work in progress. Available
+measurements depend on the local platform or on what the agent returns.
 
 ## Expanded view
 
@@ -72,7 +83,9 @@ Whether to display statistics for the local server or a remote server. Possible 
 The name of the server which will be displayed on the widget. If not provided it will default to the server's hostname.
 
 #### `hide-swap`
-Whether to hide the swap usage.
+Hide the swap measurement in the ordinary widget and its expanded view.
+For a footer or Status Bar micro-widget, choose whether to include `swap`
+with the micro-widget's `display` list.
 
 #### `hide-compact-header`
 When `true`, hides the server name and status/uptime header in the compact view while retaining CPU, RAM, and disk statistics. The expanded view continues to show the server identity and status. This option applies independently to each server and defaults to `false`.

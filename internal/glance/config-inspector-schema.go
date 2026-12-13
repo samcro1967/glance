@@ -30,6 +30,13 @@ type configInspectorType struct {
 
 var inspectorDescriptionLink = regexp.MustCompile(`\[([^\]\n]+)\]\([^\n)]+\)`)
 
+func widgetDocumentationName(name string) string {
+	if documentation := widgetRegistry[name].documentation; documentation != "" {
+		return documentation
+	}
+	return name
+}
+
 func inspectorWidgetDescription(name string) string {
 	data, err := glanceDocs.Files.ReadFile("widgets/" + name + ".md")
 	if err != nil {
@@ -84,7 +91,11 @@ var configInspectorSchema = sync.OnceValue(func() []configInspectorType {
 	scanner := configPropertyScanner{fields: make(map[reflect.Type]map[string]configPropertyField)}
 	schema := make([]configInspectorType, 0, len(widgetRegistry)+len(microWidgetRegistry))
 	appendType := func(name, kind string, widgetType reflect.Type) {
-		descriptor := configInspectorType{Type: name, Kind: kind, Description: inspectorWidgetDescription(name)}
+		documentation := name
+		if kind == "widget" {
+			documentation = widgetDocumentationName(name)
+		}
+		descriptor := configInspectorType{Type: name, Kind: kind, Description: inspectorWidgetDescription(documentation)}
 		fields := scanner.structFields(widgetType.Elem())
 		for _, key := range slices.Sorted(maps.Keys(fields)) {
 			field := fields[key]

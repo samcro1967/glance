@@ -92,8 +92,8 @@ Properties for each site:
 | ---- | ---- | -------- | ------- |
 | title | string | yes | |
 | description | string | no | |
-| url | string | yes | |
-| check-url | string | no | |
+| url | string | required if `check-url` is omitted | |
+| check-url | string | required if `url` is omitted | |
 | error-url | string | no | |
 | icon | string | no | |
 | timeout | string | no | 5s |
@@ -113,7 +113,7 @@ Optional text displayed beneath the site title in the standard monitor style. It
 
 `url`
 
-The browser destination when a user clicks the site title. Glance uses this address for the status check when `check-url` is omitted. The configuration editor exposes this link for existing sites with a separate, literal `check-url`.
+The browser destination when a user clicks the site title. Glance uses this address for the status check when `check-url` is omitted. Set only `check-url` for a check without a normal browser link. The configuration editor exposes this link for existing sites with a separate, literal `check-url`.
 
 `check-url`
 
@@ -121,7 +121,7 @@ The URL which will be requested and its response will determine the status of th
 
 `error-url`
 
-If the monitored service returns an error, the user will be redirected here. If not specified, the `url` property is used.
+If the health check fails to complete, the site title links here until a request completes. A completed HTTP error response keeps the normal `url` link. When `error-url` is omitted, the normal link remains in use during request failures.
 
 `icon`
 

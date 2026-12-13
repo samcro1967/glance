@@ -154,7 +154,7 @@ For deeper informational engineering analysis, use:
 make validate-all
 ```
 
-`make validate-all` extends the authoritative release gate with Go coverage, frontend execution coverage, benchmarks, and Lighthouse analysis. Those measurements and Lighthouse scores are engineering evidence; they are not release thresholds unless a threshold is explicitly established elsewhere.
+`make validate-all` extends the authoritative release gate with Go coverage, frontend execution coverage, benchmarks, Lighthouse analysis, and the performance observability checks. The coverage measurements and Lighthouse scores are engineering evidence with thresholds only where explicitly established.
 
 `make lighthouse` can also be run independently against the deterministic test instance. It reports category scores and accessibility findings while cleaning up its temporary report and test runtime.
 

@@ -208,12 +208,12 @@ func TestComprehensiveHTMLIframeTimerTodoWidgets(t *testing.T) {
 	if low.Height != 50 || len(low.Render()) == 0 {
 		t.Fatal("iframe minimum height/render failed")
 	}
-	legacy := &iframeWidget{Source: "https://example.invalid", Height: 50}
-	if err := legacy.initialize(); err != nil {
+	minimum := &iframeWidget{Source: "https://example.invalid", Height: 50}
+	if err := minimum.initialize(); err != nil {
 		t.Fatal(err)
 	}
-	if legacy.Height != 300 {
-		t.Fatalf("legacy height=%d", legacy.Height)
+	if minimum.Height != 50 {
+		t.Fatalf("minimum height=%d", minimum.Height)
 	}
 	normal := &iframeWidget{Source: "https://example.invalid", Height: 400}
 	if err := normal.initialize(); err != nil {
@@ -255,6 +255,35 @@ func TestComprehensiveHTMLIframeTimerTodoWidgets(t *testing.T) {
 	}
 	if todo.Title != "To-do" || len(todo.Render()) == 0 {
 		t.Fatal("todo initialization/render failed")
+	}
+}
+
+func TestIframeHeightFromYAML(t *testing.T) {
+	for _, test := range []struct {
+		name, setting, height string
+	}{
+		{"omitted", "", "300px"},
+		{"negative height", ", height: -1", "50px"},
+		{"explicit zero", ", height: 0", "50px"},
+		{"below minimum", ", height: 49", "50px"},
+		{"minimum height", ", height: 50", "50px"},
+		{"above minimum", ", height: 51", "51px"},
+		{"custom height", ", height: 400", "400px"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := "pages: [{name: Iframe, columns: [{size: full, widgets: [{type: iframe, source: 'https://example.invalid/'" + test.setting + "}]}]}]\n"
+			cfg, err := newConfigFromYAML([]byte(input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if issues := configValidationIssues(cfg); len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			widget := cfg.Pages[0].Columns[0].Widgets[0]
+			if !strings.Contains(string(widget.Render()), `height="`+test.height+`"`) {
+				t.Errorf("expected iframe height %s, got %s", test.height, widget.Render())
+			}
+		})
 	}
 }
 
@@ -306,6 +335,19 @@ func TestComprehensiveLegacyCalendar(t *testing.T) {
 	w.update(context.Background())
 	if w.Calendar == nil || len(w.Render()) == 0 {
 		t.Fatal("legacy calendar update/render failed")
+	}
+}
+
+func TestLegacyCalendarYearAtISOWeekBoundary(t *testing.T) {
+	for _, now := range []time.Time{
+		time.Date(2018, time.December, 31, 12, 0, 0, 0, time.UTC),
+		time.Date(2021, time.January, 1, 12, 0, 0, 0, time.UTC),
+	} {
+		got := newCalendar(now, false)
+		_, week := now.ISOWeek()
+		if got.CurrentYear != now.Year() || got.CurrentWeekNumber != week {
+			t.Errorf("%s: got year %d, week %d, want year %d, ISO week %d", now.Format(time.DateOnly), got.CurrentYear, got.CurrentWeekNumber, now.Year(), week)
+		}
 	}
 }
 

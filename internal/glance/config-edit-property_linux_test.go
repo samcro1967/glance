@@ -316,6 +316,8 @@ func TestConfigEditPageColumnAndMembershipSingleFile(t *testing.T) {
 		value    any
 		want     string
 	}{
+		{addPage, "RSS? Feeds", prefix + "  - name: \"RSS? Feeds\"\n    columns:\n      - size: full\n" + end + "    - \"rss-feeds\"\n"},
+		{addDashboard, []any{"item", "name", "Media # News", "initial-page", "existing", "page", "0"}, config + "  \"Media # News\":\n    - \"home\"\n"},
 		{addPage, "New page", prefix + "  - name: \"New page\"\n    columns:\n      - size: full\n" + end + "    - \"new-page\"\n"},
 		{addColumn, "small", prefix + "      - size: small\n" + end},
 		{configEditSelector{structure: configEditInsertColumnBefore, scope: configEditorColumnScope}, "small",
@@ -394,6 +396,9 @@ func TestConfigEditDashboardManagementAndPageRename(t *testing.T) {
 		value  any
 		want   string
 	}{
+		{configEditRenameDashboard, []any{"item", "name", "Media # News"}, pages + defaultDashboard + "  \"Media # News\":\n    - home\n"},
+		{configEditRenamePage, "RSS? Feeds",
+			strings.Replace(source, "name: Home # keep the name comment\n", "name: \"RSS? Feeds\" # keep the name comment\n    slug: \"home\"\n", 1)},
 		{configEditRenameDashboard, []any{"item", "name", "Work"}, pages + defaultDashboard + "  \"Work\":\n    - home\n"},
 		{configEditDashboardUp, true, pages + "dashboards:\n" + operations + "  Default: [home] # keep\n"},
 		{configEditRenamePage, "Welcome",
@@ -445,6 +450,34 @@ func TestConfigEditDashboardManagementAndPageRename(t *testing.T) {
 		if _, err := planConfigEditDashboard(document, compiled.config, tree, selector, nil); !errors.Is(err, errConfigEditOperations) {
 			t.Fatalf("management operation %s on a guest-granted dashboard returned %v", action, err)
 		}
+	}
+}
+
+func TestConfigEditLayoutTitleSlugNormalization(t *testing.T) {
+	for _, tt := range []struct {
+		title   string
+		slug    string
+		allowed bool
+	}{
+		{"Media # News", "media-news", true},
+		{"RSS? Feeds", "rss-feeds", true},
+		{"100% Uptime", "100-uptime", true},
+		{"Media / News", "", false},
+		{`Media\News`, "", false},
+		{"?#%", "", false},
+		{"${SECRET}", "", false},
+		{"<script>", "", false},
+		{"Media: News", "", false},
+	} {
+		t.Run(tt.title, func(t *testing.T) {
+			title, allowed := configEditLayoutText(tt.title)
+			if allowed != tt.allowed {
+				t.Fatalf("allowed = %v, want %v", allowed, tt.allowed)
+			}
+			if allowed && titleToSlug(title) != tt.slug {
+				t.Fatalf("slug = %q, want %q", titleToSlug(title), tt.slug)
+			}
+		})
 	}
 }
 

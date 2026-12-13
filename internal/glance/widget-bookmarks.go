@@ -115,6 +115,7 @@ func (widget *bookmarksWidget) Render() template.HTML {
 }
 
 func (widget *bookmarksWidget) setDefaultNewTab(value bool) {
+	widget.widgetBase.setDefaultNewTab(value)
 	for i := range widget.Groups {
 		group := &widget.Groups[i]
 

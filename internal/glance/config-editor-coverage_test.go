@@ -16,6 +16,7 @@ import (
 type editorCoverageRow struct {
 	Path, Type, Status, Reason, Control string
 	Choices                             []string
+	GoOwner, GoField, ChoiceDefault     string
 }
 
 const (
@@ -248,10 +249,16 @@ func TestConfigEditorCoverageInventory(t *testing.T) {
 	}
 
 	if output := os.Getenv("GLANCE_EDITOR_COVERAGE_PATH"); output != "" && !t.Failed() {
+		documents := make(map[string]string, len(widgetRegistry))
+		for name := range widgetRegistry {
+			documents[name] = "docs/widgets/" + widgetDocumentationName(name) + ".md"
+		}
 		report := struct {
 			Widgets, MicroWidgets, ScalarProbes int
 			Properties                          []editorCoverageRow
-		}{len(widgetRegistry), len(microWidgetRegistry), len(probed), rows}
+			WidgetDocuments                     map[string]string
+			InspectorSchema                     []configInspectorType
+		}{len(widgetRegistry), len(microWidgetRegistry), len(probed), rows, documents, configInspectorSchema()}
 		data, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
 			t.Fatal(err)
@@ -304,7 +311,10 @@ func checkEditorCoverageExceptions(t *testing.T, rows []editorCoverageRow) {
 
 func classifyEditorCoverage(owner reflect.Type, key string, field configPropertyField, path, status, reason string) (editorCoverageRow, string, string) {
 	typ := configEditorValueType(field.typeOf)
-	row := editorCoverageRow{Path: path, Type: field.typeOf.String(), Status: status, Reason: reason}
+	row := editorCoverageRow{
+		Path: path, Type: field.typeOf.String(), Status: status, Reason: reason,
+		GoOwner: owner.String(), GoField: owner.FieldByIndex(field.index).Name, ChoiceDefault: field.choiceDefault,
+	}
 	if field.replacement != "" {
 		row.Status, row.Reason = editorDeprecated, "deprecated alias; use "+field.replacement
 	} else if slices.Contains([]string{"widgets.markdown.file-profile", "widgets.calendar.sources[].file-profile", "widgets.ics-events.sources[].file-profile"}, path) {
@@ -401,7 +411,8 @@ func coverageSecurityProperty(path, key string, typ reflect.Type) bool {
 		strings.HasPrefix(path, "server.config-inspector.editor.mountpoint-profiles") ||
 		strings.HasPrefix(path, "server.config-inspector.editor.provider-profiles") ||
 		path == "server.config-inspector.editor.file-profile-root" ||
-		path == "server.config-inspector.editor.access-rule-migration" {
+		path == "server.config-inspector.editor.access-rule-migration" ||
+		path == "server.config-inspector.editor.origins" {
 		return true
 	}
 	for _, part := range strings.Split(key, "-") {

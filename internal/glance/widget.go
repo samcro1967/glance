@@ -482,6 +482,7 @@ func (w *widgetBase) setProviders(providers *widgetProviders) {
 // Defer rebinding their cached presentation until Render, after all child icons
 // have been resolved too. This also handles compatible widget reuse on reload.
 func (w *widgetBase) cacheStaticTemplate(data any, t *template.Template, output *template.HTML) {
+	w.withoutRefresh()
 	w.cachedTemplateRenderer = func() template.HTML { return w.renderTemplate(data, t) }
 	w.cachedTemplateHTML = output
 	*output = w.cachedTemplateRenderer()
@@ -655,6 +656,11 @@ func (w *widgetBase) withCacheOnTheHour() *widgetBase {
 	w.cacheType = cacheTypeOnTheHour
 
 	return w
+}
+
+func (w *widgetBase) withoutRefresh() {
+	w.cacheType = cacheTypeInfinite
+	w.cacheCronSchedule = nil
 }
 
 func (w *widgetBase) withNotice(err error) *widgetBase {

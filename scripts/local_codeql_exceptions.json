@@ -1,0 +1,114 @@
+[
+  {
+    "alert": 2,
+    "language": "go",
+    "rule": "go/weak-sensitive-data-hashing",
+    "path": "internal/glance/monitor-resource.go",
+    "fingerprint": "c4fcb2939612266d:1",
+    "rationale": "SHA-256 keys the in-memory monitor request cache and does not verify or store passwords.",
+    "sources": {
+      "internal/glance/monitor-resource.go": "b523e17d3d2f40e4e42e7015bc97af077e247eed6a14e0530ad11b8141a22296"
+    },
+    "flow": "c5123013f649a8309d3a45e07d5df7f0341c828ceb064c9de254e85b33a385cf"
+  },
+  {
+    "alert": 3,
+    "language": "go",
+    "rule": "go/cookie-secure-not-set",
+    "path": "internal/glance/auth.go",
+    "fingerprint": "73b6053133ab318d:1",
+    "rationale": "The session cookie follows effective HTTPS and trusts forwarded scheme only from a configured proxy.",
+    "sources": {
+      "internal/glance/auth.go": "32a020ddb105efd79b2d49d283c6954bef9c41c1274a7d6b30912d079413cb25",
+      "internal/glance/glance.go": "84e257077eeafa61540ad51fd4bbbae4067a732373416e0395f1e0f7aa765a01",
+      "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
+    },
+    "flow": ""
+  },
+  {
+    "alert": 4,
+    "language": "go",
+    "rule": "go/cookie-secure-not-set",
+    "path": "internal/glance/oidc-auth.go",
+    "fingerprint": "e379853315e3557c:1",
+    "rationale": "The OIDC flow cookie follows effective HTTPS and trusts forwarded scheme only from a configured proxy.",
+    "sources": {
+      "internal/glance/glance.go": "84e257077eeafa61540ad51fd4bbbae4067a732373416e0395f1e0f7aa765a01",
+      "internal/glance/oidc-auth.go": "e1e6e5ca8f698cb11c7045bed326f15fdd27ebc587bee9d3dc95319e9cd56205",
+      "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
+    },
+    "flow": ""
+  },
+  {
+    "alert": 5,
+    "language": "go",
+    "rule": "go/cookie-secure-not-set",
+    "path": "internal/glance/oidc-auth.go",
+    "fingerprint": "be4856e1b65cbedf:1",
+    "rationale": "OIDC flow cleanup uses the same effective HTTPS, cookie path and cookie identity as flow setup.",
+    "sources": {
+      "internal/glance/glance.go": "84e257077eeafa61540ad51fd4bbbae4067a732373416e0395f1e0f7aa765a01",
+      "internal/glance/oidc-auth.go": "e1e6e5ca8f698cb11c7045bed326f15fdd27ebc587bee9d3dc95319e9cd56205",
+      "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
+    },
+    "flow": ""
+  },
+  {
+    "alert": 6,
+    "language": "go",
+    "rule": "go/cookie-secure-not-set",
+    "path": "internal/glance/theme.go",
+    "fingerprint": "145dae13eca25405:1",
+    "rationale": "The theme cookie stores a presentation preference and supports plain HTTP deployments.",
+    "sources": {
+      "internal/glance/theme.go": "0d64b5235d9c85c8317f5e12018cd4c54c40a5a415ad5bea4742ac67fff2e959"
+    },
+    "flow": ""
+  },
+  {
+    "alert": 7,
+    "language": "go",
+    "rule": "go/disabled-certificate-check",
+    "path": "internal/glance/widget-utils.go",
+    "fingerprint": "cc41bcab756f9a71:1",
+    "rationale": "The insecure HTTP transport is selected only under the explicit allow-insecure setting. The default transport verifies certificates.",
+    "sources": {
+      "internal/glance/http-request-policy.go": "09817195355504849a4f1fdfd871c19d6218788c54b8a4fa954338547f2ae291",
+      "internal/glance/monitor-resource.go": "b523e17d3d2f40e4e42e7015bc97af077e247eed6a14e0530ad11b8141a22296",
+      "internal/glance/widget-monitor.go": "65788b62bd23ecd8aceaac6c2c6e09027c4e072548ae80970d58caca418def75",
+      "internal/glance/widget-utils.go": "3e6b603c9f0dd680bf176afbd9dfd6455117f7687555964d06cdc800dd2dea68",
+      "internal/glance/config-fields.go": "4bf5c8592daa113771d091dd2b00d876d66fc5378791e927743b229b9993a8fb"
+    },
+    "flow": ""
+  },
+  {
+    "alert": 8,
+    "language": "go",
+    "rule": "go/weak-sensitive-data-hashing",
+    "path": "internal/glance/media-server.go",
+    "fingerprint": "31c7d831b7c5fa5c:1",
+    "rationale": "The Subsonic protocol requires an MD5 token built with a freshly generated cryptographic salt.",
+    "sources": {
+      "internal/glance/media-server.go": "033af3162957987341be5780bbd5e1d67bd75335d69896285780c46421e1a0b8"
+    },
+    "flow": "90a5c57084af8c441ab91e35a407e60fc3dfb67c5e80b9786e619031b4089d03"
+  },
+  {
+    "alert": 9,
+    "language": "javascript-typescript",
+    "rule": "js/xss-through-dom",
+    "path": "internal/glance/static/js/decorations.js",
+    "fingerprint": "476cad14e71262b5:1",
+    "rationale": "Server-validated artwork references are read from serialized JSON and assigned to an explicitly created image src property.",
+    "sources": {
+      "internal/glance/config-fields.go": "4bf5c8592daa113771d091dd2b00d876d66fc5378791e927743b229b9993a8fb",
+      "internal/glance/decorations.go": "9e5ac38d8a4ef26d3abe113872e644eada09c8ae9172e2b6b8d8195a620efd8b",
+      "internal/glance/glance.go": "84e257077eeafa61540ad51fd4bbbae4067a732373416e0395f1e0f7aa765a01",
+      "internal/glance/resource-proxy.go": "e741a5c9815713679bea03b122b634ee52201851f77fd352ee6a45b7b9b25473",
+      "internal/glance/static/js/decorations.js": "6ac78c5c3ad1f53edc50039db385398afc66591613d1bc0bdb45d5fcff1e371c",
+      "internal/glance/templates/page.html": "955364618aed1900a8d9e43f847904e60c3c173f7fdb0d1d48a6c8d705b57b17",
+      "internal/glance/theme.go": "0d64b5235d9c85c8317f5e12018cd4c54c40a5a415ad5bea4742ac67fff2e959"
+    },
+    "flow": "a8e4028171f45305464ed0e03ee679bf87f8afca5c84f35f0a3fbf3f70d97792"
+  }
+]

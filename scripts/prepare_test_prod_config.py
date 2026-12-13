@@ -30,11 +30,13 @@ def prepare(
     https: bool,
     proxied: bool,
     resource_proxy_origins: list[str],
+    allow_replacements: bool = False,
 ) -> None:
     if source.resolve() == destination.resolve():
         raise ValueError("source and destination must be different files")
     # Preserve byte layout and send private YAML on stdin, outside argv and logs.
     request = {
+        "AllowReplacements": allow_replacements,
         "Source": source.read_bytes().decode("utf-8"),
         "Overlay": overlay.read_bytes().decode("utf-8") if overlay is not None else "",
         "HTTPS": https,
@@ -65,6 +67,11 @@ def main() -> int:
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--overlay", type=Path)
+    parser.add_argument(
+        "--allow-replacements",
+        action="store_true",
+        help="Internal flag for the Makefile's isolated editor preparation.",
+    )
     parser.add_argument("--frontend-diagnostics", default="true")
     parser.add_argument("--https", default="false")
     parser.add_argument("--proxied", default="false")
@@ -84,6 +91,7 @@ def main() -> int:
             https=parse_bool(args.https),
             proxied=parse_bool(args.proxied),
             resource_proxy_origins=args.resource_proxy_origins.split(),
+            allow_replacements=args.allow_replacements,
         )
     except (OSError, ValueError) as error:
         print(f"test-prod config preparation failed: {error}", file=sys.stderr)

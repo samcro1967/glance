@@ -47,7 +47,7 @@ The producer reports container, image, volume, network, stack, Docker disk-usage
 
 Container state determines the overall widget state. An unhealthy container produces `error`. Stopped containers produce `warning` when no containers are unhealthy. When containers are present and all are running and healthy, the widget is `ok`. An endpoint with no containers produces a warning.
 
-Stopped containers are highlighted as warning metrics and unhealthy containers as errors. The expandable Container Details section contains only containers that are stopped or unhealthy.
+The metrics show counts of stopped and unhealthy containers. The expandable Container Details section contains only containers that are stopped or unhealthy.
 
 `PORTAINER_ENDPOINT_ID` can be used to select an endpoint explicitly. When it is omitted, the first endpoint returned by Portainer is used.
 

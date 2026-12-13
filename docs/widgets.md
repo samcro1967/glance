@@ -24,6 +24,7 @@ Some widgets also support [expanded widget views](expanded-views.md), which expo
 | `title-url` | string | no | widget-defined |
 | `hide-header` | boolean | no | `false` |
 | `cache` | duration | no | widget-defined |
+| `cache-cron` | string | no | — |
 | `css-class` | string | no | — |
 
 ### `type`
@@ -43,7 +44,7 @@ The icon is shown only when the widget has a non-empty title. If `title-url` is 
 The URL to go to when clicking on the widget's title. If left blank it will be defined by the widget (if available).
 
 ### `hide-header`
-When set to `true`, the header (title) of the widget will be hidden. You cannot hide the header of the group widget.
+When set to `true`, the widget's own header is hidden. For a titled standalone [Group](widgets/group.md), this hides its heading and leaves the child tabs visible.
 
 > [!NOTE]
 >
@@ -61,7 +62,13 @@ cache: 1d  # 1 day
 
 > [!NOTE]
 >
-> Caching depends on the widget. Calendar without sources is static; Calendar with iCalendar sources supports a configurable duration (30 minutes by default). Weather and Environment normally update on the hour. Supported refreshable widgets can use `cache-cron` instead of a duration. Monitor and Markets shared resources respect a shorter configured widget cache interval; cron-triggered checks request fresh data while equivalent in-flight requests can still be shared.
+> Caching depends on the widget. Calendar with iCalendar sources supports a configurable duration of 30 minutes by default. Calendar without sources is static. Weather, Environment, and Calendar Legacy use an hourly boundary schedule for duration configurations. Use `cache-cron` to change their widget schedule. Monitor and Markets shared resources respect a shorter configured widget cache interval. Cron-triggered checks request fresh data while equivalent in-flight requests can still be shared.
+
+### `cache-cron`
+
+Schedules supported widget refreshes at wall-clock times. Use a five-field cron expression or a descriptor such as `@hourly`. At a given configuration level, choose either `cache` or `cache-cron`. See [widget defaults](configuration.md#widget-defaults) for syntax and precedence.
+
+Static content, including inline Markdown, HTML, and Calendar without sources, remains static with a configured or inherited `cache-cron`.
 
 ### `css-class`
 Set custom CSS classes for the specific widget instance.
@@ -161,7 +168,7 @@ Set custom CSS classes for the specific widget instance.
 
 | Widget | Purpose |
 | --- | --- |
-| [Todo](widgets/todo.md) | Maintain a browser-local to-do list. |
+| [Todo](widgets/todo.md) | Maintain a to-do list in the browser or in authenticated personal state. |
 | [Unit Converter](widgets/unit-converter.md) | Convert between common units. |
 | [Calculator](widgets/calculator.md) | Perform calculations directly in Glance. |
 | [Minesweeper](widgets/minesweeper.md) | Play classic Minesweeper directly in Glance. |

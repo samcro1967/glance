@@ -1,12 +1,60 @@
 package glance
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestGuestAuthorizationNormalizedSlugs(t *testing.T) {
+	secret, err := makeAuthSecretKey(AUTH_SECRET_KEY_LENGTH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newDashboardTestApplication(t, fmt.Sprintf(`
+auth:
+  secret-key: %s
+  guest:
+    enabled: true
+    dashboards:
+      "Media / News": [rss-feeds]
+pages:
+  - name: Home
+    columns: [{size: full}]
+  - name: "RSS / Feeds"
+    columns: [{size: full}]
+  - name: "Week #2"
+    columns: [{size: full}]
+dashboards:
+  Default: [home]
+  "Media / News": [rss-feeds, week-2]
+`, secret))
+	policy := newAuthorizationPolicy(app.Config.Auth.Groups, app.Config.Auth.Access, app.dashboards)
+	policy.grantGuest(app.Config.Auth.Guest, app.dashboards)
+	dashboard := app.slugToDashboard["media-news"]
+	if dashboard == nil {
+		t.Fatal("normalized dashboard missing")
+	}
+	for _, tt := range []struct {
+		slug    string
+		allowed bool
+	}{
+		{"rss-feeds", true},
+		{"week-2", false},
+		{"home", false},
+	} {
+		page := app.slugToPage[tt.slug]
+		if page == nil {
+			t.Fatalf("page %q missing", tt.slug)
+		}
+		if got := policy.canAccessPage(guestSessionIdentity, page); got != tt.allowed {
+			t.Errorf("guest access to %q = %v, want %v", tt.slug, got, tt.allowed)
+		}
+	}
+}
 
 func TestGuestAuthorizationGrantsAndIsolation(t *testing.T) {
 	dashboards, byName, pages := newAuthorizationPolicyTestTopology()

@@ -1605,7 +1605,9 @@ export function createInspectorEditor({ endpoint, find, render, reload, focusSel
         const changes = [...draft.values()];
         const shared = changes.some(({ field }) => field.sharedDashboards > 1 || field.affectedDashboards?.length || field.accessRuleMigration);
         const operations = changes.map(({ field, value, reset }) => reset ? { handle: field.handle, reset } : { handle: field.handle, value });
-        pending = crypto.randomUUID();
+        // getRandomValues is available on explicitly approved HTTP origins.
+        pending = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, '0')).join('');
         review.close();
         busy = true;
         message = 'Applying changes…';

@@ -81,11 +81,13 @@ The top-level `state` controls the widget status presentation:
 
 Items in `details` and `expandable_items` may also provide a `state`. `ok` values use positive text, `error` values use negative text, and omitted or other states use the normal text presentation.
 
-Metrics contain only `value` and `label`; their values are intentionally presented consistently regardless of the overall widget state.
+The template renders metric `value` and `label` consistently regardless of the overall widget state. Producers may include a metric `state` for other consumers, and the shared template leaves the metric styling uniform.
 
 ## Integrations
 
 Service-specific integrations should remain small. Their job is to retrieve the necessary source data, map it to this JSON contract, and make the resulting JSON available to Glance. Scheduling, alert delivery, extensive retry infrastructure, and other environment-specific operational concerns should remain outside the example unless they are necessary to demonstrate the integration.
+
+The Argus, Drone, Gotify, Healthchecks, Internet Speed, Portainer, Radarr, SABnzbd, Sonarr, Tdarr, and Uptime Kuma producers accept `REQUEST_TIMEOUT` in seconds. The default is `15` per request. This setting applies to the external producer. Glance uses its own [Custom API timeout](../../../request-timeouts.md) when fetching the generated JSON.
 
 Available integrations:
 

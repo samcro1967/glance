@@ -232,6 +232,7 @@ func (widget *searchWidget) Render() template.HTML {
 }
 
 func (widget *searchWidget) setDefaultNewTab(value bool) {
+	widget.widgetBase.setDefaultNewTab(value)
 	if widget.widgetBase.configuredFields["new-tab"] {
 		return
 	}

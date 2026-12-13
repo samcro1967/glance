@@ -2,11 +2,8 @@ package glance
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"net/http"
-	"sort"
-	"strings"
 	"sync"
 )
 
@@ -38,44 +35,7 @@ var rssResourceRequests = struct {
 }
 
 func rssResourceRequestKey(request *http.Request, options rssResourceRequestOptions) [32]byte {
-	var builder strings.Builder
-
-	if editorProviderNetworkFor(request.Context()) != nil {
-		builder.WriteByte(0)
-	}
-	builder.WriteString(request.Method)
-	builder.WriteByte(0)
-	builder.WriteString(request.URL.String())
-	builder.WriteByte(0)
-	builder.WriteString(fmt.Sprintf("%d", resolveHTTPRequestTimeout(options.Timeout)))
-	builder.WriteByte(0)
-	builder.WriteString(fmt.Sprintf("%t", options.AllowInsecure))
-	builder.WriteByte(0)
-	builder.WriteString(options.BrowserEndpoint)
-	builder.WriteByte(0)
-	builder.WriteString(options.BrowserIdentity)
-	builder.WriteByte(0)
-
-	keys := make([]string, 0, len(request.Header))
-	for key := range request.Header {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
-	for _, key := range keys {
-		builder.WriteString(key)
-		builder.WriteByte(0)
-
-		values := append([]string(nil), request.Header.Values(key)...)
-		sort.Strings(values)
-
-		for _, value := range values {
-			builder.WriteString(value)
-			builder.WriteByte(0)
-		}
-	}
-
-	return sha256.Sum256([]byte(builder.String()))
+	return httpResourceRequestKey(request, options.Timeout, options.AllowInsecure, options.BrowserEndpoint, options.BrowserIdentity)
 }
 
 func fetchRSSResource(ctx context.Context, request *http.Request, options rssResourceRequestOptions) (rssResourceResponse, error) {

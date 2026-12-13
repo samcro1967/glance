@@ -297,3 +297,43 @@ func TestConfigFilesWatcherRecoversWhenMissingIncludeAppears(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigFilesWatcherRecoversRecreatedMainFile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "glance.yml")
+	writeConfigTestFile(t, root, "test: initial\n")
+	parsed, err := parseYAMLIncludesWithSources(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := make(chan string, 4)
+	failures := make(chan error, 4)
+	stop, err := configFilesWatcherWithSources(root, parsed, func(current *parsedYAMLConfig) {
+		received <- string(current.Contents)
+	}, func(err error) {
+		failures <- err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop() })
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-failures:
+	case <-received:
+		t.Fatal("watcher published configuration after the main file was deleted")
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher did not report the deleted file")
+	}
+	const replacement = "test: recreated\n"
+	writeConfigTestFile(t, root, replacement)
+	select {
+	case actual := <-received:
+		if actual != replacement {
+			t.Fatalf("recreated source = %q, want %q", actual, replacement)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher did not observe the recreated file")
+	}
+}

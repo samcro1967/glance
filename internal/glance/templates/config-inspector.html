@@ -26,7 +26,7 @@
         </header>
         <p role="status" tabindex="-1" data-inspector-status>Loading configuration snapshot…</p>
         {{ if .EditorRequiresSecureRequest }}
-        <p role="status">Editing requires the configured HTTPS origin and, when proxied, an explicitly trusted proxy.</p>
+        <p role="status">Editing requires an approved editor origin and, when proxied, an explicitly trusted proxy. HTTP requires explicit opt-in.</p>
         {{ end }}
         <noscript>The configuration inspector requires JavaScript.</noscript>
         <div data-inspector-content hidden>

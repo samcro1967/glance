@@ -306,6 +306,65 @@ func TestICSEventsHTTPConditionalCache(t *testing.T) {
 	}
 }
 
+func TestICSConditionalCacheKeepsRequestRepresentationsSeparate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _, _ := r.BasicAuth()
+		view := r.Header.Get("X-Calendar-View")
+		w.Header().Set("Vary", "Authorization, X-Calendar-View")
+		w.Header().Set("ETag", `"version-one"`)
+		if r.Header.Get("If-None-Match") == `"version-one"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "%s:%s", user, view)
+	}))
+	defer server.Close()
+
+	for _, kind := range []string{"ics-events", "calendar"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg, err := newConfigFromYAML([]byte(fmt.Sprintf(`pages:
+  - name: Shared source audit
+    columns:
+      - size: full
+        widgets:
+          - type: %s
+            sources:
+              - url: %s
+                basic-auth: {username: alpha, password: synthetic}
+                headers: {X-Calendar-View: one}
+              - url: %s
+                basic-auth: {username: beta, password: synthetic}
+                headers: {X-Calendar-View: one}
+              - url: %s
+                basic-auth: {username: alpha, password: synthetic}
+                headers: {X-Calendar-View: two}
+`, kind, server.URL, server.URL, server.URL)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if issues := configValidationIssues(cfg); len(issues) != 0 {
+				t.Fatal(issues)
+			}
+			var sources []icsEventSource
+			var cache *icsSourceCache
+			switch widget := cfg.Pages[0].Columns[0].Widgets[0].(type) {
+			case *icsEventsWidget:
+				sources, cache = widget.Sources, widget.cachedSources
+			case *calendarWidget:
+				sources, cache = widget.Sources, widget.cachedSources
+			}
+			for refresh := 0; refresh < 2; refresh++ {
+				for i, want := range []string{"alpha:one", "beta:one", "alpha:two"} {
+					body, err := fetchICSSource(context.Background(), sources[i], cache, nil)
+					if err != nil || string(body) != want {
+						t.Errorf("refresh %d source %d: got %q, err %v, want %q", refresh, i, body, err, want)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestICSEventsPartialSourceFailure(t *testing.T) {
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("BEGIN:VCALENDAR\r\n" +

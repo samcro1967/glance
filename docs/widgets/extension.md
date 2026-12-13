@@ -2,7 +2,10 @@
 
 [Widgets](../widgets.md) · [Configuration](../configuration.md) · [Glance README](../../README.md)
 
-Display content supplied by an external Glance extension endpoint. The widget supports request parameters, headers, authentication, TLS controls, and extension-provided presentation metadata.
+Display content from an endpoint that already speaks the Glance Extension
+format. Use `presentation-v1` for a service that returns structured data and
+let Glance render it. For a general-purpose JSON API without an Extension
+response, use [Custom API](custom-api.md).
 
 
 ![Extension widget rendered by the deterministic local fixture](../images/widgets/extension.png)
@@ -14,16 +17,27 @@ Display content supplied by an external Glance extension endpoint. The widget su
 ## Quick start
 
 
-Display a widget provided by an external source (third party). For extension development, see the [Extensions guide](../extensions.md).
+Set the URL of an Extension you operate or trust. This example uses the
+structured format for a build-status endpoint.
 
 ```yaml
 - type: extension
-  url: https://domain.com/widget/display-a-message
-  allow-potentially-dangerous-html: true
+  title: Build status
+  url: https://ci.example.com/glance/build-status
+  fallback-content-type: presentation-v1
   parameters:
-    message: Hello, world!
+    project: dashboard
 ```
 
+The endpoint can return this response and declare `Widget-Content-Type: presentation-v1`.
+
+```json
+{"blocks":[{"type":"status","text":"Build passing","variant":"positive"}]}
+```
+
+The fallback handles endpoints that omit the format header. Without a valid
+format header or fallback, Glance shows the response as text. See the
+[Extensions guide](../extensions.md) if you are building the endpoint.
 
 ## Configuration
 | Property | Type | Required | Default |
@@ -33,6 +47,7 @@ Display a widget provided by an external source (third party). For extension dev
 | `allow-potentially-dangerous-html` | boolean | no | `false` |
 | `timeout` | duration | no | inherited |
 | `allow-insecure` | boolean | no | `false` |
+| `follow-redirects` | boolean | no | `true` |
 | `headers` | map | no | — |
 | `basic-auth` | object | no | — |
 | `parameters` | map | no | — |
@@ -65,6 +80,10 @@ headers:
   x-api-key: ${SECRET_KEY}
 ```
 
+### `follow-redirects`
+
+Set to `false` to stop at the initial response. When omitted or set to `true`, Extension follows redirects subject to its request policy. With custom headers or Basic Authentication configured, redirects must stay on the original origin.
+
 ### `basic-auth`
 Optional HTTP Basic Authentication credentials for the extension request.
 
@@ -76,7 +95,10 @@ Whether to trust the extension endpoint to return raw HTML that is rendered dire
 > Enabling this grants the extension same-page HTML trust, not just formatting permission. Only enable it for endpoints you fully trust and control or have independently verified.
 
 ### `parameters`
-A list of keys and values that will be sent to the extension as query parameters. When present, these parameters replace any query string already included in `url`. Avoid putting secrets in query parameters because URLs may be recorded by upstream servers or proxies; prefer `headers` or `basic-auth` for credentials.
+A map of query parameter names to values. Use a list for a repeated parameter.
+When present, these parameters replace any query string already included in
+`url`. Supply credentials through `headers` or `basic-auth` so they do not
+appear in URLs recorded by upstream servers or proxies.
 
 
 ## HTTP request timeout

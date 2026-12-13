@@ -44,7 +44,7 @@ Serve the generated JSON over HTTP from a location reachable by Glance. Keep cre
 
 The producer reports the total number of Sonarr series, monitored series, series and episodes with missing content, downloaded episodes, queue size, queued data size, and Sonarr version.
 
-A successful Sonarr collection produces an overall `ok` state even when monitored series have missing episodes. Missing content is monitoring information rather than an application-health failure, so the Missing Series and Missing Episodes metrics and individual affected series are highlighted as warnings without degrading the overall widget state.
+A successful Sonarr collection produces an overall `ok` state even when monitored series have missing episodes. The Missing Series and Missing Episodes metrics show the counts, and the expandable section lists the affected series.
 
 The expandable Missing Series section lists up to 20 monitored series with missing episodes, ordered by missing episode count.
 

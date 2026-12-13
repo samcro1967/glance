@@ -70,6 +70,42 @@ footer-micro-widgets:
 	}
 }
 
+func TestStatusBarPreservesYAMLOrderRegardlessOfFooterPositions(t *testing.T) {
+	c, err := newConfigFromYAML([]byte(`
+pages:
+  - name: Home
+    head-widgets:
+      - type: status-bar
+        mode: wrap
+        widgets:
+          - type: bookmark
+            position: 3
+            title: First bookmark
+            url: https://example.invalid/first
+          - type: link
+            title: Second bookmark
+            url: https://example.invalid/second
+          - type: bookmark
+            position: 1
+            title: Third bookmark
+            url: https://example.invalid/third
+    columns:
+      - size: full
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issues := configValidationIssues(c); len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	statusBar := c.Pages[0].HeadWidgets[0].(*statusBarWidget)
+	markup := string(statusBar.Render())
+	first, second, third := strings.Index(markup, "First bookmark"), strings.Index(markup, "Second bookmark"), strings.Index(markup, "Third bookmark")
+	if first < 0 || first >= second || second >= third {
+		t.Fatalf("expected declared status bar item order, got offsets %d, %d, %d", first, second, third)
+	}
+}
+
 func TestFooterMicroWidgetsSamePositionAllowedOnOppositeSides(t *testing.T) {
 	c := decodeMicroWidgetTestConfig(t, `
 footer-micro-widgets:

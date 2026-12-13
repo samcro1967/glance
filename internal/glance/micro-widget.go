@@ -123,6 +123,8 @@ func (footer *footerMicroWidgets) UnmarshalYAML(unmarshal func(any) error) error
 	if err := unmarshal((*plain)(footer)); err != nil {
 		return err
 	}
+	footer.Left.sortByPosition()
+	footer.Right.sortByPosition()
 	if footer.MaxPerSide == 0 {
 		footer.MaxPerSide = defaultFooterMicroWidgetsPerSide
 	}
@@ -189,11 +191,14 @@ func (items *microWidgets) UnmarshalYAML(node *yaml.Node) error {
 		}
 		decoded = append(decoded, candidate)
 	}
-	sort.SliceStable(decoded, func(i, j int) bool {
-		return decoded[i].(microWidget).GetPosition() < decoded[j].(microWidget).GetPosition()
-	})
 	*items = decoded
 	return nil
+}
+
+func (items microWidgets) sortByPosition() {
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].(microWidget).GetPosition() < items[j].(microWidget).GetPosition()
+	})
 }
 
 func newInvalidMicroWidget(candidate widget, microType string, position int, line int, err error) *invalidConfiguredMicroWidget {

@@ -42,7 +42,7 @@ Serve the generated JSON over HTTP from a location reachable by Glance. Keep cre
 
 ## Reported data
 
-The producer reports the number of Drone repositories, active repositories, successful builds, failed builds, and pending builds.
+The producer reports the number of Drone repositories, active repositories with a returned latest build, and the counts of successful, failed, and pending builds.
 
 The latest build for each active repository determines its monitoring state. Failed builds produce an overall `error` state. Pending builds produce `warning` when there are no failures. When all active builds are successful, the widget is `ok`.
 

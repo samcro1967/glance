@@ -822,6 +822,75 @@ dashboards:
 	}
 }
 
+func TestDashboardNormalizedSlugCollision(t *testing.T) {
+	app := newDashboardTestApplication(t, `
+pages:
+  - name: "Media / News"
+    columns: [{size: full}]
+  - name: Home
+    columns: [{size: full}]
+dashboards:
+  Default: [media-news]
+  "Media # News": [home]
+`)
+	if _, exists := app.slugToDashboard["media-news"]; exists {
+		t.Fatal("colliding named dashboard was activated")
+	}
+	rec := httptest.NewRecorder()
+	app.router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/media-news", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("page route status = %d, want 200", rec.Code)
+	}
+}
+
+func TestDashboardRouterNormalizedSlugs(t *testing.T) {
+	app := newDashboardTestApplication(t, `
+pages:
+  - name: Home
+    columns: [{size: full}]
+  - name: "RSS / Feeds"
+    columns: [{size: full}]
+  - name: "Week #2"
+    columns: [{size: full}]
+  - name: "100% Uptime"
+    slug: uptime
+    columns: [{size: full}]
+dashboards:
+  Default: [home, rss-feeds, uptime]
+  "Media / News": [rss-feeds, week-2]
+`)
+
+	handler := app.router()
+
+	tests := []struct {
+		path   string
+		status int
+	}{
+		{"/", http.StatusOK},
+		{"/rss-feeds", http.StatusOK},
+		{"/uptime", http.StatusOK},
+		{"/media-news/", http.StatusOK},
+		{"/media-news/rss-feeds", http.StatusOK},
+		{"/media-news/week-2", http.StatusOK},
+		{"/api/pages/rss-feeds/content/", http.StatusOK},
+		{"/api/pages/week-2/content/", http.StatusOK},
+		{"/week-2", http.StatusNotFound},
+		{"/media-news/uptime", http.StatusNotFound},
+		{"/rss-/-feeds", http.StatusNotFound},
+		{"/100-uptime", http.StatusNotFound},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if rec.Code != tt.status {
+				t.Fatalf("GET %s status = %d, want %d", tt.path, rec.Code, tt.status)
+			}
+		})
+	}
+}
+
 func TestDashboardRouterWithAssetsPath(t *testing.T) {
 	assetsDir := t.TempDir()
 	assetPath := filepath.Join(assetsDir, "dashboard-test.txt")
@@ -1046,6 +1115,65 @@ func addDashboardAuthorizationSession(
 		Name:  AUTH_SESSION_COOKIE_NAME,
 		Value: token,
 	})
+}
+
+func TestDashboardAuthorizationNormalizedSlugs(t *testing.T) {
+	secret, err := makeAuthSecretKey(AUTH_SECRET_KEY_LENGTH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newDashboardTestApplication(t, fmt.Sprintf(`
+auth:
+  secret-key: %s
+  users:
+    mark:
+      password-hash: unused
+    kellie:
+      password-hash: unused
+  access:
+    dashboards:
+      Default:
+        users: [mark, kellie]
+      "Media / News":
+        users: [mark]
+        pages: [rss-feeds]
+pages:
+  - name: Home
+    columns: [{size: full}]
+  - name: "RSS / Feeds"
+    columns: [{size: full}]
+  - name: "Week #2"
+    columns: [{size: full}]
+dashboards:
+  Default: [home]
+  "Media / News": [rss-feeds, week-2]
+`, secret))
+
+	router := app.router()
+	for _, tt := range []struct {
+		user   string
+		path   string
+		status int
+	}{
+		{"mark", "/media-news/rss-feeds", http.StatusOK},
+		{"mark", "/media-news/week-2", http.StatusNotFound},
+		{"kellie", "/media-news/rss-feeds", http.StatusNotFound},
+		{"mark", "/api/pages/rss-feeds/content/", http.StatusOK},
+		{"mark", "/api/pages/week-2/content/", http.StatusNotFound},
+		{"kellie", "/api/pages/rss-feeds/content/", http.StatusNotFound},
+		{"mark", "/rss-feeds", http.StatusNotFound},
+		{"kellie", "/", http.StatusOK},
+	} {
+		t.Run(tt.user+tt.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			addDashboardAuthorizationSession(t, app, req, tt.user)
+			router.ServeHTTP(rec, req)
+			if rec.Code != tt.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.status)
+			}
+		})
+	}
 }
 
 func TestDashboardAuthorizationRoutes(t *testing.T) {
