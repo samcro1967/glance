@@ -510,25 +510,7 @@ func transformRSSFeedItems(request rssFeedRequest, feed *gofeed.Feed, fetchedAt 
 		}
 
 		if request.IncludeImages {
-			rssItem.ImageURL = feedItemImageURL(item, feed, request.URL)
-
-			// For some reason gofeed sometimes converts absolute URLs to relative ones, so we need to fix
-			// that here and provide the user with an option to override the prefix in case we get it wrong
-			if strings.HasPrefix(rssItem.ImageURL, "/") {
-				prefix := strings.TrimPrefix(feed.Link, "/")
-				if request.ThumbnailLinkPrefix != "" {
-					prefix = strings.TrimPrefix(request.ThumbnailLinkPrefix, "/")
-				} else if prefix == "" {
-					parsed, err := url.Parse(request.URL)
-					if err != nil {
-						prefix = request.URL
-					} else {
-						prefix = parsed.Scheme + "://" + parsed.Host
-					}
-				}
-
-				rssItem.ImageURL = strings.TrimRight(prefix, "/") + rssItem.ImageURL
-			}
+			rssItem.ImageURL = feedItemImageURL(item, feed, request.URL, request.ThumbnailLinkPrefix)
 		}
 
 		if item.PublishedParsed != nil {
@@ -557,7 +539,7 @@ func sanitizeFeedTitle(title string) string {
 	return sanitizeFeedDescription(title)
 }
 
-func feedItemImageURL(item *gofeed.Item, feed *gofeed.Feed, feedURL string) string {
+func feedItemImageURL(item *gofeed.Item, feed *gofeed.Feed, feedURL, thumbnailLinkPrefix string) string {
 	candidates := make([]string, 0, 4)
 
 	if item.Image != nil && item.Image.URL != "" {
@@ -577,6 +559,14 @@ func feedItemImageURL(item *gofeed.Item, feed *gofeed.Feed, feedURL string) stri
 	}
 
 	for _, candidate := range candidates {
+		candidate = strings.TrimSpace(candidate)
+		if thumbnailLinkPrefix != "" && strings.HasPrefix(candidate, "/") && !strings.HasPrefix(candidate, "//") {
+			if resolved := resolveRSSURL(strings.TrimRight(thumbnailLinkPrefix, "/") + candidate); resolved != "" {
+				return resolved
+			}
+			continue
+		}
+
 		if resolved := resolveRSSURL(candidate, feed.Link, feedURL); resolved != "" {
 			return resolved
 		}

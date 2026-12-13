@@ -138,7 +138,7 @@ func TestPriorityRSSConditionalCacheAppliesFeedOptionsAfter304(t *testing.T) {
 		w.Header().Set("ETag", `"v1"`)
 		_, _ = w.Write([]byte(`<?xml version="1.0"?>
 <rss version="2.0"><channel><title>Original</title><link>https://example.com</link>
-<item><title>First</title><link>/first</link><description>First description</description><category>News</category></item>
+<item><title>First</title><link>/first</link><description>First description</description><category>News</category><enclosure url="/first.jpg" type="image/jpeg" length="123"/></item>
 <item><title>Second</title><link>/second</link><description>Second description</description><category>Sports</category></item>
 </channel></rss>`))
 	}))
@@ -151,6 +151,7 @@ func TestPriorityRSSConditionalCacheAppliesFeedOptionsAfter304(t *testing.T) {
 
 	first, err := widget.fetchItemsFromFeedTask(t.Context(), rssFeedRequest{
 		URL: server.URL, Title: "Limited", Limit: 1,
+		IncludeImages: true, ThumbnailLinkPrefix: "https://first.example.com",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +163,7 @@ func TestPriorityRSSConditionalCacheAppliesFeedOptionsAfter304(t *testing.T) {
 	second, err := widget.fetchItemsFromFeedTask(t.Context(), rssFeedRequest{
 		URL: server.URL, Title: "Detailed", IsDetailed: true,
 		ItemLinkPrefix: "https://proxy.example/?url=",
+		IncludeImages:  true, ThumbnailLinkPrefix: "https://second.example.com",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -185,6 +187,13 @@ func TestPriorityRSSConditionalCacheAppliesFeedOptionsAfter304(t *testing.T) {
 	if len(second[0].Categories) != 1 || second[0].Categories[0] != "News" {
 		t.Fatalf("categories = %#v", second[0].Categories)
 	}
+	if got := first[0].ImageURL; got != "https://first.example.com/first.jpg" {
+		t.Fatalf("first image = %q", got)
+	}
+	if got := second[0].ImageURL; got != "https://second.example.com/first.jpg" {
+		t.Fatalf("cached image = %q", got)
+	}
+
 }
 
 func TestPriorityRSSConditionalCacheSeparatesAuthorization(t *testing.T) {
@@ -577,6 +586,93 @@ func TestPriorityRSSFindImageInHTML(t *testing.T) {
 	}
 }
 
+func TestPriorityRSSThumbnailLinkPrefix(t *testing.T) {
+	tests := []struct {
+		name   string
+		image  string
+		prefix string
+		want   string
+	}{
+		{"root-relative", "/images/article.jpg", "https://cdn.example.com", "https://cdn.example.com/images/article.jpg"},
+		{"trailing-slash", "/images/article.jpg", "https://cdn.example.com/", "https://cdn.example.com/images/article.jpg"},
+		{"prefix-path", "/images/article.jpg", "https://cdn.example.com/assets", "https://cdn.example.com/assets/images/article.jpg"},
+		{"default", "/images/article.jpg", "", "https://example.com/images/article.jpg"},
+		{"path-relative", "images/article.jpg", "https://cdn.example.com", "https://example.com/posts/images/article.jpg"},
+		{"absolute", "https://other.example.com/article.jpg", "https://cdn.example.com", "https://other.example.com/article.jpg"},
+		{"network-relative", "//other.example.com/article.jpg", "https://cdn.example.com", "https://other.example.com/article.jpg"},
+		{"unsafe-prefix", "/images/article.jpg", "javascript:alert(1)", ""},
+		{"malformed-prefix", "/images/article.jpg", "https://[", ""},
+		{"relative-prefix", "/images/article.jpg", "/assets", ""},
+		{"invalid-candidate", "javascript:alert(1)", "https://cdn.example.com", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			feed := &gofeed.Feed{
+				Link: "https://example.com/posts/",
+				Items: []*gofeed.Item{
+					{
+						Title: "Article",
+						Image: &gofeed.Image{URL: tt.image},
+					},
+				},
+			}
+
+			items := transformRSSFeedItems(rssFeedRequest{
+				URL:                 "https://example.com/feed.xml",
+				IncludeImages:       true,
+				ThumbnailLinkPrefix: tt.prefix,
+			}, feed, time.Now())
+
+			if len(items) != 1 {
+				t.Fatalf("items = %d, want 1", len(items))
+			}
+			if got := items[0].ImageURL; got != tt.want {
+				t.Fatalf("ImageURL = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPriorityRSSThumbnailPrefixSources(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		feedImage string
+		prefix    string
+		want      string
+	}{
+		{"item-image", `<enclosure url="/item.jpg" type="image/jpeg" length="123"/>`, "", "https://cdn.example.com", "https://cdn.example.com/item.jpg"},
+		{"media-thumbnail", `<media:thumbnail url="/media.jpg"/>`, "", "https://cdn.example.com", "https://cdn.example.com/media.jpg"},
+		{"html-content", `<content:encoded><![CDATA[<img src="/content.jpg">]]></content:encoded>`, "", "https://cdn.example.com", "https://cdn.example.com/content.jpg"},
+		{"feed-image", "", `<image><url>/feed.jpg</url><title>Feed</title><link>https://example.com</link></image>`, "https://cdn.example.com", "https://cdn.example.com/feed.jpg"},
+		{"invalid-prefix-fallback", `<media:thumbnail url="/media.jpg"/><content:encoded><![CDATA[<img src="https://other.example.com/content.jpg">]]></content:encoded>`, "", "javascript:alert(1)", "https://other.example.com/content.jpg"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Feed</title><link>https://example.com</link>` + tt.feedImage + `<item><title>Article</title>` + tt.body + `</item></channel></rss>`
+			feed, err := gofeed.NewParser().ParseString(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			items := transformRSSFeedItems(rssFeedRequest{
+				URL:                 "https://example.com/feed.xml",
+				IncludeImages:       true,
+				ThumbnailLinkPrefix: tt.prefix,
+			}, feed, time.Now())
+
+			if len(items) != 1 {
+				t.Fatalf("items = %d, want 1", len(items))
+			}
+			if got := items[0].ImageURL; got != tt.want {
+				t.Fatalf("ImageURL = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPriorityRSSFeedItemImageURL(t *testing.T) {
 	item := &gofeed.Item{
 		Content: `<p>Body</p><img src="/content.jpg">`,
@@ -591,6 +687,7 @@ func TestPriorityRSSFeedItemImageURL(t *testing.T) {
 		item,
 		feed,
 		"https://fallback.example.com/feed.xml",
+		"",
 	)
 	if got != "https://example.com/content.jpg" {
 		t.Fatalf(
@@ -615,6 +712,7 @@ func TestPriorityRSSFeedItemImageURLPrecedence(t *testing.T) {
 		item,
 		feed,
 		"https://fallback.example.com/feed.xml",
+		"",
 	)
 	if got != "https://example.com/item.jpg" {
 		t.Fatalf(

@@ -81,6 +81,12 @@ For Calendar, ICS Events, RSS, Monitor, and Server Stats, configure individual s
 
 Custom API primary and subrequest timeouts are independent. Global/type defaults apply to each request lacking its own explicit value. A primary request override does not replace the type default for sibling subrequests. Explicit subrequest `0s` selects the centralized 5s baseline.
 
+## Footer and Status Bar micro-widgets
+
+The provider-backed micro-widgets in both containers reuse the request implementation and timeout defaults of their ordinary widget type. This covers Astronomy, Custom API, DNS Stats, Docker, Environment, Markets, Monitor, Now Playing, Releases, Repository, RSS, Server Stats, and Weather. The Docker micro-widget reads type defaults from `widget-defaults.types.docker-containers`.
+
+Set `timeout` on the micro-widget's request, or on the appropriate entry in `sites`, `feeds`, or `servers` for Monitor, RSS, and Server Stats. The compact Custom API form supports its primary request only. A local Server Stats source performs no HTTP request.
+
 ## Exceptions and compatibility
 
 - **Dilbert:** the built-in archive-request default remains 15s. Global, type, or instance settings can override it. An explicit instance `0s` selects the central 5s baseline. Archive retries remain separate requests.

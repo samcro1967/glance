@@ -7,7 +7,7 @@ MODE="${1:-qa}"
 shift || true
 
 case "$MODE" in
-    config-editor|config-editor-gallery|config-editor-registry|config-editor-ux|config-editor-refinement|config-editor-final)
+    config-editor|config-editor-origins|config-editor-gallery|config-editor-registry|config-editor-ux|config-editor-refinement|config-editor-final)
         RUNNER="testdata/visual/config-editor-browser.js"
         RUNNER_ARGS=()
         ACTIVITY="Configuration editor browser check"
@@ -54,7 +54,7 @@ case "$MODE" in
         ;;
     *)
         echo "ERROR: unknown visual runner mode: $MODE" >&2
-        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-gallery, config-editor-registry, config-editor-ux, config-editor-refinement, config-editor-final, qa, docs, or all" >&2
+        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-origins, config-editor-gallery, config-editor-registry, config-editor-ux, config-editor-refinement, config-editor-final, qa, docs, or all" >&2
         exit 2
         ;;
 esac
@@ -120,7 +120,12 @@ elif [[ "$MODE" == config-editor* ]]; then
         export GLANCE_EDITOR_PROVIDER_FIXTURE_MEDIA=visual-fixture-media-token
         export GLANCE_EDITOR_PROVIDER_FIXTURE_SEERR=visual-fixture-seerr-token
     fi
-    if [ "$MODE" = "config-editor-gallery" ]; then
+    if [ "$MODE" = "config-editor-origins" ]; then
+        sed -i -e 's/trusted-proxies: .*/trusted-proxies: [127.0.0.2]/' \
+            -e 's|      origin: .*|      allow-insecure: true\n      origins: [https://localhost:18443, http://editor-http.test:18080]|' \
+            "$fixture_dir/config/glance.yml"
+        RUNNER_ARGS+=(--origins)
+    elif [ "$MODE" = "config-editor-gallery" ]; then
         GLANCE_EDITOR_CREATION_AUDIT_PATH="$(realpath -- "$GLANCE_EDITOR_GALLERY")/creation.json" \
             GLANCE_EDITOR_REGISTRY_FIXTURE="$fixture_dir/config/gallery-registry.yml" \
             GLANCE_EDITOR_PROVIDER_FIXTURE_DIR="$fixture_dir" \

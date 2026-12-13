@@ -56,7 +56,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 | `show-forecast` | boolean | no | `true` |
 
 ### `location`
-The name of the city and country to fetch weather information for. Attempting to launch the application with an invalid location will result in an error. You can use the [geocoding API page](https://open-meteo.com/en/docs/geocoding-api) to search for your specific location. Glance will use the first result from the list if there are multiple.
+The city and country to fetch weather information for. Without a state or administrative area, Glance uses the first geocoding result. With an area, it uses the first result in that area. If geocoding finds no match, the widget reports a refresh error while the dashboard remains available. Use the [geocoding API page](https://open-meteo.com/en/docs/geocoding-api) to check place names.
 
 ### `units`
 Whether to show weather measurements using metric or imperial units. Possible values are `metric` and `imperial`.

@@ -33,6 +33,9 @@ const maxDepreciation = 0.9
 const maxDepreciationAfterHours = 24
 
 func (p forumPostList) calculateEngagement() {
+	if len(p) == 0 {
+		return
+	}
 	var totalComments int
 	var totalScore int
 
@@ -46,7 +49,14 @@ func (p forumPostList) calculateEngagement() {
 	averageScore := float64(totalScore) / numberOfPosts
 
 	for i := range p {
-		p[i].Engagement = (float64(p[i].CommentCount)/averageComments + float64(p[i].Score)/averageScore) / 2
+		var comments, score float64
+		if averageComments != 0 {
+			comments = float64(p[i].CommentCount) / averageComments
+		}
+		if averageScore != 0 {
+			score = float64(p[i].Score) / averageScore
+		}
+		p[i].Engagement = (comments + score) / 2
 
 		elapsed := time.Since(p[i].TimePosted)
 

@@ -23,13 +23,13 @@ Render trusted HTML directly inside a Glance page.
 
 | Property | Type | Required | Default |
 | --- | --- | --- | --- |
-| `source` | string | yes | — |
+| `source` | string | no | empty |
 
-All widgets also support the [shared widget properties](../widgets.md#shared-properties).
+The HTML widget renders the supplied fragment directly. It has no standard widget header or content wrapper. Use classes in the fragment itself when styling standalone HTML. A containing Group can use the title and icon from the [shared widget properties](../widgets.md#shared-properties) for the widget's tab.
 
 ### `source`
 
-HTML rendered directly by Glance. Use YAML block syntax (`|`) for multiline content.
+HTML rendered directly by Glance. Use YAML block syntax (`|`) for multiline content. An omitted or empty `source` renders an empty fragment.
 
 > [!WARNING]
 >

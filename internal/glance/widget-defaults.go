@@ -1,6 +1,9 @@
 package glance
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // widgetDefaultsConfig represents user-configured defaults. Pointer fields
 // preserve the distinction between an omitted value and an explicit zero,
@@ -267,10 +270,21 @@ func mergeStringMaps(base, override map[string]string) map[string]string {
 	}
 
 	merged := make(map[string]string, len(base)+len(override))
-	for key, value := range base {
-		merged[key] = value
-	}
+	overriddenNames := make(map[string]struct{}, len(override))
 	for key, value := range override {
+		merged[key] = value
+		overriddenNames[strings.ToLower(key)] = struct{}{}
+	}
+	for key, value := range base {
+		if _, exists := merged[key]; exists {
+			continue
+		}
+		name := strings.ToLower(key)
+		// Monitor validates conflicting case variants of a Host override before
+		// using the request, so retain both spellings for that check.
+		if _, exists := overriddenNames[name]; exists && name != "host" {
+			continue
+		}
 		merged[key] = value
 	}
 

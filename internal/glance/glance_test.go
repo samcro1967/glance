@@ -1,6 +1,7 @@
 package glance
 
 import (
+	"encoding/json"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,53 @@ func newGlanceTestApplication(t *testing.T, yaml string) *application {
 	}
 
 	return app
+}
+
+func TestWebAppManifestBrandingAndBaseURL(t *testing.T) {
+	for _, base := range []string{"", "/glance", "https://dashboard.example.test/glance"} {
+		t.Run("base="+base, func(t *testing.T) {
+			app := newGlanceTestApplication(t, `
+server:
+  base-url: "`+base+`"
+branding:
+  app-name: 'A "quoted" & branded \ dashboard'
+  app-background-color: '#214365'
+  app-icon-url: '/assets/icon.png?v=1&size=512'
+pages:
+  - name: Home
+    columns:
+      - size: full
+        widgets: []
+`)
+			response := httptest.NewRecorder()
+			app.router().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/manifest.json", nil))
+			var manifest struct {
+				Name            string `json:"name"`
+				BackgroundColor string `json:"background_color"`
+				ThemeColor      string `json:"theme_color"`
+				Scope           string `json:"scope"`
+				StartURL        string `json:"start_url"`
+				Icons           []struct {
+					Source string `json:"src"`
+				} `json:"icons"`
+			}
+			if response.Code != http.StatusOK {
+				t.Fatalf("manifest status = %d", response.Code)
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &manifest); err != nil {
+				t.Fatalf("invalid manifest JSON: %v\n%s", err, response.Body.String())
+			}
+			if manifest.Name != `A "quoted" & branded \ dashboard` || manifest.BackgroundColor != "#214365" || manifest.ThemeColor != "#214365" {
+				t.Errorf("manifest branding = %+v", manifest)
+			}
+			if manifest.Scope != base+"/" || manifest.StartURL != base+"/" {
+				t.Errorf("manifest scope = %q, start = %q, want %q", manifest.Scope, manifest.StartURL, base+"/")
+			}
+			if len(manifest.Icons) != 1 || manifest.Icons[0].Source != base+"/assets/icon.png?v=1&size=512" {
+				t.Errorf("manifest icons = %+v", manifest.Icons)
+			}
+		})
+	}
 }
 
 func TestNewApplicationResourceProxyPolicy(t *testing.T) {

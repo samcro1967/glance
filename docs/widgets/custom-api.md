@@ -2,11 +2,18 @@
 
 [Widgets](../widgets.md) · [Configuration](../configuration.md) · [Glance README](../../README.md)
 
-Fetch data from an HTTP API and render it with a Go template. Custom API supports configurable requests, query parameters, authentication, subrequests, reusable template options, native presentation components, and stale-data fallback.
+Use Custom API when a service exposes data that you want on your dashboard
+and no dedicated widget fits. Glance makes the HTTP request and uses a Go
+template to turn the result into a widget. Start with one request and a short
+template. Add an [expanded view](#expanded-template) for detail or use
+[native tables](#native-tables) and [charts](#native-charts) to present a
+collection or trend.
 
-> [!NOTE]
->
-> Custom API is intended for users comfortable with HTTP APIs, HTML, and Go templates. This page is the complete reference for configuring and authoring Custom API widgets.
+For a compact item in the footer or Status Bar, use the
+[compact response format](#status-bar-usage). It takes presentation directly
+from a fixed JSON response. Administrators who want editors to reuse a
+credentialed integration can use an
+[approved provider profile](../configuration.md#approved-provider-profiles).
 
 ## Quick start
 
@@ -31,12 +38,13 @@ Fetch data from an HTTP API and render it with a Go template. Custom API support
 | --- | --- | --- | --- |
 | `url` | string | no | — |
 | `headers` | map | no | — |
-| `method` | string | no | `GET` |
+| `method` | string | no | `GET` without a body, `POST` with a body |
 | `body-type` | string | no | `json` |
 | `body` | any | no | — |
 | `basic-auth` | object | no | — |
 | `frameless` | boolean | no | `false` |
 | `allow-insecure` | boolean | no | `false` |
+| `follow-redirects` | boolean | no | `true` |
 | `skip-json-validation` | boolean | no | `false` |
 | `template` | string | yes* | — |
 | `expanded-template` | string | no | — |
@@ -67,7 +75,10 @@ headers:
 
 ### `method`
 
-The HTTP method to use when making the request. Possible values are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `HEAD`.
+The HTTP method used for the request. Glance uses `GET` when the method and
+body are both omitted, or `POST` when a body is configured without a method.
+Common explicit values include `GET`, `POST`, `PUT`, `PATCH`, `DELETE`,
+`OPTIONS` and `HEAD`.
 
 ### `body-type`
 
@@ -112,6 +123,10 @@ When set to `true`, removes the border and padding around the widget.
 ### `allow-insecure`
 
 Whether to ignore invalid or self-signed certificates.
+
+### `follow-redirects`
+
+Set to `false` on the primary request or a named subrequest to stop at its initial HTTP response. When omitted or set to `true`, the HTTP client follows redirects. The existing response-status and JSON validation rules apply to the response that the widget receives.
 
 ### `skip-json-validation`
 
@@ -228,7 +243,8 @@ The available methods on `.Options` are `StringOr`, `IntOr`, `FloatOr`, `BoolOr`
 
 ### `parameters`
 
-A list of keys and values sent to the Custom API as query parameters.
+A map of query parameter names to values. Use a list for a parameter that
+should appear more than once.
 
 ```yaml
 parameters:
@@ -259,7 +275,15 @@ A map of additional requests executed concurrently and made available to the tem
     <p class="size-h4 color-paragraph margin-top-15">{{ (.Subrequest "another-one").JSON.String "text" }}</p>
 ```
 
-Subrequests support the same request properties as the primary request except for `subrequests` itself.
+Subrequests support primary request settings such as `headers`, `parameters`,
+`method`, `body`, `basic-auth`, TLS, redirects and timeout. They do not define
+templates, presentation or further subrequests.
+
+Set `headers` and `allow-insecure` on each named request that needs them.
+The global and type defaults for those two settings apply to the primary
+request. Subrequests can inherit timeout defaults and applicable type-level
+Basic Authentication. Primary-request overrides do not copy their credentials
+or settings to another request.
 
 You can assign a subrequest to a variable:
 
@@ -341,7 +365,7 @@ A chart configuration is referenced from the template with `data-glance-chart`:
 
 ## Status Bar usage
 
-When `custom-api` is a direct child of a [Status Bar](status-bar.md), it uses the Status Bar compact JSON contract instead of the normal template renderer.
+When `custom-api` is a direct child of a [Status Bar](status-bar.md) or a [footer micro-widget](../configuration.md#footer-micro-widgets), it requires a primary `url` and uses the compact JSON contract.
 
 In this mode, `template`, `expanded-template`, `subrequests`, `options`, `skip-json-validation`, `tables`, and `charts` are not supported. See the Status Bar documentation for the exact response envelope and item fields.
 
@@ -1083,7 +1107,7 @@ The following functions are available on the `Options` object:
 - `IntOr(key string, default int) int`: Returns the value of the key as an integer, or the default value if the key does not exist.
 - `FloatOr(key string, default float) float`: Returns the value of the key as a float, or the default value if the key does not exist.
 - `BoolOr(key string, default bool) bool`: Returns the value of the key as a boolean, or the default value if the key does not exist.
-- `JSON(key string) JSON`: Returns the value of the key as a stringified `JSON` object, or throws an error if the key does not exist.
+- `JSON(key string) string`: Returns the selected option encoded as JSON. A missing key or value that cannot be encoded fails the template.
 
 ### Glance helpers
 
@@ -1096,7 +1120,7 @@ The following helper functions provided by Glance are available:
 - `offsetNow(offset string) time.Time`: Returns the current time with an offset such as `3h`, `-1h`, or `2h30m10s`.
 - `duration(str string) time.Duration`: Parses a duration such as `1h`, `24h`, or `5h30m`.
 - `parseTime(layout string, s string) time.Time`: Parses a string into a time. The layout may use Go's date format or `unix`, `RFC3339`, `RFC3339Nano`, `DateTime`, or `DateOnly`.
-- `formatTime(layout string, s string) time.Time`: Formats a time using the same layout conventions as `parseTime`.
+- `formatTime(layout string, t time.Time) string`: Formats a time using the same layout conventions as `parseTime`.
 - `parseLocalTime(layout string, s string) time.Time`: Parses a time without a timezone using the local timezone rather than UTC.
 - `parseRelativeTime(layout string, s string) time.Time`: Shorthand for parsing a time for use with `toRelativeTime`.
 - `add(a, b float) float`: Adds two numbers.
@@ -1138,7 +1162,7 @@ The following helper functions provided by Glance are available:
 
 ### Sprout functions
 
-Custom API templates provide a curated set of functions from [Sprout](https://github.com/go-sprout/sprout), currently based on Sprout v1.1.1.
+Custom API templates provide a curated set of functions from [Sprout](https://github.com/go-sprout/sprout). The current dependency version is tracked in [go.mod](../../go.mod).
 
 Sprout functions use a `sprout` prefix so they do not replace or change existing Glance helpers. For example, Glance `add` remains `add`, while Sprout `add` is available as `sproutAdd`.
 

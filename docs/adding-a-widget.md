@@ -281,7 +281,7 @@ Use page or dashboard scope when a broader visual change intentionally requires 
 
 ## 9. Validate the source runtime before documentation capture
 
-After focused tests pass, exercise the current source through the maintained deterministic test runtime before generating documentation screenshots:
+After focused tests pass, exercise the current source through the maintained test runtime before generating documentation screenshots:
 
 ```text
 make test-instance-start
@@ -393,11 +393,19 @@ Create:
 docs/widgets/<widget-name>.md
 ```
 
-Follow existing widget documentation for structure and terminology. Document the supported services or data sources, required and optional configuration, defaults, examples, security-sensitive configuration, important provider differences, and behavior users need to understand.
+Follow the existing widget documentation for structure and terminology. Start
+with what the widget displays, who would use it, and a configuration readers
+can adapt. State what happens when optional settings are omitted. Put
+provider prerequisites, restricted settings, and compatibility details next
+to the relevant setup step or option. Use the shared references for common
+HTTP, refresh, security, and editor behavior.
 
 Add the widget to `docs/widgets.md`. Update `README.md` and `docs/fork.md` when the new capability changes the high-level supported feature set or fork-specific capability record.
 
 Reference the browser-managed screenshot through the normal documentation path rather than embedding an independently maintained image.
+
+Run `make docs-check` for the registry, property and example checks, then use
+`make visual-check` for the rendered-documentation asset contract.
 
 ## 13. Validate real changed behavior
 

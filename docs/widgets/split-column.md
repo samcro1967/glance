@@ -42,7 +42,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 | Property | Type | Required | Default |
 | --- | --- | --- | --- |
 | `max-columns` | integer | no | `2` |
-| `widgets` | array | yes | — |
+| `widgets` | array | no | empty |
 
 ### `max-columns`
 
@@ -50,7 +50,7 @@ Maximum number of columns used by the layout. The minimum effective value is `2`
 
 ### `widgets`
 
-Child widgets arranged across the available columns. Split Column can contain normal widgets as well as Group widgets.
+Child widgets arranged across the available columns. Split Column can contain normal widgets as well as Group widgets. A [Status Bar](status-bar.md) uses a page-level region.
 
 A Split Column cannot be placed inside a Group.
 
@@ -138,11 +138,6 @@ A masonry layout with up to five equal-width columns on a page configured with `
 <br>
 
 ```yaml
-define:
-  - &subreddit-settings
-    type: reddit
-    collapse-after: 5
-
 pages:
   - name: Home
     width: wide
@@ -152,8 +147,10 @@ pages:
           - type: split-column
             max-columns: 5
             widgets:
-              - subreddit: selfhosted
-                <<: *subreddit-settings
+              - &subreddit-settings
+                type: reddit
+                subreddit: selfhosted
+                collapse-after: 5
               - subreddit: homelab
                 <<: *subreddit-settings
               - subreddit: linux

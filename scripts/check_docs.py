@@ -17,67 +17,6 @@ EXAMPLE_INDEX = DOCS / "examples.md"
 CONFIGURATION = DOCS / "configuration.md"
 WIDGET_INDEX = DOCS / "widgets.md"
 
-EXPECTED_WIDGET_DOCS = {
-    "analog-clock.md",
-    "animal-of-the-day.md",
-    "nasa-apod.md",
-    "astronomy.md",
-    "astrology.md",
-    "horoscope.md",
-    "bookmarks.md",
-    "calculator.md",
-    "minesweeper.md",
-    "sudoku.md",
-    "2048.md",
-    "calendar-legacy.md",
-    "calendar.md",
-    "change-detection.md",
-    "clock.md",
-    "custom-api.md",
-    "dilbert.md",
-    "dns-stats.md",
-    "docker-containers.md",
-    "environment.md",
-    "extension.md",
-    "group.md",
-    "hacker-news.md",
-    "html.md",
-    "ics-events.md",
-    "iframe.md",
-    "lobsters.md",
-    "markdown.md",
-    "markets.md",
-    "monitor.md",
-    "prometheus.md",
-    "arr.md",
-    "seerr.md",
-    "latest-media.md",
-    "media-history.md",
-    "now-playing.md",
-    "torrenting.md",
-    "reddit.md",
-    "releases.md",
-    "repository.md",
-    "rss.md",
-    "search.md",
-    "server-stats.md",
-    "split-column.md",
-    "stack.md",
-    "status-bar.md",
-    "timer.md",
-    "trivia.md",
-    "stopwatch.md",
-    "todo.md",
-    "twitch-channels.md",
-    "twitch-top-games.md",
-    "unit-converter.md",
-    "videos.md",
-    "weather.md",
-    "word-of-the-day.md",
-    "quote-of-the-day.md",
-    "on-this-day.md",
-}
-
 LINK_RE = re.compile(r"!?(?:\[[^]]*\])\(([^)]+)\)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 TOP_NAV = "[Widgets](../widgets.md) · [Configuration](../configuration.md) · [Glance README](../../README.md)"
@@ -168,15 +107,10 @@ def fail(errors: list[str], message: str) -> None:
 def validate_widget_catalog(errors: list[str]) -> None:
     actual = {path.name for path in WIDGETS.glob("*.md")}
 
-    for name in sorted(EXPECTED_WIDGET_DOCS - actual):
-        fail(errors, f"missing widget document: docs/widgets/{name}")
-
-    for name in sorted(actual - EXPECTED_WIDGET_DOCS):
-        fail(errors, f"unexpected widget document: docs/widgets/{name}")
-
+    # The Go configuration-reference test reconciles these files with the registry.
     index_text = WIDGET_INDEX.read_text(encoding="utf-8")
 
-    for name in sorted(EXPECTED_WIDGET_DOCS):
+    for name in sorted(actual):
         if f"(widgets/{name})" not in index_text:
             fail(errors, f"widgets.md does not link to widgets/{name}")
 
@@ -295,7 +229,7 @@ def main() -> int:
         return 1
 
     print("Documentation validation passed.")
-    print(f"Widget documents: {len(EXPECTED_WIDGET_DOCS)}")
+    print(f"Widget documents: {len(list(WIDGETS.glob('*.md')))}")
     print("Widget navigation: complete")
     print("Shared-property references: complete")
     print("Local Markdown links and anchors: valid")

@@ -3,7 +3,6 @@ package glance
 import (
 	"context"
 	"fmt"
-	"gopkg.in/yaml.v3"
 	"net/http"
 	"os"
 	"sort"
@@ -13,6 +12,7 @@ import (
 
 	ics "github.com/arran4/golang-ical"
 	"github.com/teambition/rrule-go"
+	"gopkg.in/yaml.v3"
 )
 
 type icsRecurrenceOverride struct {
@@ -469,11 +469,11 @@ type cachedICSSource struct {
 
 type icsSourceCache struct {
 	mutex   sync.Mutex
-	sources map[string]*cachedICSSource
+	sources map[[32]byte]*cachedICSSource
 }
 
 func newICSSourceCache() *icsSourceCache {
-	return &icsSourceCache{sources: make(map[string]*cachedICSSource)}
+	return &icsSourceCache{sources: make(map[[32]byte]*cachedICSSource)}
 }
 
 func fetchICSSource(ctx context.Context, source icsEventSource, cache *icsSourceCache, providers *widgetProviders) ([]byte, error) {
@@ -502,17 +502,18 @@ func fetchICSSource(ctx context.Context, source icsEventSource, cache *icsSource
 		req.SetBasicAuth(source.BasicAuth.Username, source.BasicAuth.Password)
 	}
 
+	cacheKey := httpResourceRequestKey(req, source.Timeout, source.AllowInsecure)
 	cache.mutex.Lock()
-	cached, isCached := cache.sources[source.URL]
-	if isCached {
-		if cached.etag != "" {
+	cached := cache.sources[cacheKey]
+	cache.mutex.Unlock()
+	if cached != nil {
+		if cached.etag != "" && req.Header.Get("If-None-Match") == "" {
 			req.Header.Set("If-None-Match", cached.etag)
 		}
-		if cached.lastModified != "" {
+		if cached.lastModified != "" && req.Header.Get("If-Modified-Since") == "" {
 			req.Header.Set("If-Modified-Since", cached.lastModified)
 		}
 	}
-	cache.mutex.Unlock()
 
 	client := newHTTPClient(source.Timeout, source.AllowInsecure)
 
@@ -522,7 +523,7 @@ func fetchICSSource(ctx context.Context, source icsEventSource, cache *icsSource
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusNotModified && isCached {
+	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		return cached.body, nil
 	}
 
@@ -536,10 +537,14 @@ func fetchICSSource(ctx context.Context, source icsEventSource, cache *icsSource
 	}
 
 	cache.mutex.Lock()
-	cache.sources[source.URL] = &cachedICSSource{
-		etag:         resp.Header.Get("ETag"),
-		lastModified: resp.Header.Get("Last-Modified"),
-		body:         body,
+	if cache.sources[cacheKey] == cached {
+		etag := resp.Header.Get("ETag")
+		lastModified := resp.Header.Get("Last-Modified")
+		if etag == "" && lastModified == "" {
+			delete(cache.sources, cacheKey)
+		} else {
+			cache.sources[cacheKey] = &cachedICSSource{etag: etag, lastModified: lastModified, body: body}
+		}
 	}
 	cache.mutex.Unlock()
 

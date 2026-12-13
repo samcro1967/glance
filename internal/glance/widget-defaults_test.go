@@ -629,6 +629,61 @@ pages:
 	}
 }
 
+func TestHTTPHeaderDefaultsUseCaseInsensitivePrecedence(t *testing.T) {
+	config, err := newConfigFromYAML([]byte(`
+widget-defaults:
+  global:
+    headers: {X-Scope: global, X-Keep: global}
+  types:
+    custom-api:
+      headers: {x-scope: type}
+pages:
+  - name: Test
+    columns:
+      - size: full
+        widgets:
+          - type: custom-api
+            url: https://example.test
+            headers: {X-SCOPE: instance}
+            template: Test
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := config.Pages[0].Columns[0].Widgets[0].(*customAPIWidget).httpRequest
+	if values := request.Header.Values("X-Scope"); len(values) != 1 || values[0] != "instance" {
+		t.Errorf("wire header values = %v, want only the instance override", values)
+	}
+	if request.Header.Get("X-Keep") != "global" {
+		t.Error("an unrelated inherited header was lost")
+	}
+}
+
+func TestHTTPHeaderDefaultsPreserveMonitorHostConflictDetection(t *testing.T) {
+	config, err := newConfigFromYAML([]byte(`
+widget-defaults:
+  global:
+    headers: {Host: default.example.test}
+pages:
+  - name: Test
+    columns:
+      - size: full
+        widgets:
+          - type: monitor
+            sites:
+              - title: Service
+                url: https://example.test
+                headers: {host: site.example.test}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := config.Pages[0].Columns[0].Widgets[0].(*monitorWidget).Sites[0].Headers
+	if headers["Host"] != "default.example.test" || headers["host"] != "site.example.test" {
+		t.Fatalf("expected both case variants for Monitor's conflict check, got %v", headers)
+	}
+}
+
 func TestCustomAPIBasicAuthDefaults(t *testing.T) {
 	config, err := newConfigFromYAML([]byte(`
 widget-defaults:
@@ -1021,6 +1076,40 @@ pages:
 		widgetCapabilityScopeType,
 	) {
 		t.Fatal("weather does not support common type new-tab")
+	}
+}
+
+func TestWidgetSpecificNewTabDefaultsAlsoApplyToTitleLinks(t *testing.T) {
+	for _, scope := range []string{"global", "type"} {
+		for _, name := range []string{"bookmarks", "docker-containers", "monitor", "search"} {
+			t.Run(scope+"/"+name, func(t *testing.T) {
+				defaults := "  global:\n    new-tab: false\n"
+				if scope == "type" {
+					defaults = "  global:\n    new-tab: true\n  types:\n    " + name + ":\n      new-tab: false\n"
+				}
+				const titleLink = `href="https://example.invalid/title"`
+				input := "widget-defaults:\n" + defaults + `pages:
+  - name: New tab audit
+    columns:
+      - size: full
+        widgets:
+          - type: ` + name + `
+            title: Custom title
+            title-url: https://example.invalid/title
+`
+				cfg, err := newConfigFromYAML([]byte(input))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if issues := configValidationIssues(cfg); len(issues) != 0 {
+					t.Fatal(issues)
+				}
+				html := string(cfg.Pages[0].Columns[0].Widgets[0].Render())
+				if !strings.Contains(html, titleLink) || strings.Contains(html, titleLink+` target="_blank"`) {
+					t.Errorf("%s title did not follow the %s link policy: %s", name, scope, html)
+				}
+			})
+		}
 	}
 }
 

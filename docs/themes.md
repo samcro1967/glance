@@ -125,7 +125,8 @@ The values represent `hue saturation lightness`.
   Saturation   `0` to `100`
   Lightness    `0` to `100`
 
-Do not include commas, `hsl()`, or percent signs.
+Use the space-separated form for new configurations. Existing configurations
+can also use the three-component `hsl(213, 31%, 67%)` form.
 
 ## Core properties
 
@@ -288,9 +289,13 @@ theme:
   `overlay.opacity`                   Number from `0` through `1`
   -----------------------------------------------------------------------
 
+Use the hyphenated values in YAML for corner positions. For example,
+`bottom-right` aligns the background image to the lower-right corner.
+
 ### Background image security
 
 Native page background images must be local assets beneath `/assets/`.
+Glance adds the configured `server.base-url` when rendering the asset URL.
 
 ``` yaml
 background-image: /assets/backgrounds/home.jpg
@@ -436,6 +441,9 @@ theme:
   `active-color`       HSL
   `accent-color`       HSL
   `border-color`       HSL
+
+`groups.border-color` sets the selected tab border. Keyboard focus uses
+the control focus color.
 
 ## Controls
 
@@ -828,6 +836,10 @@ dedicated selectors.
 ## Validation
 
 Native theme values are validated when configuration is loaded.
+
+The contrast and text saturation multipliers accept finite numbers. Omission
+uses normal theme inheritance. An explicit `0` restores the built-in CSS
+multiplier of `1` at that scope. Overlay opacity uses `0` for transparency.
 
 Invalid HSL ranges, unsupported enum values, invalid opacity values,
 unsafe background-image paths, and other invalid native theme values are

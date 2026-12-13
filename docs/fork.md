@@ -14,6 +14,13 @@ The result is intentionally still Glance rather than a separate incompatible app
 
 **Fork module identity** — Uses `github.com/samcro1967/glance` as the Go module and build identity while retaining `github.com/glanceapp/glance` as the upstream project for attribution and ongoing upstream synchronization.
 
+To configure a dashboard, start with the [configuration guide](configuration.md)
+and [widget catalog](widgets.md). To grant someone access to review or edit
+YAML through the browser, start with the
+[configuration inspector](configuration.md#configuration-inspector).
+Maintainers can jump to [development and validation](#development-and-ci-validation)
+or [production safeguards](#production-deployment-safeguards).
+
 ## Versioning and releases
 
 `make release-notes-preview` retrieves the latest published fork release or the exact tag supplied with `RELEASE_NOTES_TAG`. Pass `RELEASE_NOTES_FILE` instead to preview a local Markdown draft without a GitHub request. Both paths print a plain-text projection of the announcement's safe renderer.
@@ -171,7 +178,7 @@ The fork's differences from upstream span both user-visible functionality and un
 - **Fixed desktop navigation** — Keeps the global desktop page navigation fixed to the top of the viewport while scrolling, independent of page length and surrounding layout. Dedicated document-flow spacing prevents page content from being obscured beneath the fixed navigation, while the configured header appearance and existing mobile navigation behavior are preserved.
 - **Bottom widgets** — Adds a `bottom-widgets` page section that mirrors `head-widgets`, allowing standard Glance widgets to span the full page width below the configured columns. Bottom widgets participate in the same initialization, provider setup, refresh, caching, and recovery lifecycle as widgets elsewhere on the page. Existing configurations without `bottom-widgets` remain unchanged.
 - **Footer micro-widgets** — Adds compact, position-aware micro-widgets to the left and right sides of the standard Glance footer without occupying page columns. Footer and Status Bar consume one shared registry containing Bookmark, Clock, Custom API, Docker, Link, Markets, Monitor, RSS, Weather, Environment, Astronomy, Astrology, Server Stats, DNS Stats, Repository, Releases, and Now Playing; registering a micro type makes it eligible in both containers. Native-backed micros reuse their canonical widget configuration, data, refresh, recovery, defaults, and resource behavior, while Bookmark, Clock, and Link remain lightweight local presentation. Each footer side supports independently ordered positions with a configurable per-side limit, and the footer micro-widget layer is hidden on narrower layouts and whenever the standard footer is disabled. See [Footer micro-widgets](configuration.md#footer-micro-widgets) for each type's configuration.
-- **Status Bar widget** — Adds a compact full-width `status-bar` widget that consumes the same micro-widget registry as the footer in either a continuously scrolling `ticker` or static wrapping `wrap` layout. All registered micro types are available in both containers. Ticker mode supports `slow`, `normal`, and `fast` speed settings with width-normalized scrolling so Status Bars with different amounts of content move at a consistent visual rate. Hover and keyboard focus pause scrolling, while mouse-activated links release focus so returning from a newly opened tab does not leave the ticker paused. Status Bar links use the standard `open-links-in-new-tab` policy, which defaults to `true`; the bar owns link policy for compact Markets, RSS, and Custom API links. Status bars can be placed only directly in `head-widgets` or `bottom-widgets`; supported child widgets retain their normal configuration, provider fetching, caching, refresh, recovery, and error behavior while using dedicated compact renderers. Equivalent underlying resource requests are shared where applicable.
+- **Status Bar widget** — Adds a compact full-width `status-bar` widget that consumes the same micro-widget registry as the footer in either a continuously scrolling `ticker` or static wrapping `wrap` layout. All registered micro types are available in both containers. Ticker mode supports `slow`, `normal`, and `fast` speed settings with width-normalized scrolling so Status Bars with different amounts of content move at a consistent visual rate. Hover and keyboard focus pause scrolling, while mouse-activated links release focus so returning from a newly opened tab does not leave the ticker paused. Status Bar links use the inherited `new-tab` policy, which defaults to opening a new tab; the bar owns link policy for compact Markets, RSS, and Custom API links. Status bars can be placed only directly in `head-widgets` or `bottom-widgets`; supported child widgets retain their normal configuration, provider fetching, caching, refresh, recovery, and error behavior while using dedicated compact renderers. Equivalent underlying resource requests are shared where applicable.
 - **Expanded Weather widget** — Extends the native Weather widget with a comprehensive Open-Meteo dataset covering current conditions, compact weather details, the existing hourly temperature and precipitation visualization, and a fixed 7-day forecast. Current conditions, details, hourly data, and forecast sections can each be independently shown or hidden with `show-current`, `show-details`, `show-hourly`, and `show-forecast`, with all four enabled by default. Weather details include high and low temperatures, humidity, precipitation probability, wind, UV index, visibility, pressure, sunrise, and sunset, with metric and imperial presentation and configured 12-hour or 24-hour time formatting. Equivalent Weather requests continue to share provider resources independently of presentation settings, preserving existing caching behavior and Status Bar integration.
 - **Environment widget** — Adds a native `environment` widget for outdoor air quality, UV exposure, pollutant measurements, and optional airborne allergen information. Open-Meteo supplies US and European AQI and available pollutant concentrations. Selectable `pollen-provider` defaults to AtmoSpore for location-based pollen forecasts when a key is configured; explicit `st-louis-county` selection provides keyless regional pollen and mold observations. Observation history and forecast timelines remain distinct, with report dates, source attribution, and earlier-report notices. Nonzero allergens are ordered by provider risk, concentration, then name; confirmed zero category and species rows are hidden, while missing and unsupported data remain explicit. Mold uses spores/m³ rather than pollen units, and overlapping AtmoSpore species and family entries are not added into invented category totals. Provider failures preserve previously fetched data independently, and provider caches expire across source-local midnight. Compact, expanded, and micro presentations retain the source and date appropriate to their layout. See [Environment](widgets/environment.md). Missing current air-quality measurements remain unavailable rather than becoming zero/Good values.
 - **Expandable widget views** — Adds a shared expanded-view capability across weather, environment, astronomy, calendar, markets, media, homelab, development, Videos, and game widgets. Supported native widget types expose the capability automatically; Custom API enables it only when `expanded-template` is configured. The header action opens a responsive Glance dialog and loads the widget's expanded presentation through the authenticated widget-content API without introducing a separate provider-fetch lifecycle. Grouped children retain their own expand controls and routing. Dialogs use shared frontend initialization, diagnostics, cancellation, cleanup, and desktop/mobile behavior; live replacement closes an open view. Native data tables reuse shared sorting, filtering, responsive layout, and per-widget temporary table-state restoration when a dialog is reopened. Custom API normal and expanded templates render from the same acquired primary/subrequest snapshot and are published together. See [Expanded widget views](expanded-views.md) and [Custom API expanded templates](widgets/custom-api.md#expanded-template). A source-free Calendar expands to a safe empty agenda without starting source fetches.
@@ -184,7 +191,7 @@ The fork's differences from upstream span both user-visible functionality and un
 - **Monitor custom HTTP Host headers** — Extends existing per-site headers with case-insensitive `Host` overrides for virtual-host routing. Adapts the Host-specific behavior from upstream [PR #1126](https://github.com/glanceapp/glance/pull/1126) by [@the-operator-lp](https://github.com/the-operator-lp), addressing [issue #1125](https://github.com/glanceapp/glance/issues/1125). Preserves existing defaults, cache identity, and cross-origin redirect protection. See [Monitor](widgets/monitor.md).
 - **Monitor site descriptions** — Adds optional per-site descriptive text to the standard Monitor presentation with bounded single-line rendering; compact Monitor presentation remains unchanged. Adapted from [`kirolos/glance` commit `5e01e5d`](https://github.com/kirolos/glance/commit/5e01e5d).
 - **Self-hosted Releases providers** — Adds validated per-repository `base-url` support for GitLab and Codeberg-compatible Releases sources while preserving the public provider defaults and existing GitHub/Docker Hub behavior. Redesigned from [`kirolos-esmat/glance` commit `529f789b`](https://github.com/kirolos-esmat/glance/commit/529f789b398a481ba445ef50550e87657c7ddd6f).
-- **Blocky DNS Stats provider** — Extends the native DNS Stats provider abstraction with Blocky Prometheus-metrics support while reusing Glanze HTTP timeout, TLS, cancellation, status-error, and stale/degraded handling. Hardened from [`kirolos-esmat/glance` commit `c6dd5d7c`](https://github.com/kirolos-esmat/glance/commit/c6dd5d7c69202b0b5ea9097872d1a59547e3e7a6).
+- **Blocky DNS Stats provider** — Extends the native DNS Stats provider abstraction with Blocky Prometheus-metrics support while reusing Glance HTTP timeout, TLS, cancellation, status-error, and stale/degraded handling. Hardened from [`kirolos-esmat/glance` commit `c6dd5d7c`](https://github.com/kirolos-esmat/glance/commit/c6dd5d7c69202b0b5ea9097872d1a59547e3e7a6).
 - **Control D DNS Stats provider** — Extends DNS Stats with Control D reporting data, guarded zero-value calculations, bounded responses, cancellation, and existing HTTP failure semantics without the source implementation’s debug output. Hardened from [`kirolos-esmat/glance` commit `c1f49443`](https://github.com/kirolos-esmat/glance/commit/c1f49443bae109681c68789f6326c894d9415cc0).
 - **Prometheus widget** — Adds a native PromQL range-query graph with units, scale/time labels, request headers, hover values, configurable range/step, shared timeout/TLS behavior, and deterministic single-series enforcement. Adapted and hardened from [`chand1012/glance` commit `21f10cdc`](https://github.com/chand1012/glance/commit/21f10cdcd9d16e964f23e2d5bfd66f6adc8f87ab) and hover-tooltip follow-up [`a1d0dfce`](https://github.com/chand1012/glance/commit/a1d0dfce35492267affa4a83618996855a364a76).
 - **Torrenting widget** — Adds a native `torrenting` widget for qBittorrent, with API-key or session authentication, normalized torrent state, progress and ETA presentation, filtering, collapse controls, and Glance shared HTTP, cancellation, stale/degraded, and error-classification behavior. The initial provider adapter targets qBittorrent while keeping provider-specific authentication and response semantics isolated from the normalized widget model.
@@ -242,7 +249,7 @@ Guest access is demonstrated using the deterministic browser fixture and three m
 - **Custom API dynamic request methods** — Addresses upstream [issue #800](https://github.com/glanceapp/glance/issues/800) and incorporates the implementation from upstream [PR #801](https://github.com/glanceapp/glance/pull/801) by adding `withMethod` for dynamically created Custom API requests, allowing templates to explicitly select the HTTP request method while preserving the existing GET default and body-implies-POST behavior.
 - **Custom API stale fallback** — Addresses the graceful Custom API error-handling use case described in upstream [issue #823](https://github.com/glanceapp/glance/issues/823) by preserving the last successfully rendered `custom-api` content when a refresh fails, displaying a visible stale indicator with the age of the last successful update, and automatically clearing the stale state after a successful refresh.
 - **Custom API dynamic-request lifecycle reliability** — Binds template-created Custom API subrequests to the active widget refresh context so cancellation and shutdown propagate through dynamic requests instead of allowing them to continue independently. Transport, timeout, and malformed-response failures propagate through the standard widget failure, degraded, stale-content, retry, and recovery lifecycle, while non-success HTTP responses with usable bodies remain available to templates for intentional response inspection.
-- **Custom API Sprout template functions** — Extends the existing Custom API Go template environment with a curated set of 134 functions from Sprout v1.1.1, exposed under a `sprout` prefix so existing Glance template helpers and their behavior remain fully compatible. Supported functions cover conversions, strings, slices, maps, regular expressions, numeric operations, defaults and other standard helpers, encoding, and semantic versions. The exposed surface is maintained through an explicit allowlist rather than automatically registering entire Sprout registries, excluding aliases and helpers involving environment access, filesystems, networking, randomness, cryptography, checksums, time, UUIDs, reflection, and deprecated regular-expression APIs. Sprout collection helpers operate directly on Custom API JSON arrays, while Glance-specific JSON, request, time, sorting, and other existing helpers remain unchanged.
+- **Custom API Sprout template functions** — Extends the existing Custom API Go template environment with a curated set of 134 functions from [Sprout](https://github.com/go-sprout/sprout), exposed under a `sprout` prefix so existing Glance template helpers and their behavior remain fully compatible. Supported functions cover conversions, strings, slices, maps, regular expressions, numeric operations, defaults and other standard helpers, encoding, and semantic versions. The exposed surface is maintained through an explicit allowlist rather than automatically registering entire Sprout registries, excluding aliases and helpers involving environment access, filesystems, networking, randomness, cryptography, checksums, time, UUIDs, reflection, and deprecated regular-expression APIs. Sprout collection helpers operate directly on Custom API JSON arrays, while Glance-specific JSON, request, time, sorting, and other existing helpers remain unchanged.
 - **Custom API native presentation components** — Adds an opt-in Glance-owned presentation layer for normal `custom-api` templates while preserving complete compatibility with existing arbitrary HTML templates. Reusable semantic classes provide native metrics and statistics, badges, statuses, key/value layouts, cards, responsive grids, progress meters, disclosures, and empty, warning, error, and degraded states. Native tables use a Glance-owned declarative configuration for responsive behavior, sorting, search, pagination, page size, semantic column types, and responsive priorities, with DataTables vendored as a private implementation detail. Native charts provide line, area, bar, pie, doughnut, sparkline, and gauge visualizations through semantic Glance configuration and JSON data, with Chart.js vendored privately for rendering. Presentation components use the active Glance theme, participate in live widget replacement and cleanup, adapt to widget width, and isolate component failures so a failed enhancement does not replace otherwise usable Custom API content. Existing Custom API templates require no migration, third-party library configuration is not exposed as public API, and presentation data remains declarative rather than permitting executable scripts or runtime CDN dependencies.
 
 - **Alertmanager Custom API example** — Addresses the Alertmanager dashboard use case requested in upstream [issue #1082](https://github.com/glanceapp/glance/issues/1082) through the existing Custom API architecture rather than introducing a provider-specific native widget. The maintained example consumes Alertmanager's native `/api/v2/alerts` JSON response directly, renders active and suppressed alerts with severity, annotations, labels, receivers, relative start time, suppression state, and source links, and documents Alertmanager-side filtering and Glance authentication options. Deterministic fixture data and a browser-managed documentation screenshot keep the example covered by the existing visual documentation workflow without adding an external data producer or duplicate request lifecycle.
@@ -295,6 +302,7 @@ Guest access is demonstrated using the deterministic browser fixture and three m
 - **Reddit proxy challenge routing** — Addresses upstream [issue #1016](https://github.com/glanceapp/glance/issues/1016) by ensuring Reddit LOID challenge acquisition uses the same configured proxy route as subsequent Reddit requests. LOID cookies are cached independently per network route so direct requests and distinct proxies do not incorrectly share challenge state, while preserving the existing six-hour cache and request synchronization behavior.
 - **DNS statistics correctness** — Prevents invalid percentage values when DNS providers return zero queries or zero blocked queries. Graph normalization and blocked-domain percentages safely remain at zero when their denominator is zero, covering AdGuard Home, Pi-hole v5, Pi-hole v6, and Technitium DNS Server. AdGuard Home average response times also retain sub-millisecond precision instead of being truncated to zero and incorrectly causing the widget to display the blocked-domain fallback statistic in place of latency.
 - **RSS parsing and rendering hardening** — Improves RSS title and image parsing based on upstream [PR #1044](https://github.com/glanceapp/glance/pull/1044) and addresses upstream [issue #1011](https://github.com/glanceapp/glance/issues/1011), including HTML title sanitization, image discovery from item metadata and feed content, and safe resolution of relative image URLs. Also addresses upstream [issue #919](https://github.com/glanceapp/glance/issues/919), as implemented in [PR #1122](https://github.com/glanceapp/glance/pull/1122) by [@kohjunhao](https://github.com/kohjunhao), by removing embedded HTML comments from feed descriptions, and [issue #962](https://github.com/glanceapp/glance/issues/962), with additional fallback coverage informed by [PR #1075](https://github.com/glanceapp/glance/pull/1075), by validating and resolving RSS item links before rendering so malformed or unsafe URLs cannot produce Go template `ZgotmplZ` output. Avoids unnecessary RSS image discovery and HTML image parsing for the standard list style while preserving image processing for styles that render thumbnails, adapted from [Dynacat commit `f7b5c08`](https://github.com/Panonim/dynacat/commit/f7b5c0852da85fb8ba7c1228bbed3b831a86293d).
+- **RSS thumbnail prefix correctness** — Restores per-feed `thumbnail-link-prefix` handling for root-relative image URLs before automatic URL resolution, preserving thumbnail source precedence, URL validation, conditional caching, and shared-resource configuration isolation. Restores functionality associated with upstream [issue #813](https://github.com/glanceapp/glance/issues/813). The regression investigation and documentation clarification were prompted by upstream [PR #1130](https://github.com/glanceapp/glance/pull/1130) by [@kayaal34](https://github.com/kayaal34). See [RSS thumbnail configuration](widgets/rss.md#thumbnail-link-prefix).
 - **RSS conditional cache correctness** — Retains parsed RSS feeds across HTTP 304 responses and reapplies each feed request's presentation options, including limits, titles, links, descriptions, and images. Cache validators are isolated by configured request identity, undated publication timestamps remain stable, and stale responses cannot replace newer cache entries. Adapted from upstream [PR #1110](https://github.com/glanceapp/glance/pull/1110).
 - **Markets previous-close correctness** — Uses Yahoo Finance explicit previous-close data for market percentage-change calculations when available, falls back to the most recent nonzero historical close when necessary, and safely falls back to the current price when no previous close is available. Adapted from [Dynacat commit `93a9fab`](https://github.com/Panonim/dynacat/commit/93a9fab6e7ea3f5d88120bbdbf3196151fff7d32).
 - **GitHub release fetching optimization** — Optimizes GitHub release requests for repositories configured with `include-prereleases: true` by requesting only the single release that Glance consumes instead of GitHub's default page of results, reducing response size and processing overhead without changing release selection behavior. Based on [Dynacat PR #97](https://github.com/Panonim/dynacat/pull/97).
@@ -338,6 +346,8 @@ Guest access is demonstrated using the deterministic browser fixture and three m
 - **Twitch Top Games request ceiling and error visibility** — Caps directory requests at Twitch's 100-category maximum before applying exclusions, preventing large exclusion lists or display limits from producing rejected requests. Adapted from upstream [PR #1115](https://github.com/glanceapp/glance/pull/1115) by [@b84330808](https://github.com/b84330808). Also reports GraphQL operation errors through the existing widget failure handling so previous content survives a failed refresh and later successful refreshes recover normally. Regression coverage includes request boundaries, exclusion filtering, reduced results, cancellation, and failure recovery.
 
 - **Docker category filtering for parent/child groups** — Incorporates upstream [PR #1080](https://github.com/glanceapp/glance/pull/1080), applying Docker container category filtering to top-level containers rather than filtering children independently. Children associated through `glance.parent` remain grouped with a matching parent regardless of whether the child has no category or a different category, while hidden-container behavior remains unchanged.
+- **IFrame height correctness** — Adapts upstream [PR #1135](https://github.com/glanceapp/glance/pull/1135) by [@Juupeee](https://github.com/Juupeee), preserving the 300-pixel default when height is omitted and enforcing a 50-pixel minimum for explicitly configured heights. Preserves the fork’s configured-field tracking so an explicit zero remains distinct from an omitted height. Regression coverage verifies default, minimum, and explicitly configured heights.
+- **Generated page and dashboard slug correctness** — Adapts upstream [PR #1138](https://github.com/glanceapp/glance/pull/1138) by [@Juupeee](https://github.com/Juupeee), replacing URL separators in automatically generated slugs while preserving explicit page slugs. Extends the correction with source-aware validation of empty and duplicate effective page identities. Preserves existing dashboard collision handling, authorization reference validation, and configuration editor input restrictions. Regression coverage includes routing, dashboard membership, authorization, and editor operations.
 - **Mountpoint CLI fix** — Incorporates upstream [PR #1065](https://github.com/glanceapp/glance/pull/1065), fixing the `mountpoint:info <path>` command so it can be invoked as documented instead of being rejected as an unknown command.
 - **Mountpoint auto-detection fix** — Incorporates upstream [PR #1070](https://github.com/glanceapp/glance/pull/1070), addressing upstream [issue #1074](https://github.com/glanceapp/glance/issues/1074) by fixing automatic mountpoint discovery in plain containers to include Docker `overlay` filesystems while filtering out virtual filesystems such as proc, sysfs, tmpfs, and cgroups.
 - **IPv6 Docker remote sources** — Incorporates upstream [PR #1064](https://github.com/glanceapp/glance/pull/1064), correctly formatting IPv6 addresses used by remote Docker sources while preserving TCP, HTTP, HTTPS, explicit-port, and default-port behavior.
@@ -516,7 +526,7 @@ with that target to measure scoped transitions and disclosure on the synthetic
 800-clock fixture. Set `GLANCE_EDITOR_RECORDINGS` to an output directory to
 record the editor, Hearth or refinement browser checks with Playwright.
 
-`make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, and Lighthouse analysis for deeper engineering analysis. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
+`make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, Lighthouse analysis and the runtime performance check for deeper engineering analysis. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
 
 `make lighthouse` can also be run independently against the deterministic test instance. It reports Lighthouse category scores and accessibility findings for engineering visibility, uses the maintained Chrome/test-instance infrastructure, and cleans up its temporary report and test runtime when complete.
 
@@ -526,20 +536,37 @@ For interactive development and browser validation, `make test-instance-start` b
 
 The test-instance lifecycle also owns a deterministic local fixture API used by visual and Extension testing. `make test-instance-fixture-start` starts the fixture server on port `18089`, verifies its health, and records its process and log state; `make test-instance-fixture-stop` removes that runtime state. Starting the test instance automatically starts the fixture first, startup failures clean up the fixture, status reports both services, and stopping the test instance stops both. The fixture server is therefore infrastructure owned by the Makefile lifecycle rather than by individual screenshot scripts.
 
-The repository also maintains a canonical visual QA system under `testdata/visual`. Every registered widget is classified in the visual gallery and mapped to an isolated canonical screenshot. Dedicated fixture pages cover widget families, themes, composition, and documentation examples. `make visual-check` validates registry completeness, widget screenshot coverage, visual-page configuration, and documentation-image ownership. `make visual-screenshots` captures the canonical desktop QA set, including page and isolated-widget screenshots. `make visual-screenshots VIEWPORT=mobile` captures full 430x900 mobile viewports for pages and mapped widgets, including mobile column and navigation states, without replacing canonical desktop artifacts. The screenshot and documentation workflows also support `DASHBOARD=<slug>` or `PAGE=<slug>` for focused development runs. Selectors are validated and mutually exclusive, and focused runs preserve artifacts outside the selected scope while unqualified commands retain complete release-validation behavior.
+The repository also maintains a canonical visual QA system under `testdata/visual`. Every registered widget is classified in the visual gallery and mapped to an isolated canonical screenshot. Dedicated fixture pages cover widget families, themes, composition, and documentation examples. `make visual-check` validates registry completeness, widget screenshot coverage, visual-page configuration, and documentation-image ownership. `make visual-screenshots` captures the canonical desktop QA set, including page and isolated-widget screenshots. `make visual-screenshots VIEWPORT=mobile` captures full 430x900 mobile viewports for pages and mapped widgets, including mobile column and navigation states, without replacing canonical desktop artifacts. The screenshot and documentation workflows also support `VISUAL_DASHBOARD=<name>` or `VISUAL_PAGE=<slug>` for focused development runs. Selectors are validated and mutually exclusive, and focused runs preserve artifacts outside the selected scope while unqualified commands retain complete release-validation behavior.
 
 Documentation screenshots use the same maintained browser-validation pages instead of being maintained as unrelated hand-created images. Desktop widget documentation captures isolate the widget element; mobile widget documentation captures preserve the full 430x900 viewport and its surrounding dashboard context. Provider-backed widget screenshots use real production provider data by default when feasible and safe; deterministic fixtures remain appropriate when stable or non-public data is required. Browser-managed documentation images live in stable `docs/images/widgets`, `docs/images/pages`, and `docs/images/themes` namespaces, while instruction images that cannot be generated from the Glance test environment remain statically managed under `docs/images/instructions`. `make visual-docs` generates browser-managed documentation images into staging, `make visual-docs-promote` promotes the generated set into the documentation tree, and the visual contract verifies that every referenced documentation image exists and that no unmanaged image remains in the managed namespace. `make visual-all` captures canonical visual QA and stages browser-managed documentation images in one browser run. `make visual-final` is the normal finalization workflow: it performs that single aggregate capture, promotes the resulting staged documentation images, and verifies the final visual contract without recapturing the same screenshots through separate component targets. This keeps widget documentation, theme examples, screenshots, and the actual current UI synchronized as the presentation system evolves.
 
-Production-runtime browser validation uses the same isolated port 18080 while preserving the running production container. The `test-prod-start` target builds the current source tree into a local test image carrying the current source revision and starts it using `TEST_RUNTIME_CONTAINER` as its runtime reference. This provides pre-commit validation of current local changes against the real production environment, configuration, assets, bind mounts, Docker networks, environment, and sysctls. `TEST_FRONTEND_DIAGNOSTICS=true` creates an isolated temporary copy of the production configuration with frontend diagnostics enabled, leaving the real production configuration unchanged; this supports production-representative browser telemetry, backend HTTP timing, typed diagnostic commands, and loopback-only Go profiling before a change is committed. The `test-prod-status` target reports container and HTTP status, while `test-prod-stop` removes the isolated container, temporary local image, and standard temporary diagnostic configuration.
+Production-runtime browser validation uses the isolated port 18080 while
+preserving the running production container. The `test-prod-start` target
+builds the current source into a local test image using
+`TEST_RUNTIME_CONTAINER` as its runtime reference.
 
-Run `make test-prod-config-refresh` to refresh the isolated configuration while
-the test container is running. It copies includes and other configuration
-files, reapplies the private `test-prod.yml` and existing Makefile overrides,
-then atomically replaces the prepared `glance.yml`. A preparation failure
-leaves the previous root in place. Includes are copied individually, so the
-watcher can observe include changes before the prepared root is published.
+Isolation is mandatory. Configuration and recovery storage are private and
+writable, shared assets are read-only, and the container runs as the invoking
+non-root UID and GID with all capabilities dropped and no new privileges.
+Production configuration and containers remain unchanged.
 
-`test-prod.yml` is an additive overlay. Add new root keys or add properties
+The local, private `test-prod.yml` overlay is applied automatically when
+present. Startup without an overlay is supported. Set
+`TEST_PROD_CONFIG_APPEND_FILE` to select another overlay; an explicitly
+selected missing or invalid file fails preparation before the image build.
+Frontend diagnostics and proxy awareness default to enabled.
+`TEST_PROD_HTTPS` defaults to false.
+
+Use `make test-prod-status` to inspect the runtime and `make test-prod-stop`
+to remove its container, local image, and private storage.
+
+Run `make test-prod-config-refresh` to reapply the overlay and Makefile
+overrides to the private baseline while the test container is running.
+Refresh preserves edited include files, takes the transaction lock, and
+atomically replaces the prepared root configuration. Preparation failure
+leaves the existing root unchanged.
+
+`test-prod.yml` is additive by default. Add new root keys or add properties
 inside existing block mappings, using the same indentation as the target
 mapping. A scalar, sequence, null value, or flow mapping already present in the
 source cannot be replaced or extended by the overlay. Existing Makefile
@@ -558,23 +585,62 @@ the grant format. Edit the overlay and run `make test-prod-config-refresh`
 after each grant change. Removing a grant from the overlay removes it from
 the prepared configuration on refresh.
 
-For live editor acceptance, use `make test-editor-start` or
-`make test-editor-restart`. Both enable editor isolation and proxy support
-on the production-derived test. Use `make test-editor-status` and
-`make test-editor-stop` for the same container. Keep the test site's
+The production-runtime test also supports explicit replacements in the private
+overlay. List the complete properties under top-level `test-replace` and supply
+the full replacement values at their normal YAML locations. The allowlist is
+`server.config-inspector.editor`, `server.trusted-proxies`, `auth.config-inspector`,
+`auth.config-inspector-writers`, and `auth.guest`. A listed property with no
+source value is added. Missing overlay values, duplicate declarations, and
+ambiguous source ownership fail preparation. The helper consumes `test-replace`
+before publishing the YAML. Replaced entries use the overlay's formatting and
+contents, including its choices about comments inside the replaced value.
+Use the same indentation as the destination mapping.
+
+Declare only the entries that the isolated test needs to control. For example,
+replace the whole editor mapping to use a test HTTPS origin and an explicitly
+approved HTTP origin without inheriting the production `origin`.
+
+```yaml
+test-replace: [server.config-inspector.editor]
+server:
+  config-inspector:
+    editor:
+      enabled: true
+      allow-insecure: true
+      origins: [https://glance-test.example, http://glance-test.lan:18080]
+      recovery-directory: /app/config-editor-recovery
+      coordination: cooperative
+```
+
+Let existing settings such as `auth.secret-key`, existing local users, and
+`server.config-inspector.enabled` inherit when their production values are
+appropriate. Add distinct test users and OIDC settings where absent. Replace
+the inspector or writer grant mapping only when the test needs a different
+complete grant list. HTTPS, proxy enablement and frontend diagnostics remain
+Makefile-managed. Run `make test-prod-config-refresh` to reapply the overlay. The running container and its private writable mounts
+are checked before the helper may replace a property. The refresh takes the
+test transaction lock before preparing the new root.
+
+For live editor acceptance, use `make test-prod-start` or
+`make test-prod-restart`. Both enforce isolation and enable proxy support by default. Use `make test-prod-status` and
+`make test-prod-stop` for the same container. Keep the test site's
 HTTPS origin and explicit trusted proxy in the private overlay. Set
 `server.config-inspector.editor.recovery-directory` to
 `/app/config-editor-recovery` and give the selected local and verified OIDC
 accounts writer grants. These include inspector access. Give a writer a
 separate inspector grant to retain read-only access after writer revocation.
-This mode uses the invoking
+For direct HTTP and proxied HTTPS origin acceptance using isolated fixtures,
+run `make config-editor-origins-check`. See the [configuration editor
+setup](configuration.md#configuration-editor-api) for the opt-in and proxy
+requirements.
+The production-runtime test uses the invoking
 non-root UID and GID, private writable config and recovery directories, a
 private copy of the reference's separately mounted `.env`, and read-only
 reference assets and time settings. The test container keeps the same name,
 port, and networks. The protected recovery directory and generated config
 are removed by `test-prod-stop`.
 
-To exercise the production-derived editor, run `make test-editor-acceptance`
+To exercise the production-derived editor, run `make test-prod-editor-acceptance`
 while the isolated instance is running. The target reuses the test editor’s
 configured HTTPS route and the existing Playwright browser. Set these values
 in the private `.env.test` file:
@@ -606,14 +672,12 @@ cannot be verified. The emitted diagnostic report contains stage results,
 counts, timings and fixed reasons. The report contains no browser trace,
 screenshots, configuration values or session state.
 
-Portable fixture checks remain in `make validate`. Run `make test-editor-stop`
+Portable fixture checks remain in `make validate`. Run `make test-prod-stop`
 before the fixture suite uses the shared test port.
 
-For an isolated editor test, refresh reapplies the private overlay to the
+Refresh reapplies the private overlay to the
 staged root baseline under the editor lock and preserves edited include
-files. Refresh resets edits made to the generated root file. Use
-`TEST_PROD_PROXIED=true` on refresh as on start. Restart with the same
-isolation flag to take a fresh copy of the reference.
+files. Refresh resets edits made to the generated root file. Keep any explicit HTTPS or proxy overrides consistent between startup and refresh. Restart to take a fresh copy of the reference.
 
 The helper uses Glance's YAML parser to locate mappings and verify the
 prepared result. It preserves source comments, formatting, line endings,
@@ -891,3 +955,83 @@ wait in seconds and defaults to 3600.
 Do not dismiss findings, exclude affected source files or reduce scanner
 coverage to obtain a passing security check. Investigate findings and
 verify corrections against fresh analysis results.
+
+### Local development gate
+
+Local CodeQL uses the same four languages and the bundle's default code-scanning
+suites. It blocks medium, high and critical security findings and error-level
+non-security findings. Lower-severity findings are shown in the terminal. The
+public GitHub repository is eligible to use CodeQL without additional licensing
+charges under the [GitHub CodeQL terms](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md).
+
+On Linux x86-64, use Python 3.11 or newer, Git, curl, tar, taskset and the
+Go version from `go.mod`. Permit HTTPS access to GitHub's release assets
+and to the public Go module proxy and checksum database.
+
+```sh
+make codeql-install
+make codeql-status
+make codeql-check
+make codeql LANGUAGE=go
+make codeql
+```
+
+Use `LANGUAGE=javascript-typescript`, `LANGUAGE=python` or `LANGUAGE=actions`
+to investigate a single language. Git-index paths define the snapshot. Stage
+new source files you intend to ship before scanning them. For indexed files the
+scanner takes working-tree bytes, so regular unstaged edits are included. Keep
+deployment files, local credentials and generated output outside the Git index.
+Snapshot and scan subprocesses use a private directory and isolated caches.
+Git-linked submodules and symbolic links require an explicit scoping decision.
+Run the gate on source you trust. Go autobuild runs repository build
+commands with the development user’s permissions. The scan verifies the
+indexed snapshot and permits local Go replacements only inside that snapshot.
+Go autobuild can normalize module files in the isolated snapshot. The runner
+records changed module-file digests and restores the input before the other
+language scans.
+
+`make check` runs the tooling tests. `make validate` requires successful
+analysis for all four languages. `make push` checks the clean candidate
+before transmitting its exact commit, and `make pr-create` rechecks the
+candidate before invoking GitHub. A complete result can be reused when source,
+index, scanner, policy, toolchain and analysis settings match, and each SARIF
+checksum and required analysis category can be verified. GitHub still scans
+the PR merge revision and enforces the protected-branch policy.
+
+Read the language, rule, severity and file location printed for each finding.
+Exit 1 from the scanner script means findings blocked the gate. Exit 2 means
+analysis could not be verified. Fix the affected source and run the gate
+again. Accepted findings identify their historical alert number. The local
+exception file binds each entry to one rule, path, CodeQL fingerprint and the
+hashes of the source that justifies it. Reported code-flow locations must also
+match. Context changes, duplicate findings or
+new sinks require review. Full scans flag historical entries that no longer
+match. Local reports stay on the development machine.
+
+The default is two CPUs, a 3072 MiB CodeQL memory budget and a 3600-second
+deadline per extraction or analysis command. Set `CODEQL_THREADS`,
+`CODEQL_RAM` (MiB), and `CODEQL_TIMEOUT` (seconds) as Make variables.
+CPU affinity limits child processes. The scanner's memory budget controls its
+query engine and is advisory for subprocesses. Leave at least 3 GiB free on
+the cache filesystem before installation or a fresh scan. Databases are
+removed after each language by default. Set `CODEQL_KEEP_DATABASES=1` to run
+a fresh scan and retain databases for inspection. `make codeql-clean`
+clears this checkout's reports, databases and Go caches and keeps the shared
+bundle installed. Storage is under `glance-local-codeql` within
+`${XDG_CACHE_HOME:-~/.cache}`. Different worktrees have separate analysis
+directories. Operations in the same worktree take an exclusive lock.
+
+The pinned bundle and query-pack versions are visible in `make codeql-status`.
+For upgrades, compare the CLI version reported by the GitHub job, review the
+official release, update the version, asset digest and query-pack inventory in
+`scripts/local_codeql.py`, then reinstall and rerun all four analyses. Review
+extraction coverage, rule changes and exception identities before accepting
+the upgrade. GitHub's v4 action can roll forward independently. Local Go
+autobuild uses the repository's Linux/amd64 toolchain, including
+`third_party/yaml.v3`. Both standalone and automatically managed Go
+toolchains are supported. The exact version required by `go.mod` is
+resolved before analysis, then executed directly with automatic toolchain
+switching disabled. The selected toolchain is included in analysis
+provenance and rechecked before accepting results. GitHub also supplies event metadata, hosted build
+dependencies and service-side alert state. Compare scanner versions and query
+inventories before treating differences as regressions.

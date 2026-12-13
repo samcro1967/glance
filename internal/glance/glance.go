@@ -26,7 +26,6 @@ var (
 	docsTemplate        = mustParseTemplate("docs.html", "document.html", "footer.html")
 	notFoundTemplate    = mustParseTemplate("not-found.html", "document.html", "footer.html")
 	pageContentTemplate = mustParseTemplate("page-content.html")
-	manifestTemplate    = mustParseTemplate("manifest.json")
 )
 
 const STATIC_ASSETS_CACHE_DURATION = 24 * time.Hour
@@ -304,6 +303,7 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 	// Init themes
 	//
 
+	assetBaseURL := strings.TrimRight(config.Server.BaseURL, "/")
 	if !config.Theme.DisablePicker {
 		themeKeys := []string{builtInDarkThemeKey, builtInLightThemeKey}
 		themeProps := []*themeProperties{
@@ -467,6 +467,7 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 			if properties.Name == "" {
 				properties.Name = themeDisplayName(key)
 			}
+			properties.assetBaseURL = assetBaseURL
 			if err := properties.init(); err != nil {
 				return nil, fmt.Errorf("initializing preset theme %s: %w", key, err)
 			}
@@ -477,6 +478,7 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 	if config.Theme.Name == "" {
 		config.Theme.Name = themeDisplayName(config.Theme.Key)
 	}
+	config.Theme.assetBaseURL = assetBaseURL
 	if err := config.Theme.init(); err != nil {
 		return nil, fmt.Errorf("initializing default theme: %w", err)
 	}
@@ -627,7 +629,7 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 		return nil, fmt.Errorf("capturing widget reload fingerprints: %w", err)
 	}
 
-	config.Server.BaseURL = strings.TrimRight(config.Server.BaseURL, "/")
+	config.Server.BaseURL = assetBaseURL
 	config.Theme.CustomCSSFile = app.resolveUserDefinedAssetPath(config.Theme.CustomCSSFile)
 
 	for _, preset := range config.Theme.Presets.Items() {
@@ -689,11 +691,37 @@ func prepareApplication(c *config, reuse applicationPreparation) (*application, 
 		config.Branding.AppBackgroundColor = config.Theme.BackgroundColorAsHex
 	}
 
-	manifest, err := executeTemplateToString(manifestTemplate, templateData{App: app})
-	if err != nil {
-		return nil, fmt.Errorf("parsing manifest.json: %w", err)
+	type manifestIcon struct {
+		Source string `json:"src"`
+		Type   string `json:"type"`
+		Sizes  string `json:"sizes"`
 	}
-	app.parsedManifest = []byte(manifest)
+	start := config.Server.BaseURL + "/"
+	manifest, err := json.Marshal(struct {
+		Name            string         `json:"name"`
+		Display         string         `json:"display"`
+		BackgroundColor string         `json:"background_color"`
+		ThemeColor      string         `json:"theme_color"`
+		Scope           string         `json:"scope"`
+		StartURL        string         `json:"start_url"`
+		Icons           []manifestIcon `json:"icons"`
+	}{
+		Name:            config.Branding.AppName,
+		Display:         "standalone",
+		BackgroundColor: config.Branding.AppBackgroundColor,
+		ThemeColor:      config.Branding.AppBackgroundColor,
+		Scope:           start,
+		StartURL:        start,
+		Icons: []manifestIcon{{
+			Source: config.Branding.AppIconURL,
+			Type:   "image/png",
+			Sizes:  "512x512",
+		}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("encoding manifest.json: %w", err)
+	}
+	app.parsedManifest = manifest
 
 	return app, nil
 }

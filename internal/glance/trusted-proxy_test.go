@@ -64,7 +64,7 @@ func TestTrustedProxyHostnameRotation(t *testing.T) {
 		return addresses, lookupErr
 	}
 
-	app.Config.Server.ConfigInspector.Editor.Origin = "https://editor.example"
+	app.Config.Server.ConfigInspector.Editor.approvedOrigins = []string{"https://editor.example"}
 
 	request := httptest.NewRequest(http.MethodPost, "http://editor.example", nil)
 	request.Header.Set("Origin", "https://editor.example")

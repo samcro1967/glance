@@ -101,7 +101,7 @@ No loading configuration is required. Loading text remains available to assistiv
 technology, and spinner animation respects reduced-motion preferences.
 
 ### Auto reload
-Automatic config reload is supported, meaning that you can make changes to the config file and have them take effect on save without having to restart the container/service. Reloads are transactional: Glance prepares the replacement application while the current application continues serving requests, switches to the new configuration only after it has been successfully constructed, and then retires the previous application generation. Changes to `server.host` or `server.port` are rejected during automatic reload because they change the process listener and therefore require a manual restart. Making changes to environment variables does not trigger a reload and also requires manual restart. Deleting a config file will stop that file from being watched, even if it is recreated.
+Automatic config reload is supported, meaning that you can make changes to the config file and have them take effect on save without having to restart the container/service. Reloads are transactional: Glance prepares the replacement application while the current application continues serving requests, switches to the new configuration only after it has been successfully constructed, and then retires the previous application generation. Changes to `server.host` or `server.port` are rejected during automatic reload because they change the process listener and therefore require a manual restart. Making changes to environment variables does not trigger a reload and also requires manual restart. If a watched configuration file is deleted, Glance keeps serving the last working configuration and can reload when the file is recreated.
 
 > [!NOTE]
 >
@@ -122,7 +122,7 @@ Property checks cover application, page, column, widget, nested widget, micro-wi
 The `config:validate` command returns a nonzero exit status for unknown properties as well as existing configuration errors. Supported deprecated properties produce a warning without failing validation. The legacy `stocks` property on Markets widgets remains supported as a compatibility fallback; use `markets` instead. Deprecation warnings are based on known compatibility settings rather than guesses about an unknown property's history. Existing handling of invalid values, unknown widget types, and unrecoverable configuration errors remains unchanged.
 
 ### Environment variables
-Inserting environment variables is supported anywhere in the config. This is done via the `${ENV_VAR}` syntax. Attempting to use an environment variable that does not exist is an unrecoverable configuration error: Glance will not start from that configuration, and an automatic reload will reject the candidate while the current application continues running. Example:
+Use `${ENV_VAR}` or `${env:ENV_VAR}` to substitute an environment variable in configuration values. Glance resolves `$include` paths before substitution, so each directive needs a literal path. If a referenced variable is missing, startup enters configuration recovery and a reload keeps serving the last working configuration. For example:
 
 ```yaml
 server:
@@ -146,10 +146,11 @@ Works with any type of value, not just strings:
   limit: ${RSS_LIMIT}
 ```
 
-If you need to use the syntax `${NAME}` in your config without it being interpreted as an environment variable, you can escape it by prefixing with a backslash ``:
+To keep `${NAME}` as literal text, prefix it with a single backslash in the YAML source:
 
 ```yaml
-something: \${NOT_AN_ENV_VAR}
+branding:
+  logo-text: \${NOT_AN_ENV_VAR}
 ```
 
 #### Other ways of providing tokens/passwords/secrets
@@ -162,7 +163,7 @@ You can use [Docker secrets](https://docs.docker.com/compose/how-tos/use-secrets
 token: ${secret:github_token}
 ```
 
-Alternatively, you can load the contents of a file who's path is provided by an environment variable:
+Alternatively, load the contents of a file whose absolute path comes from an environment variable:
 
 `docker-compose.yml`
 ```yaml
@@ -185,7 +186,7 @@ token: ${readFileFromEnv:TOKEN_FILE}
 > The contents of the file will be stripped of any leading/trailing whitespace before being used.
 
 ### Including other config files
-Including config files from within your main config file is supported. This is done via the `$include` directive along with a relative or absolute path to the file you want to include. If the path is relative, it will be relative to the main config file. Additionally, environment variables can be used within included files, and changes to the included files will trigger an automatic reload. Example:
+Use `$include` with a relative or absolute file path. A relative path is resolved against the directory of the file containing that directive, including in nested includes. Included contents support environment substitution, and changes to watched files trigger automatic reload. Glance also accepts `!include` with the same syntax. For example:
 
 ```yaml
 pages:
@@ -335,7 +336,7 @@ Cron schedules use the Glance process timezone, which normally means the timezon
 
 Cron scheduling changes only the normal refresh cadence. A newly started or reloaded widget remains immediately eligible for its initial refresh. Existing refresh, retry, cancellation, degraded-state, stale-content, and live-update behavior remains unchanged.
 
-`new-tab` is the canonical hierarchical setting for link destination. Existing widget-specific properties such as `same-tab` remain supported and are not deprecated. Where a widget or child exposes one of those existing controls, the more specific setting wins.
+`new-tab` is the canonical hierarchical setting for link destination, including the link on a visible widget title. When a widget or child exposes its own link setting, such as `same-tab`, that more specific setting controls the links it applies to.
 
 #### Capability-specific defaults
 
@@ -396,7 +397,12 @@ pages:
 
 The first feed inherits the RSS type timeout of `5s`. The second explicitly uses `15s`.
 
-Inherited HTTP headers are merged with more-specific headers, with the more-specific value winning when the same header name is configured at multiple levels. Dedicated authentication settings take precedence over an inherited or custom `Authorization` header.
+Inherited HTTP headers are merged with more-specific headers. When the same
+name is configured at several levels, the most-specific value wins regardless
+of capitalization. For a Monitor `Host` override, use the same spelling at
+every level so the request's [Host validation](widgets/monitor.md#sites) can
+distinguish an override from conflicting entries. Dedicated authentication
+settings take precedence over an inherited or custom `Authorization` header.
 
 #### Backward compatibility
 
@@ -520,6 +526,8 @@ https://glance.example.com/auth/oidc/callback
 ```
 
 If Glance is hosted beneath a configured `server.base-url`, include that base path in the externally registered callback URL.
+
+Glance normally derives the callback URL from the incoming request host, the recognized scheme, and `server.base-url`. Use `auth.oidc.redirect-url` to set a fixed callback URL when the provider-facing address cannot be derived from the request. The value must be an absolute HTTPS URL and must point to the Glance callback route, including any external base path. Register that exact URL with the provider.
 
 OIDC should be exposed through HTTPS so authentication cookies can be handled securely. When TLS terminates at a reverse proxy, configure `server.proxied` appropriately and use `server.trusted-proxies` where possible so forwarded HTTPS state is accepted only from trusted proxy peers.
 
@@ -654,6 +662,7 @@ server:
 | ---- | ---- | -------- | ------- |
 | host | string | no |  |
 | port | number | no | 8080 |
+| https | boolean | no | false |
 | proxied | boolean | no | false |
 | trusted-proxies | list | no | |
 | base-url | string | no | |
@@ -668,6 +677,10 @@ The address which the server will listen on. Setting it to `localhost` means tha
 
 #### `port`
 A number between 1 and 65,535, so long as that port isn't already used by anything else. Changing this property while Glance is running requires a manual restart; an automatic configuration reload that changes it is rejected while the existing application continues running.
+
+#### `https`
+
+Treats incoming requests as HTTPS for authentication cookies and OIDC callback URL generation. Deploy Glance behind an HTTPS endpoint before enabling this setting. The Glance listener still serves HTTP. With a TLS-terminating reverse proxy that sends `X-Forwarded-Proto`, use `proxied` and `trusted-proxies` to detect HTTPS from trusted peers.
 
 #### `personal-state`
 
@@ -891,10 +904,58 @@ auth:
 
 Writer grants accept the same local usernames, verified OIDC emails and pinned
 subjects as inspector grants. Access still requires authority for every
-dashboard and page. The editor requires HTTPS at the configured origin. For
-Caddy or another TLS-terminating proxy, set `server.proxied`, explicitly list
-the proxy peer under `server.trusted-proxies`, and preserve the public Host and
-HTTPS scheme.
+dashboard and page. HTTPS is required by default. Existing deployments can
+continue to use the singular `origin` property. Use `origins` to approve
+multiple addresses. Configure one of these properties. Glance rejects both
+properties together, empty lists, and duplicate origins after normalization.
+
+Each origin is an exact scheme, hostname or IP address, and effective port.
+Hostname case and explicit default ports are normalized. Put IPv6 literals in
+brackets. Leave off the trailing slash, paths, queries, fragments, credentials,
+and wildcards. A different scheme, hostname, or nondefault port requires its
+own entry. Editor API requests stay same-origin with the destination even
+when both origins are approved. An editor draft and its transaction receipt
+belong to the origin that issued them.
+
+For HTTP-only local-writer access over a LAN or VPN, replace the `origin`
+in the example above and add `allow-insecure` under the same `editor` mapping:
+
+```yaml
+      allow-insecure: true
+      origin: http://osu.glance:8092
+```
+
+For both a TLS-terminating reverse proxy and direct HTTP, replace `origin`
+with the following properties:
+
+```yaml
+      allow-insecure: true
+      origins:
+        - https://glance.example.net
+        - http://osu.glance:8092
+```
+
+HTTP exposes authentication credentials, session cookies, and configuration
+traffic to anyone who can observe or modify that traffic. HTTPS is recommended.
+An origin list does not restrict which clients can reach the server. Apply
+network restrictions independently. OIDC setup continues to require an
+HTTPS callback URL.
+
+For Caddy or another reverse proxy, set `server.proxied`, explicitly list
+the direct proxy peers under `server.trusted-proxies`, and pass the public
+Host and scheme. Any forwarded host must match Host. Direct HTTP access
+can coexist with proxy support when it comes from a peer outside the trusted
+proxy list. If `server.https` forces secure authentication cookies, ordinary
+HTTP clients may be unable to authenticate. Prefer trusted proxy scheme
+detection in mixed deployments to keep HTTPS cookies secure.
+
+If **Edit config** is unavailable, check the URL against the approved origin,
+the transport and proxy settings, and the signed-in user's writer and dashboard
+grants. Check Glance's startup or reload diagnostics for invalid settings and
+verify that the editor's recovery directory and writable configuration
+sources are available. A change to the approved origins takes effect when
+Glance accepts the configuration reload. The editor cannot modify its own
+origin settings or grant itself authority.
 
 On Docker, configure the reverse proxy service name (for example, caddy) under server.trusted-proxies when Glance and the proxy share a network with trusted DNS resolution. A reserved proxy IP address or dedicated trusted network CIDR can also be used, provided every member is trusted to assert forwarding headers. Leave the backend port unpublished.
 
@@ -1121,15 +1182,19 @@ can instead be extended together with its dashboard membership in another file. 
 their files are preserved. Duplicating a page requires a complete safe copy
 of its layout and widgets.
 
-Named dashboards can be added from the selected page, renamed, removed,
-and reordered where the source is verified. New dashboards require compatible
-access rules. Renaming or removing a dashboard that appears in a guest or named access rule would also
+Named dashboards can be added, renamed, removed, and reordered where the
+source is verified. **Add dashboard** requires an explicit initial page choice.
+Choose **Use existing page** to share an eligible page across dashboards.
+Changes to the page apply everywhere it is used. Choose **Create new page**
+to provide an independent page name and initial column layout. The editor
+creates the dashboard and its new page together in one Apply. New dashboards
+require compatible access rules. Renaming or removing a dashboard that appears in a guest or named access rule would also
 require a policy edit. The dashboard menu shows **Remove dashboard** for every
 named dashboard other than Default; the action is disabled with an explanation
 when access rules or source verification prevent removal. **Default** cannot
 be renamed or removed. For an omitted dashboard mapping, **Add dashboard**
 can materialize Default with all existing page routes in their original order
-and create a named dashboard from the selected page. It requires literal page
+and create a named dashboard with the initial page you choose. It requires literal page
 identities (at most 256 pages) and a verified top-level insertion point in the
 root configuration.
 Removal preserves all page definitions and can detach a complete dashboard
@@ -1203,10 +1268,38 @@ and provider connectivity settings have their own configuration.
 
 #### Approved provider profiles
 
-An operator can configure a provider definition under
-`server.config-inspector.editor.provider-profiles`. Grant separately through
-`auth.config-editor-profile-writers`. The named principal must also have
-ordinary editor access and access to every dashboard and page.
+An approved provider profile is a reusable recipe for adding a widget that
+reads from a service or an approved file. Use profiles when dashboard editors
+need to place the same integration on several pages, or when an administrator
+wants editors to use a service without granting access to its credentials,
+request settings, or server paths. Profiles are optional. An operator can
+continue to configure widgets directly in YAML.
+
+##### Use a profile in the visual editor
+
+1. Open **Edit config** and select the destination in **Layout**, such as a
+   page column or the appropriate micro-widget area. Choose a compatible recipe
+   in **Add widget from provider profile**.
+2. To reconfigure an existing widget, select it and choose a recipe of the
+   same type in **Replace widget from provider profile**. Replacement uses
+   the entire approved definition, including its initial presentation settings.
+3. To delete a widget where source and layout rules permit, select it and
+   choose **Remove profiled widget**. Review each operation in
+   **Review & apply** and confirm with **Apply changes**.
+
+After adding a widget, use **Settings** for the presentation controls that
+Glance makes available for that item, such as its title where editable. The
+administrator still controls the approved destinations, credentials, request
+settings, and file paths. To change how the widget reaches a service, have an
+administrator approve another recipe and replace the widget with it.
+
+##### Share a read-only operations status widget
+
+Suppose your operations status service returns
+`{"status":{"summary":"All services healthy"}}`. Define a Custom API recipe
+to request that endpoint with a read-only credential and show only its public
+summary. Merge this example into an already enabled editor configuration for
+an existing local account named `dashboard-editor`.
 
 ```yaml
 server:
@@ -1214,19 +1307,31 @@ server:
     editor:
       restricted-templates: true
       provider-profiles:
-        service-summary:
+        operations-status:
           type: custom-api
           settings:
-            title: Service summary
-            url: https://monitor.example.org/summary
+            title: Operations status
+            url: https://monitor.example.org/api/status
             method: GET
             headers:
-              Authorization: "${GLANCE_SUMMARY_AUTHORIZATION}"
-            template: <p>Service summary</p>
+              Authorization: "${GLANCE_STATUS_AUTHORIZATION}"
+            editor-template-json-fields: [status.summary]
+            template: '<p>{{ .EditorValue "status.summary" }}</p>'
 auth:
   config-editor-profile-writers:
-    local-users: [reviewer]
+    local-users: [dashboard-editor]
 ```
+
+Set `GLANCE_STATUS_AUTHORIZATION` in the Glance process environment to the
+complete header value, including the `Bearer` prefix if your service uses it.
+The editor chooses `operations-status` in Layout. The widget renders the status
+summary, and its YAML keeps the credential reference.
+
+##### Administrator setup and request boundaries
+
+Define recipes under `server.config-inspector.editor.provider-profiles` and
+grant each authorized user through `auth.config-editor-profile-writers`. Users
+also need ordinary editor access and access to every dashboard and page.
 
 Add `micro: true` to target a footer or status-bar micro-widget. Each
 `settings` mapping uses the chosen widget's canonical YAML fields.
@@ -1241,7 +1346,6 @@ compiled from the copied definition. Ordinary presentation defaults can
 apply. Operator request defaults for headers, basic authentication, timeouts,
 TLS overrides, proxies, limits and refresh schedules are excluded, including
 for child requests.
-Use a new approved definition to change a copied request.
 
 Copied providers use their configured HTTP(S) origins and the selected
 provider's built-in service endpoints. The scheme, host and effective port
@@ -1255,21 +1359,22 @@ operator-managed YAML modes. A Docker recipe must name the socket or endpoint.
 Image requests through Glance's resource proxy continue under its separately
 configured origin allowlist.
 
+##### Existing copies, removal and downgrade
+
+Profiles are creation recipes. Each widget has its own YAML definition and
+does not follow later changes to the catalog. Modifying a recipe, disabling it
+with `disabled: true`, or removing it changes the choices available in the
+editor. Revoking a profile grant removes that user's profile actions. Existing
+widgets continue to use their copied settings and credential references.
+To withdraw runtime access, remove or edit those widget definitions or revoke
+the credential at its source. Disabled recipes still participate in ordinary
+configuration parsing and variable expansion.
+
 Existing YAML without the marker keeps its prior request behavior. This
 includes earlier copies. Replacing an older definition from an approved
 profile applies the new policy. Before downgrading to a build that predates
 the policy, remove or disable affected widgets. Older builds can ignore the
 marker.
-
-An administrator can add a widget from a compatible preset, or replace a
-verified widget with a preset for the same type. Replacement changes its
-entire definition. Changing or removing the catalog entry, setting
-`disabled: true` on it, or revoking the profile grant changes future editor
-authorization. Existing widgets still use their own YAML and credential
-references. Removing runtime access requires removing or editing those
-definitions or revoking the credentials at their source. Disabled catalog
-entries still participate in ordinary configuration parsing and variable
-expansion.
 
 A granted profile writer can remove a source-proven marked widget after its
 recipe changes or disappears. For an earlier unmarked copy, a current matching
@@ -1685,10 +1790,10 @@ Specify a URL to a custom image to use instead of the "G" found in the navigatio
 Specify a URL to a custom image to use for the favicon.
 
 #### `app-name`
-Specify the name of the web app shown in browser tab and PWA.
+Specify the name of the web app used by the browser and in the installed app. The installed app opens the dashboard at the configured `server.base-url`.
 
 #### `app-icon-url`
-Specify URL for PWA and browser tab icon (512x512 PNG).
+Specify the installed app icon (512 × 512 PNG). Use `favicon-url` for the browser tab icon.
 
 #### `app-background-color`
 Specify background color for PWA. Must be a valid CSS color.
@@ -1877,17 +1982,21 @@ RSS article ordering supports `sort: chronological` (default), `sort: rarity`, a
 
 Uses the normal RSS `feeds`, `limit`, ordering, HTTP, cache, and recovery configuration while presenting returned entries compactly.
 
+Use the full RSS widget for article thumbnails, descriptions, categories or
+collapsible lists. The compact renderer uses article titles and links and can
+show source or publication information in the Status Bar.
+
 ### Environment
 
 Uses the native Environment widget data. By default the compact item shows US AQI/category and UV/category. Optional `display` values are `air-quality`, `uv`, and `pollen`. Location and pollen-provider settings remain the normal Environment configuration.
 
 ### Astronomy
 
-Uses the native Astronomy snapshot. The default compact item shows moon phase, illumination, and sunset. Optional `display` values are `moon-phase`, `illumination`, `sunrise`, `sunset`, `moonrise`, `moonset`, `next-phase`, and `next-event`. Existing Astronomy `sections` continue to control canonical computation and are not replaced by `display`.
+Uses the native Astronomy snapshot. The default compact item shows moon phase, illumination, and sunset. Optional `display` values are `moon-phase`, `illumination`, `sunrise`, `sunset`, `moonrise`, `moonset`, `next-phase`, and `next-event`. Use `display` to select compact items. The full widget's `sections` setting controls its visible sections and whether the snapshot includes bright stars.
 
 ### Astrology
 
-Uses the native Astrology snapshot. The default compact item shows Sun and Moon zodiac positions. Optional `display` values are `sun`, `moon`, `aspect`, and `next-event`. Existing Astrology `sections` remain canonical widget configuration.
+Uses the native Astrology snapshot. The default compact item shows Sun and Moon zodiac positions. Optional `display` values are `sun`, `moon`, `aspect`, and `next-event`. Use `display` for the compact item and `sections` for the full widget layout.
 
 ### Server Stats
 
@@ -1911,9 +2020,15 @@ Uses the native Now Playing sessions and emits one compact item per returned ses
 
 ### Custom API
 
-Uses the same locked compact JSON contract documented for Status Bar Custom API usage. A primary `url` is required; missing URLs produce a recoverable widget configuration error. The compact contract is shared by both micro-widget containers; arbitrary Custom API templates, tables, charts, options, and subrequests are not accepted in micro mode.
+Uses the [compact Custom API configuration](widgets/custom-api.md#status-bar-usage) and [response envelope](widgets/status-bar.md#widgets) shared with the Status Bar. A primary `url` is required. Missing URLs produce a recoverable widget configuration error.
 
 Provider-backed Astronomy, Astrology, Custom API, DNS Stats, Docker, Environment, Markets, Monitor, Now Playing, Releases, Repository, RSS, Server Stats, and Weather micro-widgets reuse their canonical widget initialization, provider, refresh, recovery, defaults, and live-update behavior. Bookmark, Clock, and Link remain lightweight and require no provider refresh. See [Adding a micro-widget](adding-a-micro-widget.md) for the shared registry and implementation contract.
+
+Micro-widgets use compact item content instead of the full widget heading.
+Use the link and icon options described for the individual micro-widget.
+The shared widget `title-url`, `hide-header`, and `css-class` settings do not
+create, hide, or style a compact item heading. A configured `title` can still
+identify a source in a Status Bar error.
 
 
 ## Pages & Columns
@@ -1942,19 +2057,20 @@ pages:
 
 When [named dashboards](#named-dashboards) are configured, pages are still defined only once under `pages`, but each dashboard controls which pages appear in its navigation and in what order.
 
-### Properties
+#### Properties
 | Name | Type | Required | Default |
 | ---- | ---- | -------- | ------- |
 | name | string | yes | |
 | icon | string | no | |
 | slug | string | no | |
-| width | string | no | |
-| desktop-navigation-width | string | no | |
+| width | string | no | `default` |
+| desktop-navigation-width | string | no | `default` |
 | center-vertically | boolean | no | false |
 | hide-desktop-navigation | boolean | no | false |
 | show-mobile-header | boolean | no | false |
 | head-widgets | array | no | |
 | bottom-widgets | array | no | |
+| theme | object | no | inherited |
 | columns | array | yes | |
 
 #### `name`
@@ -1967,6 +2083,19 @@ Page icons are configured directly on individual pages and do not participate in
 
 #### `slug`
 The URL friendly version of the title which is used to access the page. For example if the title of the page is "RSS Feeds" you can make the page accessible via `localhost:8080/feeds` by setting the slug to `feeds`. If not defined, it will automatically be generated from the title.
+
+Generated slugs are lowercase, replace consecutive whitespace and URL separators
+(`/`, `\\`, `?`, `#`, and `%`) with a hyphen, and remove leading and trailing
+hyphens. For example, `RSS / Feeds` becomes `rss-feeds` and `Week #2` becomes
+`week-2`. Explicit nonempty slugs are not normalized.
+
+Effective page slugs must be nonempty, unique, and must not conflict with reserved
+Glance routes.
+
+When upgrading from an earlier version, review automatically generated slugs for
+titles containing these separators. Update affected dashboard memberships,
+authorization page references, bookmarks, and external links as necessary.
+Configuration references are not automatically rewritten.
 
 #### `width`
 The maximum width of the page on desktop. Possible values are `default`, `slim` and `wide`.
@@ -2062,6 +2191,10 @@ pages:
 Preview:
 
 
+#### `theme`
+
+Overrides the current base theme for this page. Omitted properties inherit from the selected base theme. See [theme resolution and inheritance](themes.md#theme-resolution-and-inheritance) for precedence and custom CSS layering.
+
 ### Named dashboards
 
 Named dashboards allow the same configured pages to be organized into multiple independently addressable navigation sets.
@@ -2109,6 +2242,11 @@ dashboards:
 ```
 
 Dashboard entries reference pages by their slug. If a page does not explicitly define a `slug`, its automatically generated slug is used.
+
+Named dashboard routes use the same title-to-slug normalization as pages.
+Review external links and possible page/dashboard route collisions when upgrading
+configurations with separator-containing dashboard names. Authorization dashboard
+references continue to use the configured dashboard name.
 
 Preview:
 
@@ -2242,7 +2380,7 @@ pages:
         widgets: ...
 ```
 
-### Properties
+#### Properties
 | Name | Type | Required |
 | ---- | ---- | -------- |
 | size | string | yes |

@@ -126,6 +126,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 | sock-path | string | no | /var/run/docker.sock |
 | category | string | no | |
 | running-only | boolean | no | false |
+| containers | mapping of container names to label overrides | no | |
 
 ### `hide-by-default`
 Whether to hide the containers by default. If set to `true` you'll have to manually add a `glance.hide: false` label to each container you want to display. By default all containers will be shown and if you want to hide a specific container you can add a `glance.hide: true` label.
@@ -164,7 +165,7 @@ When `group-by` is omitted, the widget retains its existing flat presentation.
 ### `sock-path`
 The path to the Docker socket. This can also be a [remote socket](https://docs.docker.com/engine/daemon/remote-access/) or proxied socket using something like [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy).
 
-If the socket path starts with `tcp://` or `http://`, it will be treated as a remote socket. Anything else will be treated as a path to a Unix socket.
+Values starting with `tcp://`, `http://`, or `https://` target a remote Docker endpoint. `tcp://` uses HTTP. The default ports are 80 for HTTP and 443 for HTTPS. Other values are Unix socket paths.
 
 ### `category`
 Filter to only the containers which have this category specified via the `glance.category` label. Useful if you want to have multiple containers widgets, each showing a different set of containers.

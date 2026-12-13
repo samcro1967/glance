@@ -85,8 +85,8 @@
     {{ if .Typography.Headings.TextColor }}--theme-heading-text-color: {{ .Typography.Headings.TextColor.String | safeCSS }};{{ end }}
 
 
-    {{ if .Page.BackgroundImage }}--theme-page-background-image: url("{{ .Page.BackgroundImage }}");{{ end }}
-    {{ if .Page.BackgroundPosition }}--theme-page-background-position: {{ .Page.BackgroundPosition }};{{ end }}
+    {{ if .Page.BackgroundImage }}--theme-page-background-image: url("{{ .PageBackgroundImageURL }}");{{ end }}
+    {{ if .Page.BackgroundPosition }}--theme-page-background-position: {{ .PageBackgroundPositionCSS }};{{ end }}
     {{ if .Page.BackgroundSize }}--theme-page-background-size: {{ .Page.BackgroundSize }};{{ end }}
     {{ if .Page.BackgroundRepeat }}--theme-page-background-repeat: {{ .Page.BackgroundRepeat }};{{ end }}
     {{ if .Page.BackgroundAttachment }}--theme-page-background-attachment: {{ .Page.BackgroundAttachment }};{{ end }}

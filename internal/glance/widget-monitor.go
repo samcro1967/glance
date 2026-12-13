@@ -241,6 +241,7 @@ func (widget *monitorWidget) setDefaultBasicAuth(value basicAuthDefaults) {
 }
 
 func (widget *monitorWidget) setDefaultNewTab(value bool) {
+	widget.widgetBase.setDefaultNewTab(value)
 	for i := range widget.Sites {
 		site := &widget.Sites[i]
 

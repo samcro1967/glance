@@ -1177,6 +1177,7 @@ widgets.calendar.css-class
 widgets.calendar.first-day-of-week
 widgets.calendar.hide-header
 widgets.calendar.icon
+widgets.calendar.new-tab
 widgets.calendar.sources[].timeout
 widgets.calendar.sources[].title
 widgets.calendar.title

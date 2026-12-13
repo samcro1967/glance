@@ -2,6 +2,7 @@ package glance
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,38 @@ func TestCalendarStaticLifecycle(t *testing.T) {
 
 	if len(widget.Render()) == 0 {
 		t.Fatal("static calendar did not render")
+	}
+}
+
+func TestCalendarNewTabFromConfiguration(t *testing.T) {
+	for _, test := range []struct {
+		name, defaults, instance string
+		want                     bool
+	}{
+		{"omitted", "", "", true},
+		{"global false", "widget-defaults: {global: {new-tab: false}}\n", "", false},
+		{"type true over global false", "widget-defaults: {global: {new-tab: false}, types: {calendar: {new-tab: true}}}\n", "", true},
+		{"instance false over type true", "widget-defaults: {types: {calendar: {new-tab: true}}}\n", "new-tab: false, ", false},
+		{"instance true over global false", "widget-defaults: {global: {new-tab: false}}\n", "new-tab: true, ", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := test.defaults + "pages: [{name: Calendar, columns: [{size: full, widgets: [{type: calendar, " + test.instance + "sources: [{url: 'https://example.invalid/calendar.ics'}]}]}]}]\n"
+			cfg, err := newConfigFromYAML([]byte(input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, issue := range configValidationIssues(cfg) {
+				t.Error(issue)
+			}
+			widget := cfg.Pages[0].Columns[0].Widgets[0].(*calendarWidget)
+			if widget.OpenLinksInNewTab != test.want {
+				t.Errorf("new tab = %v, want %v", widget.OpenLinksInNewTab, test.want)
+			}
+			widget.ContentAvailable = true
+			if want := fmt.Sprintf(`data-calendar-open-links-in-new-tab="%t"`, test.want); !strings.Contains(string(widget.Render()), want) {
+				t.Errorf("rendered Calendar missing %s", want)
+			}
+		})
 	}
 }
 

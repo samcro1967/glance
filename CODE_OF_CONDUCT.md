@@ -45,11 +45,9 @@ We agree to restrict the following behaviors in our community. Instances, threat
 
 Tensions can occur between community members even when they are trying their best to collaborate. Not every conflict represents a Code of Conduct violation, and this Code of Conduct reinforces encouraged behaviors and norms that can help avoid conflicts and minimize harm.
 
-When an incident does occur, it is important to report it promptly.
+This project currently has no confidential maintainer reporting channel. If conduct on GitHub violates GitHub's policies, report it to GitHub Support using [GitHub's abuse reporting process](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam).
 
-To report a possible violation, contact the project maintainer privately using **2319445+samcro1967@users.noreply.github.com**.
-
-Reports of violations will be taken seriously and reviewed in a timely manner. Information concerning a report will be kept confidential to the extent reasonably possible while investigating and addressing the issue.
+Keep sensitive complaints out of public repository issues. The project's private security vulnerability reporting process is reserved for security vulnerabilities.
 
 ## Addressing and Repairing Harm
 

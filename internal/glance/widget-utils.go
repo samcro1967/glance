@@ -2,6 +2,7 @@ package glance
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"encoding/xml"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -528,6 +530,38 @@ func newProviderHTTPClient(timeouts ...durationField) *http.Client {
 		timeout = timeouts[0]
 	}
 	return newHTTPClient(timeout, false)
+}
+
+// Identify an HTTP representation before adding cached response validators.
+func httpResourceRequestKey(request *http.Request, timeout durationField, allowInsecure bool, additionalIdentity ...string) [32]byte {
+	var builder strings.Builder
+	if editorProviderNetworkFor(request.Context()) != nil {
+		builder.WriteByte(0)
+	}
+	for _, part := range []string{request.Method, request.URL.String(), strconv.FormatInt(int64(resolveHTTPRequestTimeout(timeout)), 10), strconv.FormatBool(allowInsecure)} {
+		builder.WriteString(part)
+		builder.WriteByte(0)
+	}
+	for _, part := range additionalIdentity {
+		builder.WriteString(part)
+		builder.WriteByte(0)
+	}
+	keys := make([]string, 0, len(request.Header))
+	for key := range request.Header {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		builder.WriteString(key)
+		builder.WriteByte(0)
+		values := append([]string(nil), request.Header.Values(key)...)
+		sort.Strings(values)
+		for _, value := range values {
+			builder.WriteString(value)
+			builder.WriteByte(0)
+		}
+	}
+	return sha256.Sum256([]byte(builder.String()))
 }
 
 // resourceTimeoutPolicy normalizes explicit default/zero budgets to one cache

@@ -136,7 +136,7 @@ Each entry in `feeds` supports its own request and presentation options.
 | `limit` | integer | no | — | Maximum articles from this feed |
 | `tier` | integer | no | — | Feed priority for `sort: tier` (lower first) |
 | `item-link-prefix` | string | no | — | Prefix for relative item links |
-| `thumbnail-link-prefix` | string | no | — | Prefix for relative thumbnail links |
+| `thumbnail-link-prefix` | string | no | — | Override prefix for root-relative thumbnail links |
 | `timeout` | duration | no | inherited | Request timeout |
 | `allow-insecure` | boolean | no | `false` | Allows invalid or self-signed certificates |
 | `headers` | map | no | — | Additional HTTP request headers |
@@ -149,11 +149,15 @@ Limits the number of articles accepted from a specific feed. This is useful when
 
 ### `item-link-prefix`
 
-Adds a prefix when a feed returns relative article links and Glance cannot determine the correct base URL automatically.
+Prepends the configured string to each article link before validating the result. For example, use `https://example.com` for a feed that returns links such as `/posts/first`. Leave this setting empty to resolve relative links against the feed link and feed URL automatically.
 
 ### `thumbnail-link-prefix`
 
-Adds a prefix to relative thumbnail URLs returned by the feed.
+Overrides the prefix for root-relative thumbnail URLs beginning with a single `/`. For example, setting `thumbnail-link-prefix: https://cdn.example.com` converts `/images/article.jpg` into `https://cdn.example.com/images/article.jpg`.
+
+An optional path in the prefix is preserved. Absolute URLs and network-relative URLs beginning with `//` are not rewritten. Other relative URLs continue to use automatic resolution against the feed link or feed URL.
+
+When omitted, Glance resolves thumbnail URLs automatically. Resulting URLs must pass the existing HTTP/HTTPS URL validation; invalid candidates are skipped in favor of the next available thumbnail source.
 
 ### `timeout`
 

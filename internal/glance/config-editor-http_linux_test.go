@@ -443,7 +443,7 @@ func TestConfigEditorHTTPStatusWhileGenerationIsLocked(t *testing.T) {
 	writer := editorTestCookie(t, editor, "writer", now)
 	second := editorTestCookie(t, editor, "second", now)
 	const id = "synthetic-in-progress"
-	actor := editor.fingerprint("actor:"+string([]byte{byte(authMethodLocal)}), "writer")
+	actor := editor.actorFingerprint(authenticatedSession{Method: authMethodLocal, Principal: "writer"}, "https://editor.example")
 	key := configEditorRequestKey{actor, id}
 	editor.results[key] = configEditorResult{
 		expiry: now.Add(configEditorLifetime), code: http.StatusAccepted,
@@ -534,7 +534,7 @@ func TestConfigEditorScopedCapabilitiesRetainAndActivate(t *testing.T) {
 	if global.Revision != first.Revision || global.CSRF != first.CSRF || !global.Expires.Equal(first.Expires) || theme.Handle == "" || theme.File != field.File {
 		t.Fatal("scope switch changed the draft identity, expiry, or file group")
 	}
-	actor := editor.fingerprint("actor:"+string([]byte{byte(authMethodLocal)}), "writer")
+	actor := editor.actorFingerprint(authenticatedSession{Method: authMethodLocal, Principal: "writer"}, "https://editor.example")
 	if context := editor.contexts[actor]; len(context.handles) != len(global.Fields)+1 {
 		t.Fatal("context retained more than the active scope and draft")
 	}
@@ -783,7 +783,7 @@ func TestConfigEditorReceiptCapacityAndReplay(t *testing.T) {
 	}
 	// Fill the remaining receipt slots without doing unnecessary runtime
 	// work. No unexpired receipt may be evicted to accept a new transaction.
-	actor := editor.fingerprint("actor:"+string([]byte{byte(authMethodLocal)}), "writer")
+	actor := editor.actorFingerprint(authenticatedSession{Method: authMethodLocal, Principal: "writer"}, "https://editor.example")
 	editor.resultsMu.Lock()
 	for i := 18; i < configEditorMaxActorResults; i++ {
 		editor.results[configEditorRequestKey{actor, fmt.Sprintf("capacity-test-%06d", i)}] = configEditorResult{expiry: now.Add(configEditorLifetime)}
@@ -1186,5 +1186,134 @@ func TestConfigEditorCommentedDashboardMembershipCapabilities(t *testing.T) {
 				t.Errorf("page %d action %s available = %t, want %t", page, action, got, want)
 			}
 		}
+	}
+}
+
+func TestConfigEditorHTTPOriginIsolationAndReload(t *testing.T) {
+	const secure, plain, other = "https://editor.example", "http://lan.example:8092", "https://other.example"
+	editor, root, source := configEditorHTTPFixtureWithSourceTransform(t, editPersistenceFixture, false, func(source string) string {
+		return strings.Replace(source, "origin: "+secure, "allow-insecure: true\n      origins: ["+secure+", "+plain+"]", 1)
+	})
+	now := time.Now()
+	writer := editorTestCookie(t, editor, "writer", now)
+	reader := editorTestCookie(t, editor, "reader", now)
+	expired := editorTestCookie(t, editor, "writer", now.Add(-30*24*time.Hour))
+	send := func(destination, route, auth, origin, csrf, body string) *httptest.ResponseRecorder {
+		method := http.MethodGet
+		if body != "" {
+			method = http.MethodPost
+		}
+		request := httptest.NewRequest(method, destination+route, strings.NewReader(body))
+		if auth != "" {
+			request.AddCookie(&http.Cookie{Name: AUTH_SESSION_COOKIE_NAME, Value: auth})
+		}
+		if origin != "" {
+			request.Header.Set("Origin", origin)
+		}
+		if csrf != "" {
+			request.Header.Set("X-Glance-Config-CSRF", csrf)
+		}
+		if body != "" {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		response := httptest.NewRecorder()
+		editor.server.handler.ServeHTTP(response, request)
+		return response
+	}
+	const availability = configEditorPath + "/availability"
+	const transactions = configEditorPath + "/transactions"
+	for _, check := range []struct {
+		destination, cookie string
+		status              int
+	}{
+		{plain, writer, 200}, {secure, writer, 200}, {other, writer, 403},
+		{plain, reader, 403}, {plain, "", 401}, {plain, expired, 401},
+	} {
+		if got := send(check.destination, availability, check.cookie, "", "", "").Code; got != check.status {
+			t.Fatalf("%s availability = %d, want %d", check.destination, got, check.status)
+		}
+	}
+	capabilities := func(origin string) configEditorCapability {
+		t.Helper()
+		response := send(origin, configEditorPath, writer, "", "", "")
+		var capability configEditorCapability
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &capability) != nil || len(capability.Fields) == 0 {
+			t.Fatalf("invalid capabilities at %s: %d", origin, response.Code)
+		}
+		return capability
+	}
+	httpCapability, httpsCapability := capabilities(plain), capabilities(secure)
+	field := requireTestEditorPageField(t, httpCapability, 0, "center-vertically")
+	body := fmt.Sprintf("{\"requestId\":\"origin-specific-draft\",\"baseRevision\":%q,\"operations\":[{\"handle\":%q,\"value\":true}]}",
+		httpCapability.Revision, field.Handle)
+	if httpCapability.Revision == httpsCapability.Revision || httpCapability.CSRF == httpsCapability.CSRF {
+		t.Fatal("approved origins share editor authorization")
+	}
+	for _, check := range []struct {
+		destination, origin, csrf string
+		want                      int
+	}{
+		{plain, secure, httpCapability.CSRF, 403},
+		{secure, secure, httpCapability.CSRF, 409},
+		{plain, "", httpCapability.CSRF, 403},
+		{plain, plain, "", 403},
+		{plain, plain, "invalid-csrf", 403},
+		{plain, plain, httpsCapability.CSRF, 403},
+	} {
+		if got := send(check.destination, transactions, writer, check.origin, check.csrf, body).Code; got != check.want {
+			t.Fatalf("%s mutation from %s = %d, want %d", check.destination, check.origin, got, check.want)
+		}
+	}
+	if current, err := os.ReadFile(root); err != nil || string(current) != source {
+		t.Fatalf("rejected editor requests changed original bytes: %v", err)
+	}
+	if got := send(plain, transactions, writer, plain, httpCapability.CSRF, body).Code; got != 200 {
+		t.Fatalf("valid HTTP writer change rejected: %d", got)
+	}
+	if got := send(secure, transactions+"/origin-specific-draft", writer, "", "", "").Code; got != 404 {
+		t.Fatalf("HTTP receipt visible from HTTPS: %d", got)
+	}
+	if got := send(plain, transactions+"/origin-specific-draft", writer, "", "", "").Code; got != 200 {
+		t.Fatalf("HTTP receipt unavailable at its origin: %d", got)
+	}
+
+	reload := func(candidate string) {
+		t.Helper()
+		if err := os.WriteFile(root, []byte(candidate), 0600); err != nil {
+			t.Fatal(err)
+		}
+		parsed, config, err := readStartupConfig(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous, err := editor.generation.reload(editor.server, config, nil, nil, func(app *application) {
+			app.acceptInspectorSource(parsed, nil)
+			app.configEditor = editor
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		editor.generation.completeReload(previous)
+	}
+	withOther := strings.Replace(source, ", "+plain+"]", ", "+plain+", "+other+"]", 1)
+	reload(withOther)
+	if got := send(other, availability, writer, "", "", "").Code; got != 200 {
+		t.Fatalf("added origin unavailable: %d", got)
+	}
+	withoutHTTP := strings.Replace(withOther, ", "+plain, "", 1)
+	reload(withoutHTTP)
+	if got := send(plain, availability, writer, "", "", "").Code; got != 403 {
+		t.Fatalf("removed origin retained availability: %d", got)
+	}
+	reload(strings.Replace(withoutHTTP, "allow-insecure: true", "allow-insecure: false", 1))
+	if got := send(plain, transactions, writer, plain, httpCapability.CSRF, body).Code; got != 403 {
+		t.Fatalf("active session replayed a receipt after HTTP opt-in was disabled: %d", got)
+	}
+	if got := send(secure, availability, writer, "", "", "").Code; got != 200 {
+		t.Fatalf("existing HTTPS origin lost availability: %d", got)
+	}
+	reload(strings.Replace(source, "[writer, second]", "[second]", 1))
+	if got := send(plain, availability, writer, "", "", "").Code; got != 403 {
+		t.Fatalf("revoked writer retained availability: %d", got)
 	}
 }

@@ -466,6 +466,19 @@ func normalizeAndValidateCompiledConfigWithSources(
 			return diagnostic(line, fmt.Errorf("page slug %q is reserved", page.Slug))
 		}
 
+		line := rootLine
+		if sources != nil && p < len(sources.page) {
+			line = semanticSourceLine(sources.page[p].slug, sources.page[p].line, sources.pages, rootLine)
+		}
+
+		if strings.TrimSpace(page.Slug) == "" {
+			return diagnostic(line, fmt.Errorf("%s has an invalid slug", configPageDescription(page, p)))
+		}
+
+		if _, exists := pageSlugs[page.Slug]; exists {
+			return diagnostic(line, fmt.Errorf("page slug %q is duplicated", page.Slug))
+		}
+
 		pageSlugs[page.Slug] = struct{}{}
 
 		if page.Width == "default" {
@@ -692,7 +705,7 @@ func compileExpandedConfig(parsed *parsedYAMLConfig, logDefaults bool) (*config,
 }
 
 var envVariableNamePattern = regexp.MustCompile(`^[A-Z0-9_]+$`)
-var configVariablePattern = regexp.MustCompile(`(^|.)\$\{(?:([a-zA-Z]+):)?([a-zA-Z0-9_-]+)\}`)
+var configVariablePattern = regexp.MustCompile(`(\\)?\$\{(?:([a-zA-Z]+):)?([a-zA-Z0-9_-]+)\}`)
 
 // Parses variables defined in the config such as:
 // ${API_KEY}                                      - gets replaced with the value of the API_KEY environment variable
@@ -854,14 +867,9 @@ func (reads configVariableReads) expand(contents []byte, parsed *parsedYAMLConfi
 			return match
 		}
 
-		prefix := string(groups[1])
-		if prefix == `\` {
-			if len(match) >= 2 {
-				expandedBytes--
-				return match[1:]
-			} else {
-				return nil
-			}
+		if len(groups[1]) != 0 {
+			expandedBytes--
+			return match[1:]
 		}
 
 		typeAsString, variableName := string(groups[2]), string(groups[3])
@@ -879,14 +887,14 @@ func (reads configVariableReads) expand(contents []byte, parsed *parsedYAMLConfi
 		}
 
 		if reads.maxExpandedBytes > 0 {
-			expandedBytes += len(prefix) + len(parsedValue) - len(match)
+			expandedBytes += len(parsedValue) - len(match)
 			if expandedBytes > reads.maxExpandedBytes {
 				err = errors.New("configuration expansion exceeds its size limit")
 				errorLine = generatedLine
 				return nil
 			}
 		}
-		return []byte(prefix + parsedValue)
+		return []byte(parsedValue)
 	}
 
 	// Scan original source lines before substitution. Multiline scalar context

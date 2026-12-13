@@ -37,13 +37,13 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 
 | Property | Type | Required | Default |
 | --- | --- | --- | --- |
-| `widgets` | array | yes | — |
+| `widgets` | array | no | empty |
 
 ### `widgets`
 
 Child widgets rendered vertically in their configured order.
 
-A Stack cannot directly contain another `stack`, a `group`, or a `split-column`. Other widget types can be used as child widgets.
+A Stack cannot directly contain another `stack`, a `group`, or a `split-column`. A [Status Bar](status-bar.md) uses a page-level region.
 
 ## How it works
 

@@ -63,7 +63,7 @@ The producer reads Coraza WAF events from the configured Caddy log and reports d
 
 A request with an HTTP 403 status is classified as blocked. Rule 949110 is excluded when selecting the reported rule so the underlying detection rule is preferred over the final anomaly-score rule.
 
-The overall widget state is `ok` when no WAF activity is present or when detected malicious requests were blocked. It is `warning` when detections are present but none were blocked. Detected activity and unknown hosts are also highlighted as warning metrics when nonzero.
+The overall widget state is `ok` when no WAF activity is present or when at least one detection was blocked. It is `warning` when detections are present and none were blocked. The metrics show counts for detected activity and unknown hosts.
 
 Recent WAF events are included in the expandable section with the host, client address, rule, and whether the request was blocked.
 

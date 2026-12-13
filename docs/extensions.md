@@ -81,7 +81,7 @@ Charts use `chart-type` values `line`, `area`, `bar`, `pie`, `doughnut`, `sparkl
 ### `html`
 Displays the content as HTML. This requires the user to have the `allow-potentially-dangerous-html` property set to `true`, otherwise the content will be shown as plain text. Enabling the option means the Glance administrator trusts the extension endpoint to provide raw HTML inside the Glance page context; it is not merely a formatting toggle.
 
-Extension requests may include headers or Basic Authentication. When credentials or custom headers are configured, Glance follows redirects only when the redirect remains on the same origin (scheme, host, and effective port). This prevents extension credentials from being forwarded to another origin. Public extension requests without configured credentials retain normal HTTP redirect behavior.
+Extension requests may include headers or Basic Authentication. With redirects enabled, credentials and custom headers restrict redirects to the original scheme, host, and effective port. Public requests without those settings follow ordinary HTTP redirects by default. The [Extension widget](widgets/extension.md#follow-redirects) can disable redirects with `follow-redirects: false`.
 
 
 #### Using existing classes and functionality
