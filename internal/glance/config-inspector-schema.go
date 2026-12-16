@@ -1,6 +1,7 @@
 package glance
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -81,6 +82,9 @@ var configInspectorPageFields = map[string]string{
 }
 
 func inspectorWidgetFieldKind(widgetType, name string) string {
+	if widgetType == "rss" && (name == "include" || name == "exclude") {
+		return "rss-filter-list"
+	}
 	if (name == "mode" || name == "speed") && widgetType != "status-bar" {
 		return ""
 	}
@@ -124,6 +128,24 @@ var configInspectorSchema = sync.OnceValue(func() []configInspectorType {
 
 func (b *configInspectorBuilder) configuredField(name, kind string, key, node *yaml.Node) configInspectorField {
 	field := configInspectorField{Name: name, State: "redacted", Source: b.location(node)}
+	if kind == "rss-filter-list" {
+		if !b.safeScalar(key) || node == nil || node.Kind != yaml.SequenceNode || node.Anchor != "" || len(node.Content) > 100 {
+			return field
+		}
+		values := make([]string, 0, len(node.Content))
+		for _, entry := range node.Content {
+			if !b.safeScalar(entry) || entry.ShortTag() != "!!str" || validateRSSFilterRules([]string{entry.Value}, nil) != nil || strings.Contains(entry.Value, "${") {
+				return field
+			}
+			values = append(values, entry.Value)
+		}
+		encoded, err := json.Marshal(values)
+		if err == nil {
+			value := string(encoded)
+			field.State, field.Value = "configured", &value
+		}
+		return field
+	}
 	if !b.safeScalar(key) || !b.safeScalar(node) {
 		return field
 	}
@@ -171,6 +193,20 @@ func (b *configInspectorBuilder) widgetFields(node *yaml.Node, item widget, name
 	var resolved widgetDefaultValues
 	if hasBase && usesDefaults {
 		resolved = resolveWidgetInstanceDefaults(item, base, b.config.WidgetDefaults)
+	}
+	if name == "rss" {
+		if _, feeds := inspectorKeyValue(node, "feeds"); feeds != nil && feeds.Kind == yaml.SequenceNode {
+			for index, feed := range feeds.Content {
+				if feed.Kind != yaml.MappingNode {
+					continue
+				}
+				for _, filter := range []string{"include", "exclude"} {
+					if key, value := inspectorKeyValue(feed, filter); value != nil {
+						fields = append(fields, b.configuredField(fmt.Sprintf("feeds[%d].%s", index+1, filter), "rss-filter-list", key, value))
+					}
+				}
+			}
+		}
 	}
 	for _, descriptor := range configInspectorSchema() {
 		if descriptor.Type != name || descriptor.Kind != kind {

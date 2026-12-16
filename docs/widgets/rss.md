@@ -60,6 +60,8 @@ The RSS widget supports four layouts:
 | `thumbnail-height` | float | no | style default |
 | `card-height` | float | no | style default |
 | `limit` | integer | no | `25` |
+| `include` | array of strings | no | — |
+| `exclude` | array of strings | no | — |
 | `preserve-order` | boolean | no | `false` |
 | `sort` | string | no | `chronological` |
 | `rarity-base` | float | no | `72` |
@@ -134,6 +136,8 @@ Each entry in `feeds` supports its own request and presentation options.
 | `hide-categories` | boolean | no | `false` | Applies to `detailed-list` |
 | `hide-description` | boolean | no | `false` | Applies to `detailed-list` |
 | `limit` | integer | no | — | Maximum articles from this feed |
+| `include` | array of strings | no | — | Additional feed-specific required words or phrases |
+| `exclude` | array of strings | no | — | Additional feed-specific excluded words or phrases |
 | `tier` | integer | no | — | Feed priority for `sort: tier` (lower first) |
 | `item-link-prefix` | string | no | — | Prefix for relative item links |
 | `thumbnail-link-prefix` | string | no | — | Override prefix for root-relative thumbnail links |
@@ -142,6 +146,34 @@ Each entry in `feeds` supports its own request and presentation options.
 | `headers` | map | no | — | Additional HTTP request headers |
 | `basic-auth` | object | no | — | HTTP Basic Authentication credentials |
 | `use-playwright` | boolean | no | `false` | Fetch supported Reddit Atom feeds through Chromium |
+
+### Article filtering: `include` and `exclude`
+
+Both fields are optional at the widget and per-feed levels. Each is a YAML list of literal words or contiguous phrases, matched case-insensitively against the article title, description/content, and categories (not the article URL). HTML markup is removed before comparison. A phrase must occur in order; it is not a search expression or regular expression. The beginning and end of a word or phrase are respected, so `go` does not match `google`. Punctuation is literal: `C++`, `C#`, `.NET`, `AT&T`, and `self-hosted` require no regex escaping. Quote YAML-sensitive strings as needed.
+
+Within each include list, **any** matching entry is sufficient; the same OR semantics apply to exclude lists. An article must satisfy *each configured include level* (widget and feed), and **any exclude match rejects it**, even when an include also matches. An omitted include list imposes no restriction. With neither property configured, behavior is unchanged. Filtering occurs before the per-feed article limit and before aggregate sorting and limits; excluded entries do not occupy those slots.
+
+```yaml
+- type: rss
+  title: Technology
+  include:
+    - Docker
+    - Linux
+  exclude:
+    - sponsored
+  feeds:
+    - url: https://example.com/security.xml
+      include:
+        - security
+        - release
+      exclude:
+        - beta
+    - url: https://example.com/general.xml
+      exclude:
+        - advertisement
+```
+
+In this example, the first feed requires either Docker or Linux **and** either security or release; neither sponsored nor beta may match. The second feed requires Docker or Linux and rejects sponsored or advertisement. Changes are applied to newly refreshed content through the existing RSS lifecycle. No new network requests, authentication, or publishing endpoints are introduced.
 
 ### Per-feed `limit`
 

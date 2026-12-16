@@ -3242,6 +3242,10 @@ test-container-restart:
 config-editor-check:
 	@bash testdata/visual/run.sh config-editor
 
+.PHONY: config-editor-rss-filter-check
+config-editor-rss-filter-check:
+	@bash testdata/visual/run.sh config-editor-rss-filter
+
 config-editor-origins-check:
 	@bash testdata/visual/run.sh config-editor-origins
 

@@ -32,6 +32,8 @@ type rssWidget struct {
 	browserConfig    redditBrowserConfig `yaml:"-"`
 	widgetBase       `yaml:",inline"`
 	FeedRequests     []rssFeedRequest `yaml:"feeds"`
+	Include          []string         `yaml:"include"`
+	Exclude          []string         `yaml:"exclude"`
 	Style            string           `yaml:"style"`
 	ThumbnailHeight  float64          `yaml:"thumbnail-height"`
 	CardHeight       float64          `yaml:"card-height"`
@@ -70,7 +72,13 @@ func (widget *rssWidget) initialize() error {
 		widget.CardHeight = 0
 	}
 
+	if err := validateRSSFilterRules(widget.Include, widget.Exclude); err != nil {
+		return fmt.Errorf("RSS widget filters: %w", err)
+	}
 	for i := range widget.FeedRequests {
+		if err := validateRSSFilterRules(widget.FeedRequests[i].Include, widget.FeedRequests[i].Exclude); err != nil {
+			return fmt.Errorf("RSS feed %q filters: %w", widget.FeedRequests[i].URL, err)
+		}
 		if err := validateRSSBrowserFeed(widget.FeedRequests[i], widget.browserConfig); err != nil {
 			return err
 		}
@@ -169,6 +177,8 @@ type rssFeedRequest struct {
 	URL                 string               `yaml:"url"`
 	configuredFields    yamlConfiguredFields `yaml:"-"`
 	Title               string               `yaml:"title"`
+	Include             []string             `yaml:"include"`
+	Exclude             []string             `yaml:"exclude"`
 	HideCategories      bool                 `yaml:"hide-categories"`
 	HideDescription     bool                 `yaml:"hide-description"`
 	Limit               int                  `yaml:"limit"`
@@ -415,7 +425,7 @@ func (widget *rssWidget) fetchItemsFromFeedTask(ctx context.Context, request rss
 		})
 	}
 
-	return transformRSSFeedItems(request, feed, fetchedAt), nil
+	return transformRSSFeedItemsFiltered(request, feed, fetchedAt, widget.Include, widget.Exclude), nil
 }
 
 // updateCachedFeed applies a response only if the cache entry still matches
@@ -438,12 +448,11 @@ func (widget *rssWidget) updateCachedFeed(key [32]byte, previous, next *cachedRS
 }
 
 func transformRSSFeedItems(request rssFeedRequest, feed *gofeed.Feed, fetchedAt time.Time) []rssFeedItem {
-	feedItems := feed.Items
-	if request.Limit > 0 && len(feedItems) > request.Limit {
-		feedItems = feedItems[:request.Limit]
-	}
+	return transformRSSFeedItemsFiltered(request, feed, fetchedAt, nil, nil)
+}
 
-	items := make(rssFeedItemList, 0, len(feedItems))
+func transformRSSFeedItemsFiltered(request rssFeedRequest, feed *gofeed.Feed, fetchedAt time.Time, include, exclude []string) []rssFeedItem {
+	items := make(rssFeedItemList, 0, len(feed.Items))
 
 	channelURL := ""
 	if strings.TrimSpace(feed.Link) == "" {
@@ -459,8 +468,14 @@ func transformRSSFeedItems(request rssFeedRequest, feed *gofeed.Feed, fetchedAt 
 		channelURL = resolveRSSURL(feed.Link, request.URL)
 	}
 
-	for i := range feedItems {
-		item := feedItems[i]
+	for i := range feed.Items {
+		item := feed.Items[i]
+		if !rssItemMatchesFilters(item, include, exclude) || !rssItemMatchesFilters(item, request.Include, request.Exclude) {
+			continue
+		}
+		if request.Limit > 0 && len(items) >= request.Limit {
+			break
+		}
 
 		rssItem := rssFeedItem{
 			ChannelURL: channelURL,
