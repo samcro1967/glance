@@ -287,7 +287,7 @@ func (widget *rssWidget) fetchItemsFromFeeds(ctx context.Context) (rssFeedItemLi
 	failed := 0
 	var firstFailure error
 	entries := make(rssFeedItemList, 0, len(feeds)*10)
-	seen := make(map[string]struct{})
+	firstFeedByLink := make(map[string]int)
 
 	for i := range feeds {
 		if errs[i] != nil {
@@ -301,11 +301,15 @@ func (widget *rssWidget) fetchItemsFromFeeds(ctx context.Context) (rssFeedItemLi
 		}
 
 		for _, item := range feeds[i] {
-			if _, exists := seen[item.Link]; exists {
-				continue
+			// A shared URL is only a duplicate when an earlier feed
+			// contributed it. Missing links do not identify articles.
+			if item.Link != "" {
+				if firstFeed, exists := firstFeedByLink[item.Link]; exists && firstFeed != i {
+					continue
+				}
+				firstFeedByLink[item.Link] = i
 			}
 			entries = append(entries, item)
-			seen[item.Link] = struct{}{}
 		}
 	}
 

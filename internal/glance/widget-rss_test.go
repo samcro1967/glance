@@ -407,3 +407,128 @@ func TestRSSBrowserConfigurationAssigned(t *testing.T) {
 		t.Fatal("RSS widget did not receive shared Playwright configuration")
 	}
 }
+
+func TestRSSCrossFeedDeduplication(t *testing.T) {
+	feeds := map[string]string{
+		"/unlinked-a": `<item><title>Note one</title><guid isPermaLink="false">1</guid></item>
+			<item><title>Note two</title><guid isPermaLink="false">2</guid></item>
+			<item><title>Note three</title><guid isPermaLink="false">3</guid></item>`,
+		"/unlinked-b": `<item><title>Other note</title><guid isPermaLink="false">4</guid></item>`,
+		"/shared-a": `<item><title>Discard first</title><link>https://example.com/changelog</link></item>
+			<item><title>Discard second</title><link>https://example.com/changelog</link></item>
+			<item><title>Unique A</title><link>https://example.com/a</link></item>`,
+		"/shared-b": `<item><title>Later shared</title><link>https://example.com/changelog</link></item>
+			<item><title>Unique B</title><link>https://example.com/b</link></item>`,
+		"/invalid": `<item><title>Invalid first</title><link>javascript:alert(1)</link></item>
+			<item><title>Invalid second</title><link>javascript:alert(2)</link></item>`,
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		feed, ok := feeds[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = fmt.Fprintf(w, `<rss version="2.0"><channel><title>Test feed</title><description>Fixture</description>%s</channel></rss>`, feed)
+	}))
+	defer server.Close()
+
+	for _, tc := range []struct {
+		name         string
+		paths        []string
+		excludeFirst []string
+		want         []string
+	}{
+		{"unlinked-single-feed", []string{"/unlinked-a"}, nil, []string{"Note one", "Note two", "Note three"}},
+		{"unlinked-multiple-feeds", []string{"/unlinked-a", "/unlinked-b"}, nil, []string{"Note one", "Note two", "Note three", "Other note"}},
+		{"shared-link-single-feed", []string{"/shared-a"}, nil, []string{"Discard first", "Discard second", "Unique A"}},
+		{"shared-link-multiple-feeds", []string{"/shared-a", "/shared-b"}, nil, []string{"Discard first", "Discard second", "Unique A", "Unique B"}},
+		{"reversed-feed-precedence", []string{"/shared-b", "/shared-a"}, nil, []string{"Later shared", "Unique B", "Unique A"}},
+		{"filtered-earlier-feed", []string{"/shared-a", "/shared-b"}, []string{"discard"}, []string{"Unique A", "Later shared", "Unique B"}},
+		{"invalid-links", []string{"/invalid"}, nil, []string{"Invalid first", "Invalid second"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			widget := &rssWidget{}
+
+			for _, path := range tc.paths {
+				widget.FeedRequests = append(widget.FeedRequests, rssFeedRequest{URL: server.URL + path})
+			}
+			widget.FeedRequests[0].Exclude = tc.excludeFirst
+
+			if err := widget.initialize(); err != nil {
+				t.Fatal(err)
+			}
+
+			items, err := widget.fetchItemsFromFeeds(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			titles := make([]string, 0, len(items))
+			for _, item := range items {
+				titles = append(titles, item.Title)
+			}
+
+			if strings.Join(titles, "|") != strings.Join(tc.want, "|") {
+				t.Errorf("titles = %v, want %v", titles, tc.want)
+			}
+		})
+	}
+}
+
+func TestRSSLinklessArticleRendering(t *testing.T) {
+	micro := &microRSS{}
+	widget := &micro.rssWidget
+	widget.ContentAvailable = true
+	widget.OpenLinksInNewTab = true
+	widget.Items = rssFeedItemList{
+		{
+			Title:       "Unlinked article",
+			ChannelName: "Test channel",
+		},
+		{
+			Title:       "Linked article",
+			ChannelName: "Test channel",
+			Link:        "https://example.com/article",
+		},
+	}
+
+	check := func(t *testing.T, html string) {
+		t.Helper()
+
+		if !strings.Contains(html, "Unlinked article") || !strings.Contains(html, "Linked article") {
+			t.Errorf("article title missing: %s", html)
+		}
+
+		if strings.Contains(html, `href=""`) || strings.Contains(html, "ZgotmplZ") {
+			t.Errorf("invalid article link rendered: %s", html)
+		}
+
+		if !strings.Contains(html, `href="https://example.com/article"`) {
+			t.Errorf("valid article link missing: %s", html)
+		}
+	}
+
+	for _, style := range []string{"", "detailed-list", "horizontal-cards", "horizontal-cards-2"} {
+		t.Run("widget-"+style, func(t *testing.T) {
+			widget.Style = style
+			check(t, string(widget.Render()))
+		})
+	}
+
+	t.Run("footer", func(t *testing.T) {
+		check(t, string(micro.Render()))
+	})
+
+	t.Run("status-bar-items", func(t *testing.T) {
+		items := micro.MicroItems(true)
+		if len(items) != 2 ||
+			items[0].URL != "" ||
+			items[0].RSSTitle != "Unlinked article" ||
+			items[1].URL != "https://example.com/article" ||
+			items[1].RSSTitle != "Linked article" {
+			t.Errorf("unexpected status bar items: %+v", items)
+		}
+	})
+}
