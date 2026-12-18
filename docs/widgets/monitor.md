@@ -60,7 +60,7 @@ This widget also supports the [shared widget properties](../widgets.md#shared-pr
 | show-failing-only | boolean | no | false |
 
 ### `show-failing-only`
-Shows only a list of failing sites when set to `true`.
+Shows only a list of failing sites when set to `true`. Filtering uses the same health status as each individual site: HTTP 200 and explicitly accepted alternate status codes are healthy, while other responses and request errors are failing.
 
 ### `style`
 Used to change the appearance of the widget. Possible values are `compact` and `grid-cards`.
