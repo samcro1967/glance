@@ -37,6 +37,7 @@ function initializeSearchBox(widget) {
     const clear = widget.querySelector(".search-clear-history");
     const limit = Number(widget.dataset.resultsLimit);
     const newTab = widget.dataset.newTab === "true";
+    const clearOnSearch = widget.dataset.clearOnSearch !== "false";
     const target = widget.dataset.target || "_blank";
     const openDomains = widget.dataset.openDomains === "true";
     const bangs = Array.from(widget.querySelectorAll(".search-bangs input"), element => ({
@@ -183,7 +184,11 @@ function initializeSearchBox(widget) {
             if (openedWindow != null) openedWindow.focus();
         } else window.location.href = url.href;
         lastQuery = input.value.trim();
-        input.value = "";
+        if (clearOnSearch) {
+            input.value = "";
+        } else if (submittedQuery !== null) {
+            input.value = submittedQuery;
+        }
         updateBang();
         close();
     }

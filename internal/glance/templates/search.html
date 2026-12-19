@@ -3,7 +3,7 @@
 {{ define "widget-content-classes" }}widget-content-frameless{{ end }}
 
 {{ define "widget-content" }}
-<div class="search widget-content-frame padding-inline-widget flex gap-15 items-center" data-widget="{{ .ID }}" data-default-search-url="{{ .SearchEngine }}" data-new-tab="{{ .NewTab }}" data-target="{{ .Target }}" data-open-domains="{{ .OpenDomains }}" data-local-search="{{ if .LocalSearch.Sources }}true{{ else }}false{{ end }}" data-suggestions="{{ .Suggestions }}" data-results-limit="{{ .ResultsLimit }}" data-focus-key="{{ .FocusKey }}" data-use-layout="{{ .UseLayout }}" data-history-storage="{{ .History.Storage }}" data-history-id="{{ .History.ID }}" data-history-limit="{{ .History.Limit }}" data-history-retention="{{ .History.RetentionDays }}">
+<div class="search widget-content-frame padding-inline-widget flex gap-15 items-center" data-widget="{{ .ID }}" data-default-search-url="{{ .SearchEngine }}" data-new-tab="{{ .NewTab }}" data-clear-on-search="{{ .ClearOnSearch }}" data-target="{{ .Target }}" data-open-domains="{{ .OpenDomains }}" data-local-search="{{ if .LocalSearch.Sources }}true{{ else }}false{{ end }}" data-suggestions="{{ .Suggestions }}" data-results-limit="{{ .ResultsLimit }}" data-focus-key="{{ .FocusKey }}" data-use-layout="{{ .UseLayout }}" data-history-storage="{{ .History.Storage }}" data-history-id="{{ .History.ID }}" data-history-limit="{{ .History.Limit }}" data-history-retention="{{ .History.RetentionDays }}">
     <div class="search-bangs">
         {{ range .Bangs }}
         <input type="hidden" data-shortcut="{{ .Shortcut }}" data-title="{{ .Title }}" data-url="{{ .URL }}" data-raw-query="{{ .RawQuery }}">

@@ -117,6 +117,44 @@ async function checkSearch(page) {
     await widget.locator('.search-clear-history').click();
     await waitFor(async () => !(await rows.allTextContents()).some(text => text.includes('history')), 'Clear Search history failed');
 
+    // Verify default clearing and opt-in query retention using actual widgets.
+    if (await widget.getAttribute("data-clear-on-search") !== "true")
+      throw new Error("Search clearing must remain enabled by default");
+    await input.fill("default clearing");
+    await input.press("Enter");
+    if (await input.inputValue() !== "")
+      throw new Error("Default Search did not clear the input");
+
+    const retained = page.locator(".visual-fixture-search-retained .search");
+    const retainedInput = retained.locator(".search-input");
+    if (await retained.getAttribute("data-clear-on-search") !== "false")
+      throw new Error("Explicit Search retention was not rendered");
+
+    await retainedInput.fill("retain this query");
+    await retainedInput.press("Enter");
+    if (await lastURL() !== "https://www.google.com/search?q=retain%20this%20query" ||
+        await retainedInput.inputValue() !== "retain this query")
+      throw new Error("Search did not retain the submitted query");
+
+    await retainedInput.fill("!gh refine this");
+    await retainedInput.press("Enter");
+    if (await lastURL() !== "https://github.com/search?q=refine%20this" ||
+        await retainedInput.inputValue() !== "!gh refine this" ||
+        await retained.locator(".search-bang").textContent() !== "GitHub")
+      throw new Error("Search retention did not preserve the active bang");
+
+    await retainedInput.fill("needle");
+    const suggestion = retained.locator(".search-result").filter({ hasText: "needle suggestion" }).first();
+    await suggestion.waitFor({ state: "visible" });
+    const submittedSuggestion = await suggestion.locator(".search-result-title").textContent();
+    await suggestion.click();
+    if (await retainedInput.inputValue() !== submittedSuggestion)
+      throw new Error("Search did not retain the selected suggestion");
+
+    await retainedInput.fill("");
+    await retainedInput.press("Escape");
+    console.log("PASS Search default clearing, retained query, bang and suggestion");
+
     await page.setViewportSize({ width: 390, height: 844 });
     // Glance displays only the selected column on mobile. Search is in this
     // page's small column, while its full-width column is selected by default.

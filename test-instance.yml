@@ -819,6 +819,20 @@ pages:
                   - title: Go
                     url: https://go.dev/
 
+          - type: search
+            title: Retained Search
+            css-class: visual-fixture-search-retained
+            search-engine: google
+            new-tab: true
+            clear-on-search: false
+            autofocus: false
+            suggestions: true
+            suggestion-engine: http://127.0.0.1:18089/search-suggestions?q={QUERY}
+            bangs:
+              - title: GitHub
+                shortcut: "!gh"
+                url: https://github.com/search?q={QUERY}
+
       - size: full
         widgets:
           - type: bookmarks
