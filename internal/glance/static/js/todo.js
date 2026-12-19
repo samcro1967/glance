@@ -1,7 +1,7 @@
 import { elem, fragment } from "./templating.js";
 import { animateReposition } from "./animations.js";
-import { clamp, Vec2, toggleableEvents, throttledDebounce } from "./utils.js";
-import { createPersonalState } from "./personal-state.js";
+import { clamp, Vec2, toggleableEvents } from "./utils.js";
+import { getSharedTodoList, newTodoTaskID } from "./todo-state.js";
 
 const trashIconSvg = `<svg fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
   <path fill-rule="evenodd" d="M5 3.25V4H2.75a.75.75 0 0 0 0 1.5h.3l.815 8.15A1.5 1.5 0 0 0 5.357 15h5.285a1.5 1.5 0 0 0 1.493-1.35l.815-8.15h.3a.75.75 0 0 0 0-1.5H11v-.75A2.25 2.25 0 0 0 8.75 1h-1.5A2.25 2.25 0 0 0 5 3.25Zm2.25-.75a.75.75 0 0 0-.75.75V4h3v-.75a.75.75 0 0 0-.75-.75h-1.5ZM6.05 6a.75.75 0 0 1 .787.713l.275 5.5a.75.75 0 0 1-1.498.075l-.275-5.5A.75.75 0 0 1 6.05 6Zm3.9 0a.75.75 0 0 1 .712.787l-.275 5.5a.75.75 0 0 1-1.498-.075l.275-5.5a.75.75 0 0 1 .786-.711Z" clip-rule="evenodd" />
@@ -9,10 +9,9 @@ const trashIconSvg = `<svg fill="currentColor" xmlns="http://www.w3.org/2000/svg
 
 export default async function(element) {
     const id = element.dataset.todoId;
-    const state = createPersonalState("todo", id);
-    const initialItems = await state.load([], Array.isArray);
-
-    element.swapWith(Todo(state, initialItems));
+    const state = getSharedTodoList(id);
+    element.swapWith(Todo(state));
+    await state.refresh();
 }
 
 function itemAnim(height, entrance = true) {
@@ -40,47 +39,82 @@ function inputMarginAnim(entrance = true) {
     }
 }
 
-function Item(unserialize = {}, onUpdate, onDelete, onEscape, onDragStart) {
-    let item, input, inputArea;
+function Item(data, onUpdate, onDelete, onEscape, onDragStart) {
+    let item, input, inputArea, checkbox;
+    let draft = null;
+    let editTimer = null;
 
-    const serializeable = {
-        text: unserialize.text || "",
-        checked: unserialize.checked || false
+    const serializable = {
+        id: data.id,
+        text: data.text,
+        checked: data.checked,
     };
 
+    function flushText() {
+        clearTimeout(editTimer);
+        editTimer = null;
+        if (!draft) return;
+
+        const operation = draft;
+        draft = null;
+        onUpdate(operation);
+    }
+
+    function cancelDraft() {
+        clearTimeout(editTimer);
+        editTimer = null;
+        draft = null;
+    }
+
     item = elem().classes("todo-item", "flex", "gap-10", "items-center").append(
-        elem("input")
+        checkbox = elem("input")
             .classes("todo-item-checkbox", "shrink-0")
             .styles({ marginTop: "-0.1rem" })
             .attrs({ type: "checkbox" })
-            .on("change", (e) => {
-                serializeable.checked = e.target.checked;
-                onUpdate();
-            })
-            .tap(self => self.checked = serializeable.checked),
+            .tap(self => self.checked = serializable.checked)
+            .on("change", event => {
+                const previous = serializable.checked;
+                serializable.checked = event.target.checked;
+
+                onUpdate({
+                    type: "check", id: serializable.id,
+                    previous, value: serializable.checked,
+                });
+            }),
 
         input = autoScalingTextarea(textarea => inputArea = textarea
             .classes("todo-item-text")
-            .attrs({
-                placeholder: "empty task",
-                spellcheck: "false"
-            })
-            .on("keydown", (e) => {
-                if (e.key === "Enter") {
-                    e.preventDefault();
-                } else if (e.key === "Escape") {
-                    e.preventDefault();
+            .attrs({ placeholder: "empty task", spellcheck: "false" })
+            .on("keydown", event => {
+                if (event.key === "Enter") {
+                    event.preventDefault();
+                    flushText();
+                } else if (event.key === "Escape") {
+                    event.preventDefault();
                     onEscape();
                 }
             })
+            .on("blur", flushText)
             .on("input", () => {
-                serializeable.text = inputArea.value;
-                onUpdate();
+                if (!draft) {
+                    draft = {
+                        type: "edit",
+                        id: serializable.id,
+                        previous: serializable.text,
+                        value: inputArea.value,
+                    };
+                }
+
+                serializable.text = inputArea.value;
+                draft.value = serializable.text;
+
+                clearTimeout(editTimer);
+                editTimer = setTimeout(flushText, 500);
             })
         ).classes("min-width-0", "grow").append(
             elem()
                 .classes("todo-item-drag-handle")
-                .on("mousedown", (e) => onDragStart(e, item))
+                .on("mousedown", event => onDragStart(event, item))
         ),
 
         elem("button")
@@ -89,113 +123,262 @@ function Item(unserialize = {}, onUpdate, onDelete, onEscape, onDragStart) {
             .on("click", () => onDelete(item))
     );
 
-    input.component.setValue(serializeable.text);
+    input.component.setValue(serializable.text);
+
     return item.component({
         focusInput: () => inputArea.focus(),
-        serialize: () => serializeable
+        serialize: () => ({ ...serializable }),
+        hasDraft: () => draft !== null,
+        flushText,
+        cancelDraft,
+
+        update(next) {
+            serializable.checked = next.checked;
+            checkbox.checked = next.checked;
+
+            if (!draft && serializable.text !== next.text) {
+                serializable.text = next.text;
+                input.component.setValue(next.text);
+            }
+        },
     });
 }
 
-function Todo(state, initialItems) {
+function Todo(state) {
     let items, input, inputArea, inputContainer, lastAddedItem;
-    let queuedForRemoval = 0;
     let reorderable;
+    let latest = null;
+    let queuedForRemoval = 0;
     let isDragging = false;
+    let processing = false;
+    let mutationError = false;
+    let loadError = false;
+    const operations = [];
 
-    const onDragEnd = () => isDragging = false;
+    const hasDraft = () =>
+        Array.from(items.children).some(item => item.component?.hasDraft());
+
+    function showStatus() {
+        const error = mutationError || loadError;
+        status.showIf(error);
+        retryButton.showIf(error);
+        discardButton.showIf(mutationError);
+
+        if (mutationError) {
+            statusText.text("Task change not saved. Retry or reload the list to discard unsaved changes.");
+        } else if (loadError) {
+            statusText.text("Unable to synchronize tasks. Retry to reconnect.");
+        } else {
+            statusText.text("");
+        }
+    }
+
+    function reconcile() {
+        if (latest === null || processing || operations.length ||
+            hasDraft() || isDragging || queuedForRemoval) return;
+
+        const existing = new Map(
+            Array.from(items.children).map(item => [
+                item.component.serialize().id, item,
+            ])
+        );
+        const wanted = new Set(latest.map(task => task.id));
+
+        for (const [id, item] of existing) {
+            if (!wanted.has(id)) {
+                if (item === lastAddedItem) lastAddedItem = null;
+                item.remove();
+            }
+        }
+
+        latest.forEach((task, index) => {
+            const item = existing.get(task.id) || newItem(task);
+            item.component.update(task);
+
+            if (items.children[index] !== item) {
+                items.insertBefore(item, items.children[index] || null);
+            }
+        });
+
+        inputContainer.classesIf(latest.length > 0, "margin-bottom-15");
+    }
+
+    async function processOperations() {
+        if (processing || mutationError) return;
+
+        processing = true;
+
+        try {
+            while (operations.length) {
+                await state.mutate(operations[0]);
+                operations.shift();
+            }
+        } catch {
+            mutationError = true;
+        } finally {
+            processing = false;
+            showStatus();
+            reconcile();
+        }
+    }
+
+    function submit(operation) {
+        operations.push(operation);
+        processOperations();
+    }
+
+    const onDragEnd = () => {
+        isDragging = false;
+        queueMicrotask(reconcile);
+    };
+
     const onDragStart = (event, element) => {
         isDragging = true;
         reorderable.component.onDragStart(event, element);
     };
 
-    const saveItems = () => {
-        if (isDragging) return;
-
-        state.save(items.children.map(item => item.component.serialize()));
+    const onItemRepositioned = element => {
+        const next = element.nextElementSibling;
+        submit({
+            type: "move",
+            id: element.component.serialize().id,
+            beforeID: next ? next.component.serialize().id : null,
+        });
     };
 
-    const onItemRepositioned = () => saveItems();
-    const debouncedOnItemUpdate = throttledDebounce(saveItems, 10, 1000);
-
-    const onItemDelete = (item) => {
+    const onItemDelete = item => {
         if (lastAddedItem === item) lastAddedItem = null;
+        item.component.cancelDraft();
+        const id = item.component.serialize().id;
         const height = item.clientHeight;
+
         queuedForRemoval++;
+        submit({ type: "delete", id });
+
         item.animate(itemAnim(height, false), () => {
             item.remove();
             queuedForRemoval--;
-            saveItems();
+            reconcile();
         });
 
         if (items.children.length - queuedForRemoval === 0)
             inputContainer.animate(inputMarginAnim(false));
     };
 
-    const newItem = (data) => Item(
-        data,
-        debouncedOnItemUpdate,
-        onItemDelete,
-        () => inputArea.focus(),
-        onDragStart
+    const newItem = data => Item(
+        data, submit, onItemDelete,
+        () => inputArea.focus(), onDragStart
     );
 
-    const addNewItem = (itemText, prepend) => {
-        const totalItemsBeforeAppending = items.children.length;
-        const item = lastAddedItem = newItem({ text: itemText });
+    function addNewItem(text, prepend) {
+        const before = items.children.length;
+        const data = { id: newTodoTaskID(), text, checked: false };
+        const item = lastAddedItem = newItem(data);
 
         prepend ? items.prepend(item) : items.append(item);
-        saveItems();
-        const height = item.clientHeight;
-        item.animate(itemAnim(height));
+        submit({ type: "add", id: data.id, text, prepend });
+        item.animate(itemAnim(item.clientHeight));
 
-        if (totalItemsBeforeAppending === 0)
-            inputContainer.animate(inputMarginAnim());
-    };
+        if (before === 0) inputContainer.animate(inputMarginAnim());
+    }
 
-    const handleInputKeyDown = (e) => {
-        switch (e.key) {
-            case "Enter":
-                e.preventDefault();
-                const value = e.target.value.trim();
-                if (value === "") return;
-                addNewItem(value, e.ctrlKey);
+    function handleInputKeyDown(event) {
+        switch (event.key) {
+            case "Enter": {
+                event.preventDefault();
+                const value = event.target.value.trim();
+                if (!value || latest === null) return;
+                addNewItem(value, event.ctrlKey);
                 input.component.setValue("");
                 break;
+            }
             case "Escape":
-                e.target.blur();
+                event.target.blur();
                 break;
             case "ArrowDown":
                 if (!lastAddedItem) return;
-                e.preventDefault();
+                event.preventDefault();
                 lastAddedItem.component.focusInput();
                 break;
         }
-    };
+    }
 
-    items = elem()
-        .classes("todo-items")
+    items = elem().classes("todo-items");
+
+    const statusText = elem("span");
+    const retryButton = elem("button")
+        .classes("glance-button")
+        .attrs({ type: "button" })
+        .text("Retry")
+        .on("click", () => {
+            if (mutationError) {
+                mutationError = false;
+                processOperations();
+            } else {
+                state.refresh();
+            }
+        });
+
+    const discardButton = elem("button")
+        .classes("glance-button", "glance-button-quiet")
+        .attrs({ type: "button" })
+        .text("Reload list")
+        .on("click", async () => {
+            if (processing) return;
+            operations.length = 0;
+            mutationError = false;
+            for (const item of items.children) item.component.cancelDraft();
+            reconcile();
+            showStatus();
+            await state.refresh();
+        });
+
+    const status = elem()
+        .classes("color-negative", "size-h6", "margin-top-10")
+        .attrs({ role: "status" })
         .append(
-            ...initialItems.map(data => newItem(data))
-        );
+            statusText,
+            elem().classes("flex", "gap-10", "margin-top-5")
+                .append(retryButton, discardButton)
+        )
+        .hide();
 
-    return fragment().append(
+    const content = fragment().append(
         inputContainer = elem()
             .classes("todo-input", "flex", "gap-10", "items-center")
-            .classesIf(items.children.length > 0, "margin-bottom-15")
             .styles({ paddingRight: "2.5rem" })
             .append(
                 elem().classes("todo-plus-icon", "shrink-0"),
                 input = autoScalingTextarea(textarea => inputArea = textarea
                     .on("keydown", handleInputKeyDown)
-                    .attrs({
-                        placeholder: "Add a task",
-                        spellcheck: "false"
-                    })
+                    .attrs({ placeholder: "Add a task", spellcheck: "false" })
+                    .disable()
                 ).classes("grow", "min-width-0")
             ),
 
         reorderable = verticallyReorderable(items, onItemRepositioned, onDragEnd),
+        status
     );
+
+    state.subscribe((value, error) => {
+        if (value !== null) {
+            latest = value;
+            inputArea.enable();
+        }
+
+        loadError = Boolean(error);
+        showStatus();
+        reconcile();
+    });
+
+    window.addEventListener("beforeunload", event => {
+        if (processing || operations.length || hasDraft()) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
+    });
+
+    return content;
 }
 
 
