@@ -321,7 +321,8 @@ async function writer(browser, directory, mobile) {
         const more = settings.getByText(/Show all settings/);
         assert.equal(await settings.getByRole('heading', { name: 'Navigation', exact: true }).isVisible(), false);
         await more.click();
-        assert.equal(await settings.getByRole('heading', { name: 'Navigation', exact: true }).isVisible(), true);
+        assert.equal(await settings.getByRole("heading", { name: "Navigation", exact: true }).isVisible(), true);
+        assert.equal(await settings.getByText("Propagate degraded status", { exact: true }).isVisible(), true);
         await more.click();
         assert.equal(await name.isVisible(), false);
         assert.equal(await page.getByText('Advanced source information', { exact: true }).count(), 0);

@@ -293,6 +293,7 @@ pages:
   - name: Layout & Composition
     icon: mdi:view-dashboard
     slug: layout-composition
+    propagate-degraded-status: true
     width: wide
     head-widgets:
       - type: status-bar

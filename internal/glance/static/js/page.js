@@ -1057,8 +1057,44 @@ function setupLiveWidgetUpdates(reconcileProjectAnnouncements) {
             liveUpdateURL.searchParams.append("widget", widgetID);
         }
 
+        if (document.querySelector("[data-page-status]")) {
+            liveUpdateURL.searchParams.set("page-status", pageData.dashboard.slice(1));
+            if (widgetIDs.size === 0) {
+                liveUpdateURL.searchParams.append("widget", "");
+            }
+        }
+
         events = new EventSource(liveUpdateURL.toString());
         const currentEvents = events;
+
+        currentEvents.addEventListener("page-status", event => {
+            if (events !== currentEvents) return;
+
+            let statuses;
+            try {
+                statuses = JSON.parse(event.data);
+            } catch (error) {
+                frontendDiagnosticError("page_status_parse_error", error);
+                return;
+            }
+
+            if (!statuses || typeof statuses !== "object" || Array.isArray(statuses)) {
+                return;
+            }
+
+            for (const link of document.querySelectorAll("[data-page-status]")) {
+                const slug = link.dataset.pageStatus;
+                if (!Object.hasOwn(statuses, slug) || typeof statuses[slug] !== "boolean") {
+                    continue;
+                }
+
+                const degraded = statuses[slug];
+                link.classList.toggle("nav-item-degraded", degraded);
+
+                const indicator = link.querySelector(".nav-item-status");
+                if (indicator) indicator.hidden = !degraded;
+            }
+        });
         if (reconcileProjectAnnouncements) {
             currentEvents.addEventListener("project-announcements", reconcileProjectAnnouncements);
         }

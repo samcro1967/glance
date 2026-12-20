@@ -280,6 +280,7 @@ pages[].columns[].size
 pages[].desktop-navigation-width
 pages[].hide-desktop-navigation
 pages[].icon
+pages[].propagate-degraded-status
 pages[].show-mobile-header
 pages[].theme.accent-color
 pages[].theme.background-color

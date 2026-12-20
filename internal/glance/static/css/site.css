@@ -865,6 +865,29 @@ body::-webkit-scrollbar-thumb {
         );
 }
 
+.nav-item.nav-item-degraded,
+.nav-item.nav-item-degraded:not(.nav-item-current):hover,
+.nav-item.nav-item-degraded.nav-item-current {
+    color: var(--color-negative);
+}
+
+.nav-item-status {
+    flex-shrink: 0;
+    margin-inline-start: 0.6rem;
+    font-weight: 700;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    width: 1.5rem;
+    height: 1.5rem;
+    font-size: 1.1rem;
+    line-height: 1.3rem;
+    text-align: center;
+}
+
+.nav-item-status[hidden] {
+    display: none;
+}
+
 /* Modern keyboard focus without permanently decorating controls. */
 .nav-item:focus-visible {
     outline: 2px solid

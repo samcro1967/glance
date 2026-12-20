@@ -166,18 +166,19 @@ func (c oidcConfig) providerDisplayName() string {
 }
 
 type page struct {
-	Title                  string          `yaml:"name"`
-	Icon                   customIconField `yaml:"icon"`
-	Slug                   string          `yaml:"slug"`
-	Width                  string          `yaml:"width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Layout"`
-	DesktopNavigationWidth string          `yaml:"desktop-navigation-width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Navigation"`
-	ShowMobileHeader       bool            `yaml:"show-mobile-header" editor-group:"Navigation"`
-	HideDesktopNavigation  bool            `yaml:"hide-desktop-navigation" editor-group:"Navigation"`
-	CenterVertically       bool            `yaml:"center-vertically" editor-group:"Layout" editor-help:"Center content within the page."`
-	Theme                  themeProperties `yaml:"theme"`
-	HeadWidgets            widgets         `yaml:"head-widgets"`
-	BottomWidgets          widgets         `yaml:"bottom-widgets"`
-	Columns                []struct {
+	Title                   string          `yaml:"name"`
+	Icon                    customIconField `yaml:"icon"`
+	Slug                    string          `yaml:"slug"`
+	Width                   string          `yaml:"width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Layout"`
+	DesktopNavigationWidth  string          `yaml:"desktop-navigation-width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Navigation"`
+	ShowMobileHeader        bool            `yaml:"show-mobile-header" editor-group:"Navigation"`
+	HideDesktopNavigation   bool            `yaml:"hide-desktop-navigation" editor-group:"Navigation"`
+	PropagateDegradedStatus bool            `yaml:"propagate-degraded-status" editor-group:"Navigation"`
+	CenterVertically        bool            `yaml:"center-vertically" editor-group:"Layout" editor-help:"Center content within the page."`
+	Theme                   themeProperties `yaml:"theme"`
+	HeadWidgets             widgets         `yaml:"head-widgets"`
+	BottomWidgets           widgets         `yaml:"bottom-widgets"`
+	Columns                 []struct {
 		Size    string  `yaml:"size"`
 		Widgets widgets `yaml:"widgets"`
 	} `yaml:"columns"`

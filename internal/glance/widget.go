@@ -215,7 +215,8 @@ func refreshWidgetIfNeeded(ctx context.Context, widget widget, now *time.Time) {
 	refreshWidget(ctx, widget, nil)
 }
 
-func refreshWidget(ctx context.Context, widget widget, schedulerNow *time.Time) {
+func refreshWidget(ctx context.Context, widget widget, schedulerNow *time.Time) bool {
+	pageStatusChanged := false
 	base, hasBase := widgetBaseOf(widget)
 	if hasBase {
 		captureWidgetPresentation(widget, base)
@@ -260,6 +261,9 @@ func refreshWidget(ctx context.Context, widget widget, schedulerNow *time.Time) 
 		base.refreshStartedAt = time.Time{}
 
 		if ctx.Err() == nil {
+			degraded := base.Critical || base.refreshDegraded || base.Error != nil
+			pageStatusChanged = base.pageDegraded != degraded
+			base.pageDegraded = degraded
 			if base.refreshDegraded {
 				base.refreshFailures++
 				base.lastRefreshFailure = finished
@@ -271,6 +275,7 @@ func refreshWidget(ctx context.Context, widget widget, schedulerNow *time.Time) 
 
 		base.refreshTelemetryMu.Unlock()
 	}
+	return pageStatusChanged
 }
 
 func renderWidget(widget widget) template.HTML {
@@ -358,6 +363,7 @@ type widgetBase struct {
 	cacheType               cacheType              `yaml:"-"`
 	nextUpdate              time.Time              `yaml:"-"`
 	updateRetriedTimes      int                    `yaml:"-"`
+	pageDegraded            bool                   `yaml:"-"`
 	refreshDegraded         bool                   `yaml:"-"`
 	refreshFailureClass     refreshFailureClass    `yaml:"-"`
 	refreshFailureCount     int                    `yaml:"-"`

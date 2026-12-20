@@ -2069,6 +2069,7 @@ When [named dashboards](#named-dashboards) are configured, pages are still defin
 | center-vertically | boolean | no | false |
 | hide-desktop-navigation | boolean | no | false |
 | show-mobile-header | boolean | no | false |
+| propagate-degraded-status | boolean | no | false |
 | head-widgets | array | no | |
 | bottom-widgets | array | no | |
 | theme | object | no | inherited |
@@ -2116,6 +2117,24 @@ Here are the pixel equivalents for each value:
 
 #### `center-vertically`
 When set to `true`, vertically centers the content on the page. Has no effect if the content is taller than the height of the viewport.
+
+#### `propagate-degraded-status`
+
+When enabled, the page navigation tab displays a negative-color warning indicator
+whenever any runtime widget on that page reports a critical or degraded refresh
+state. This includes nested groups, unselected group tabs, head widgets, columns,
+bottom widgets and status-bar children.
+
+The indicator updates even while viewing another page and automatically clears
+after all affected widgets recover. It works in desktop and mobile navigation,
+respects dashboard access permissions and uses the existing refresh scheduler
+without issuing additional provider requests.
+
+Widgets awaiting their first refresh do not trigger an indicator. Global footer
+widgets and invalid configuration placeholders are not included.
+
+Defaults to `false`. The setting is also available under Navigation in the
+visual configuration editor.
 
 #### `hide-desktop-navigation`
 Whether to show the navigation links at the top of the page on desktop.

@@ -752,6 +752,7 @@ type templateData struct {
 	App                      *application
 	Page                     *page
 	NavigationPages          []*page
+	PageDegraded             map[string]bool
 	Dashboards               []*dashboard
 	Dashboard                *dashboard
 	DashboardPath            string
@@ -843,6 +844,7 @@ func (a *application) renderPage(
 		App:             a,
 		Page:            page,
 		NavigationPages: navigationPages,
+		PageDegraded:    collectPageStatusSources(navigationPages).snapshot(),
 		Dashboards: a.authorization.authorizedDashboards(
 			session.AuthorizationIdentity,
 			a.dashboards,
@@ -1202,6 +1204,7 @@ func (a *application) renderNotFound(
 	data := templateData{
 		App:             a,
 		NavigationPages: navigationPages,
+		PageDegraded:    collectPageStatusSources(navigationPages).snapshot(),
 		Dashboards: a.authorization.authorizedDashboards(
 			session.AuthorizationIdentity,
 			a.dashboards,

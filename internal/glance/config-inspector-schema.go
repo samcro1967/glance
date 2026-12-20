@@ -78,7 +78,7 @@ var configInspectorWidgetFields = map[string]string{
 
 var configInspectorPageFields = map[string]string{
 	"name": "label", "width": "page-width", "desktop-navigation-width": "page-width",
-	"show-mobile-header": "boolean", "hide-desktop-navigation": "boolean", "center-vertically": "boolean",
+	"show-mobile-header": "boolean", "hide-desktop-navigation": "boolean", "propagate-degraded-status": "boolean", "center-vertically": "boolean",
 }
 
 func inspectorWidgetFieldKind(widgetType, name string) string {

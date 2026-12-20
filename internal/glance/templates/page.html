@@ -11,11 +11,14 @@
 
 {{ define "navigation-links" }}
 {{ range .NavigationPages }}
-<a href="{{ $.App.Config.Server.BaseURL }}{{ $.DashboardPath }}/{{ .Slug }}" class="nav-item{{ if eq .Slug $.Page.Slug }} nav-item-current{{ end }}"{{ if eq .Slug $.Page.Slug }} aria-current="page"{{ end }}>
+<a href="{{ $.App.Config.Server.BaseURL }}{{ $.DashboardPath }}/{{ .Slug }}" class="nav-item{{ if eq .Slug $.Page.Slug }} nav-item-current{{ end }}{{ if index $.PageDegraded .Slug }} nav-item-degraded{{ end }}"{{ if eq .Slug $.Page.Slug }} aria-current="page"{{ end }}{{ if .PropagateDegradedStatus }} data-page-status="{{ .Slug }}"{{ end }}>
     {{- if .Icon.RenderURL }}
     <img class="nav-item-icon{{ if .Icon.AutoInvert }} flat-icon{{ end }}" src="{{ .Icon.RenderURL }}" alt="">
     {{- end }}
     <div class="nav-item-text">{{ .Title }}</div>
+    {{ if .PropagateDegradedStatus }}
+    <span class="nav-item-status" role="img" aria-label="Degraded" title="Page contains a degraded widget"{{ if not (index $.PageDegraded .Slug) }} hidden{{ end }}>!</span>
+    {{ end }}
 </a>
 {{ end }}
 {{ end }}

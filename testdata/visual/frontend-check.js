@@ -309,6 +309,18 @@ async function main() {
         });
       };
 
+      window.__glanceTestPageStatus = statuses => {
+        const source = instances.at(-1);
+        if (!source || source.readyState !== ControlledEventSource.OPEN ||
+            !new URL(source.url).searchParams.has("page-status")) {
+          throw new Error("Page-status subscription missing");
+        }
+        source.dispatch("page-status", {
+          type: "page-status",
+          data: JSON.stringify(statuses)
+        });
+      };
+
       window.__glanceTestLiveUpdateError = () => {
         const source = instances.at(-1);
         if (!source) {
@@ -330,6 +342,67 @@ async function main() {
         });
       };
     });
+
+    await openPage(page, "/utilities", coveragePath);
+
+    const assertPageStatus = async degraded => {
+      await page.evaluate(value => {
+        window.__glanceTestPageStatus({ "layout-composition": value });
+      }, degraded);
+
+      await page.waitForFunction(value => {
+        const tabs = Array.from(document.querySelectorAll(
+          "[data-page-status=layout-composition]"
+        ));
+        return tabs.length === 2 &&
+          tabs.every(tab => {
+            const badge = tab.querySelector(".nav-item-status");
+            return !tab.classList.contains("nav-item-current") &&
+              tab.classList.contains("nav-item-degraded") === value &&
+              badge && badge.hidden === !value;
+          }) &&
+          !document.querySelector(".nav-item-degraded:not([data-page-status])");
+      }, degraded, { timeout: 10000 });
+    };
+
+    await assertPageStatus(true);
+
+    const desktopBadge = page.locator(
+      ".desktop-navigation [data-page-status=layout-composition] .nav-item-status"
+    );
+    await desktopBadge.waitFor({ state: "visible" });
+
+    await page.waitForFunction(() => {
+      const tab = document.querySelector(
+        ".desktop-navigation [data-page-status=layout-composition]"
+      );
+      const probe = document.createElement("span");
+      probe.style.color = "var(--color-negative)";
+      tab.append(probe);
+      const matches = getComputedStyle(tab).color === getComputedStyle(probe).color;
+      probe.remove();
+      return matches;
+    });
+
+    await assertPageStatus(false);
+    await desktopBadge.waitFor({ state: "hidden" });
+
+    await page.setViewportSize({ width: 430, height: 900 });
+    await page.locator(".mobile-navigation-page-links-input").locator("xpath=..").click();
+
+    const mobileBadge = page.locator(
+      ".mobile-navigation-page-links [data-page-status=layout-composition] .nav-item-status"
+    );
+
+    await assertPageStatus(true);
+    await mobileBadge.waitFor({ state: "visible" });
+    await assertPageStatus(false);
+    await mobileBadge.waitFor({ state: "hidden" });
+
+    await page.locator(".mobile-navigation-page-links-input").locator("xpath=..").click();
+    await page.setViewportSize(VIEWPORT);
+
+    console.log("PASS inactive page degraded status, desktop/mobile indicators and recovery");
 
     await openPage(page, '/layout-composition', coveragePath);
 
@@ -2513,6 +2586,20 @@ async function main() {
     mobilePage.on('pageerror', error => {
       mobileBrowserErrors.push(error.message);
     });
+
+    await openPage(mobilePage, "/utilities", coveragePath);
+
+    await mobilePage.waitForFunction(() => {
+      const tab = document.querySelector(
+        ".mobile-navigation-page-links [data-page-status=layout-composition]"
+      );
+      return tab &&
+        tab.classList.contains("nav-item-degraded") &&
+        !tab.classList.contains("nav-item-current") &&
+        !tab.querySelector(".nav-item-status").hidden;
+    }, null, { timeout: 30000 });
+
+    console.log("PASS native live-update connection reports inactive degraded page");
 
     await openPage(mobilePage, '/layout-composition', coveragePath);
 
