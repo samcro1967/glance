@@ -887,6 +887,8 @@ The repository includes Makefile-based deployment tooling intended to make deplo
 
 After the image passes validation, the deployment recreates only the Glance Compose service and verifies that the running container reports the expected source revision, uses the exact validated image, the local Glance HTTP endpoint becomes ready, and recent container logs are available for immediate inspection.
 
+Both production and development deployments use the existing `/api/healthz` endpoint for readiness verification. A successful HTTP 200 response is required; authentication redirects and recovery-mode responses do not indicate readiness. The `DEPLOY_URL` Makefile override can select the health endpoint for deployments using a different port or base URL.
+
 Because `latest` moves only when a formal release is created, this revision check also prevents an unreleased `main` revision from being deployed. If `main` has advanced beyond the most recent formal release, production deployment remains blocked until that revision has completed the formal release process.
 
 ## Upstream compatibility and maintenance

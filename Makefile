@@ -93,9 +93,23 @@ DEPLOY_SERVICE ?= glance
 DEPLOY_DIR ?= ../docker-compose
 DEPLOY_PROJECT_NAME ?= docker
 DEPLOY_COMPOSE_FILE ?= docker-compose.yml
-DEPLOY_URL ?= http://127.0.0.1:8092/
+DEPLOY_URL ?= http://127.0.0.1:8092/api/healthz
 DEPLOY_RETRIES ?= 6
 DEPLOY_RETRY_DELAY ?= 2
+
+define deploy_http_ready
+echo "=== HTTP CHECK ==="; \
+http_ok=0; \
+for i in $$(seq 1 "$(DEPLOY_RETRIES)"); do \
+	if code="$$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$(DEPLOY_URL)" 2>/dev/null)" && [ "$$code" = "200" ]; then \
+		echo "Glance HTTP: $$code"; \
+		http_ok=1; \
+		break; \
+	fi; \
+	echo "Glance HTTP: $${code:-not ready}; retrying..."; \
+	sleep "$(DEPLOY_RETRY_DELAY)"; \
+done
+endef
 
 help:
 	@echo "GLANCE FORK WORKFLOW"
@@ -2151,18 +2165,7 @@ deploy-dev:
 		exit 1; \
 	fi; \
 	echo; \
-	echo "=== HTTP CHECK ==="; \
-	http_ok=0; \
-	for i in $$(seq 1 "$(DEPLOY_RETRIES)"); do \
-		code="$$(curl -sS -o /dev/null -w '%{http_code}' "$(DEPLOY_URL)" 2>/dev/null || true)"; \
-		if [ "$$code" = "200" ] || [ "$$code" = "302" ]; then \
-			echo "Glance HTTP: $$code"; \
-			http_ok=1; \
-			break; \
-		fi; \
-		echo "Glance HTTP: $${code:-not ready}; retrying..."; \
-		sleep "$(DEPLOY_RETRY_DELAY)"; \
-	done; \
+	$(deploy_http_ready); \
 	if [ "$$http_ok" -ne 1 ]; then \
 		echo "Development deployment verification failed: Glance did not become HTTP-ready."; \
 		docker logs "$(DEPLOY_CONTAINER)" --since 2m 2>&1 | tail -50 || true; \
@@ -2283,18 +2286,7 @@ deploy:
 		exit 1; \
 	fi; \
 	echo; \
-	echo "=== HTTP CHECK ==="; \
-	http_ok=0; \
-	for i in $$(seq 1 "$(DEPLOY_RETRIES)"); do \
-		code="$$(curl -sS -o /dev/null -w '%{http_code}' "$(DEPLOY_URL)" 2>/dev/null || true)"; \
-		if [ "$$code" = "200" ] || [ "$$code" = "302" ]; then \
-			echo "Glance HTTP: $$code"; \
-			http_ok=1; \
-			break; \
-		fi; \
-		echo "Glance HTTP: $${code:-not ready}; retrying..."; \
-		sleep "$(DEPLOY_RETRY_DELAY)"; \
-	done; \
+	$(deploy_http_ready); \
 	if [ "$$http_ok" -ne 1 ]; then \
 		echo "Deployment verification failed: Glance did not become HTTP-ready."; \
 		docker logs "$(DEPLOY_CONTAINER)" --since 2m 2>&1 | tail -50 || true; \
