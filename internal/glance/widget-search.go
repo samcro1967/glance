@@ -47,6 +47,7 @@ type searchWidget struct {
 	SearchEngine       string              `yaml:"search-engine" editor-semantic:"search-engine-template"`
 	Bangs              []SearchBang        `yaml:"bangs"`
 	NewTab             bool                `yaml:"new-tab"`
+	ClearOnSearch      bool                `yaml:"clear-on-search"`
 	Target             string              `yaml:"target" editor-semantic:"browser-target" config-choices:"_blank,_self,_parent,_top"`
 	Autofocus          bool                `yaml:"autofocus"`
 	Placeholder        string              `yaml:"placeholder"`
@@ -89,6 +90,9 @@ var searchEngines = map[string]string{
 
 func (widget *searchWidget) initialize() error {
 	widget.withTitle("Search").withError(nil)
+	if !widget.widgetBase.configuredFields["clear-on-search"] {
+		widget.ClearOnSearch = true
+	}
 	// Validate before rendering so malformed options use the normal source-aware
 	// widget error presentation, rather than failing only after browser input.
 	if err := widget.initializeSearchOptions(); err != nil {

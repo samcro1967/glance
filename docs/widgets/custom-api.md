@@ -1119,7 +1119,7 @@ The following helper functions provided by Glance are available:
 - `now() time.Time`: Returns the current time.
 - `offsetNow(offset string) time.Time`: Returns the current time with an offset such as `3h`, `-1h`, or `2h30m10s`.
 - `duration(str string) time.Duration`: Parses a duration such as `1h`, `24h`, or `5h30m`.
-- `parseTime(layout string, s string) time.Time`: Parses a string into a time. The layout may use Go's date format or `unix`, `RFC3339`, `RFC3339Nano`, `DateTime`, or `DateOnly`.
+- `parseTime(layout string, s string) time.Time`: Parses a string into a time. The layout may use Go's date format or `unix`, `RFC3339`, `RFC3339Nano`, `DateTime`, `DateOnly`, or `TimeOnly`. Named layouts are case-insensitive. For example, `TimeOnly` represents `15:04:05`.
 - `formatTime(layout string, t time.Time) string`: Formats a time using the same layout conventions as `parseTime`.
 - `parseLocalTime(layout string, s string) time.Time`: Parses a time without a timezone using the local timezone rather than UTC.
 - `parseRelativeTime(layout string, s string) time.Time`: Shorthand for parsing a time for use with `toRelativeTime`.

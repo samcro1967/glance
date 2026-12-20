@@ -2607,6 +2607,9 @@ async function main() {
             args,
         });
         if (origins) return await originWorkflows(browser, directory);
+        if (process.argv.includes('--rss-filter')) {
+            return await require('./config-editor-rss-filter.js').run({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview });
+        }
         if (process.argv.includes('--registry')) {
             return await require('./config-editor-registry.js').run({ browser, directory, base, workspace, signIn, selectItem, treeAdd, submitReview });
         }

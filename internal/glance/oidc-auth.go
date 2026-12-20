@@ -39,6 +39,7 @@ type oidcFlow struct {
 	Nonce        string `json:"nonce"`
 	PKCEVerifier string `json:"pkce_verifier"`
 	RedirectURL  string `json:"redirect_url"`
+	ReturnPath   string `json:"return_path,omitempty"`
 	Expires      int64  `json:"expires"`
 }
 
@@ -255,7 +256,7 @@ func (a *application) handleOIDCLoginRequest(w http.ResponseWriter, r *http.Requ
 	}
 
 	if a.isAuthorized(w, r) {
-		http.Redirect(w, r, a.Config.Server.BaseURL+"/", http.StatusSeeOther)
+		http.Redirect(w, r, a.loginDestination(r.URL.Query().Get("return")), http.StatusSeeOther)
 		return
 	}
 
@@ -285,6 +286,7 @@ func (a *application) handleOIDCLoginRequest(w http.ResponseWriter, r *http.Requ
 		Nonce:        nonce,
 		PKCEVerifier: pkceVerifier,
 		RedirectURL:  redirectURL,
+		ReturnPath:   a.validLoginReturnPath(r.URL.Query().Get("return")),
 		Expires:      now.Add(OIDC_FLOW_VALID_PERIOD).Unix(),
 	}
 
@@ -468,7 +470,7 @@ func (a *application) handleOIDCCallbackRequest(w http.ResponseWriter, r *http.R
 		http.Redirect(
 			w,
 			r,
-			a.Config.Server.BaseURL+"/login?reason=oidc_not_authorized",
+			a.loginPageLocation(flow.ReturnPath, "oidc_not_authorized"),
 			http.StatusSeeOther,
 		)
 		return
@@ -477,18 +479,18 @@ func (a *application) handleOIDCCallbackRequest(w http.ResponseWriter, r *http.R
 	if len(a.Config.Auth.OIDC.AllowedUsers) > 0 {
 		if !claimsValid || strings.TrimSpace(identityClaims.Email) == "" {
 			slog.Warn("OIDC callback rejected", "stage", "authorization", "reason", "email_claim_missing")
-			http.Redirect(w, r, a.Config.Server.BaseURL+"/login?reason=oidc_not_authorized", http.StatusSeeOther)
+			http.Redirect(w, r, a.loginPageLocation(flow.ReturnPath, "oidc_not_authorized"), http.StatusSeeOther)
 			return
 		}
 		if !identityClaims.EmailVerified {
 			slog.Warn("OIDC callback rejected", "stage", "authorization", "reason", "email_not_verified")
-			http.Redirect(w, r, a.Config.Server.BaseURL+"/login?reason=oidc_not_authorized", http.StatusSeeOther)
+			http.Redirect(w, r, a.loginPageLocation(flow.ReturnPath, "oidc_not_authorized"), http.StatusSeeOther)
 			return
 		}
 
 		if !matchesOIDCEmail(normalizedEmail, a.Config.Auth.OIDC.AllowedUsers) {
 			slog.Warn("OIDC callback rejected", "stage", "authorization", "reason", "user_not_allowed")
-			http.Redirect(w, r, a.Config.Server.BaseURL+"/login?reason=oidc_not_authorized", http.StatusSeeOther)
+			http.Redirect(w, r, a.loginPageLocation(flow.ReturnPath, "oidc_not_authorized"), http.StatusSeeOther)
 			return
 		}
 	}
@@ -532,5 +534,5 @@ func (a *application) handleOIDCCallbackRequest(w http.ResponseWriter, r *http.R
 		now.Add(AUTH_TOKEN_VALID_PERIOD),
 	)
 
-	http.Redirect(w, r, a.Config.Server.BaseURL+"/", http.StatusSeeOther)
+	http.Redirect(w, r, a.loginDestination(flow.ReturnPath), http.StatusSeeOther)
 }

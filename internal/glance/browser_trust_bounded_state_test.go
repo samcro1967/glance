@@ -194,6 +194,7 @@ func TestPersonalStateCapacityResponseIsRequestEntityTooLarge(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/api/personal-state/todo/overflow", strings.NewReader(`true`))
 	request.SetPathValue("namespace", "todo")
 	request.SetPathValue("id", "overflow")
+	request.Header.Set("If-None-Match", "*")
 	request.AddCookie(&http.Cookie{
 		Name:  AUTH_SESSION_COOKIE_NAME,
 		Value: authTestSessionToken(t, app, identity, time.Now()),

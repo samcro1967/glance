@@ -98,10 +98,6 @@ func (widget *monitorWidget) update(ctx context.Context) {
 		status := &statuses[i]
 		site.Status = status
 
-		if !slices.Contains(site.AltStatusCodes, status.Code) && (status.Code >= 400 || status.Error != nil) {
-			widget.HasFailing = true
-		}
-
 		if status.Error != nil && site.ErrorURL != "" {
 			site.URL = site.ErrorURL
 		} else if site.SiteStatusRequest != nil {
@@ -114,6 +110,10 @@ func (widget *monitorWidget) update(ctx context.Context) {
 		} else {
 			site.StatusText = statusCodeToText(status.Code, site.AltStatusCodes)
 			site.StatusStyle = statusCodeToStyle(status.Code, site.AltStatusCodes)
+		}
+
+		if site.StatusStyle == "error" {
+			widget.HasFailing = true
 		}
 	}
 

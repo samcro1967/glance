@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1026,5 +1027,128 @@ func TestFetchControldStatsPopulated(t *testing.T) {
 		if stats.Series[i].PercentTotal != 100 {
 			t.Fatalf("series[%d].PercentTotal = %d, want 100", i, stats.Series[i].PercentTotal)
 		}
+	}
+}
+
+func TestAdguardGraphTimeUnits(t *testing.T) {
+	var response atomic.Value
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, response.Load().(string))
+	}))
+	defer server.Close()
+
+	widget := &dnsStatsWidget{
+		Service:    dnsServiceAdguard,
+		URL:        server.URL,
+		HourFormat: "24h",
+	}
+	if err := widget.initialize(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		units     string
+		points    int
+		queries   int
+		blocked   int
+		hideGraph bool
+		wantGraph bool
+	}{
+		{"initial-hourly", "hours", 24, 10, 1, false, true},
+		{"daily", "days", 30, 10, 1, false, false},
+		{"hourly-recovery", "hours", 24, 10, 1, false, true},
+		{"legacy-no-time-units", "", 24, 10, 1, false, true},
+		{"daily-zero-queries", "days", 30, 0, 0, false, false},
+		{"hourly-zero-queries", "hours", 24, 0, 0, false, true},
+		{"explicitly-hidden", "hours", 24, 10, 1, true, false},
+		{"explicitly-hidden-daily", "days", 30, 10, 1, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			timeUnits := ""
+			if tc.units != "" {
+				timeUnits = fmt.Sprintf(`"time_units": %q,`, tc.units)
+			}
+
+			queries := strings.TrimSuffix(strings.Repeat(fmt.Sprintf("%d,", tc.queries), tc.points), ",")
+			blocked := strings.TrimSuffix(strings.Repeat(fmt.Sprintf("%d,", tc.blocked), tc.points), ",")
+
+			response.Store(fmt.Sprintf(`{
+				%s
+				"num_dns_queries": %d,
+				"num_blocked_filtering": %d,
+				"dns_queries": [%s],
+				"blocked_filtering": [%s],
+				"avg_processing_time": 0.00021,
+				"top_blocked_domains": [{"ads.example": %d}]
+			}`, timeUnits, tc.queries*tc.points, tc.blocked*tc.points, queries, blocked, tc.blocked*tc.points))
+
+			widget.HideGraph = tc.hideGraph
+			widget.update(context.Background())
+
+			if widget.Stats == nil || widget.Error != nil {
+				t.Fatalf("unexpected refresh result: %v", widget.Error)
+			}
+
+			if widget.HideGraph != tc.hideGraph {
+				t.Fatal("refresh modified the configured hide-graph option")
+			}
+
+			stats := widget.Stats
+			if stats.TotalQueries != tc.queries*tc.points ||
+				stats.BlockedQueries != tc.blocked*tc.points ||
+				stats.FormattedResponseTime() != "0.21" {
+				t.Errorf("summary metrics changed: %+v", stats)
+			}
+
+			if tc.queries > 0 {
+				if stats.BlockedPercent != 10 ||
+					len(stats.TopBlockedDomains) != 1 ||
+					stats.TopBlockedDomains[0].Domain != "ads.example" ||
+					stats.TopBlockedDomains[0].PercentBlocked != 100 {
+					t.Errorf("blocked statistics changed: %+v", stats)
+				}
+			}
+
+			wantQueries, wantBlocked := 0, 0
+			if tc.wantGraph {
+				wantQueries = tc.queries * dnsStatsHoursPerBar
+				wantBlocked = tc.blocked * dnsStatsHoursPerBar
+			}
+
+			for i, bar := range stats.Series {
+				if bar.Queries != wantQueries || bar.Blocked != wantBlocked {
+					t.Errorf("bar %d: queries=%d blocked=%d, want %d/%d", i, bar.Queries, bar.Blocked, wantQueries, wantBlocked)
+				}
+			}
+
+			standard := string(widget.Render())
+			expanded := string(widget.RenderExpanded())
+
+			if strings.Contains(standard, `class="dns-stats-graph `) != tc.wantGraph {
+				t.Errorf("standard graph visibility: want %t", tc.wantGraph)
+			}
+
+			if strings.Contains(expanded, `class="widget-expanded-dns-bars"`) != tc.wantGraph {
+				t.Errorf("expanded graph visibility: want %t", tc.wantGraph)
+			}
+
+			wantNotice := tc.units == "days" && !tc.hideGraph
+			for _, html := range []string{standard, expanded} {
+				if strings.Contains(html, "AdGuard returned daily statistics") != wantNotice {
+					t.Errorf("graph availability notice: want %t", wantNotice)
+				}
+			}
+
+			if tc.queries > 0 {
+				for _, html := range []string{standard, expanded} {
+					if !strings.Contains(html, "ads.example") || !strings.Contains(html, "0.21ms") {
+						t.Error("summary or blocked domains missing from rendered output")
+					}
+				}
+			}
+		})
 	}
 }

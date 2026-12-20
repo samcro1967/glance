@@ -433,7 +433,7 @@ func normalizeAndValidateCompiledConfigWithSources(
 	if sources != nil {
 		rootLine = sources.root
 	}
-	if len(config.Auth.Users) > 0 || config.Auth.OIDC.configured() {
+	if len(config.Auth.Users) > 0 || config.Auth.OIDC.configured() || config.Auth.Guest.Enabled {
 		secretLine := rootLine
 		if sources != nil {
 			secretLine = semanticSourceLine(sources.authSecret, sources.auth, rootLine)

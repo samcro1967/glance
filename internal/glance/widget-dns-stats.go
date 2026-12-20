@@ -137,6 +137,17 @@ func (widget *dnsStatsWidget) update(ctx context.Context) {
 	widget.Stats = stats
 }
 
+func (widget *dnsStatsWidget) ShowGraph() bool {
+	return !widget.HideGraph && widget.Stats != nil && widget.Stats.GraphUnavailableReason == ""
+}
+
+func (widget *dnsStatsWidget) GraphNotice() string {
+	if widget.HideGraph || widget.Stats == nil {
+		return ""
+	}
+	return widget.Stats.GraphUnavailableReason
+}
+
 func (widget *dnsStatsWidget) Render() template.HTML {
 	return widget.renderTemplate(widget, dnsStatsWidgetTemplate)
 }
@@ -146,13 +157,14 @@ func (widget *dnsStatsWidget) RenderExpanded() template.HTML {
 }
 
 type dnsStats struct {
-	TotalQueries      int
-	BlockedQueries    int
-	BlockedPercent    int
-	ResponseTime      float64
-	DomainsBlocked    int
-	Series            [dnsStatsBars]dnsStatsSeries
-	TopBlockedDomains []dnsStatsBlockedDomain
+	TotalQueries           int
+	BlockedQueries         int
+	BlockedPercent         int
+	ResponseTime           float64
+	DomainsBlocked         int
+	Series                 [dnsStatsBars]dnsStatsSeries
+	GraphUnavailableReason string
+	TopBlockedDomains      []dnsStatsBlockedDomain
 }
 
 func (stats *dnsStats) FormattedResponseTime() string {
@@ -176,6 +188,7 @@ type dnsStatsBlockedDomain struct {
 }
 
 type adguardStatsResponse struct {
+	TimeUnits         string           `json:"time_units"`
 	TotalQueries      int              `json:"num_dns_queries"`
 	QueriesSeries     []int            `json:"dns_queries"`
 	BlockedQueries    int              `json:"num_blocked_filtering"`
@@ -209,6 +222,12 @@ func fetchAdguardStats(ctx context.Context, instanceURL string, allowInsecure bo
 		TopBlockedDomains: make([]dnsStatsBlockedDomain, 0, topBlockedDomainsCount),
 	}
 
+	// AdGuard returns daily rather than hourly data with longer retention.
+	// Record the limitation even when the provider reports zero queries.
+	if responseJson.TimeUnits == "days" {
+		stats.GraphUnavailableReason = "Hourly graph unavailable: AdGuard returned daily statistics."
+	}
+
 	if stats.TotalQueries <= 0 {
 		return stats, nil
 	}
@@ -237,7 +256,7 @@ func fetchAdguardStats(ctx context.Context, instanceURL string, allowInsecure bo
 		}
 	}
 
-	if noGraph {
+	if noGraph || stats.GraphUnavailableReason != "" {
 		return stats, nil
 	}
 

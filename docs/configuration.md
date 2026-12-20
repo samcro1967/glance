@@ -470,7 +470,7 @@ For property descriptions, validation and autocompletion of the config within yo
 
 ## Authentication
 
-To make sure that only you and the people you want to share your dashboard with have access to it, Glance supports local username/password authentication and OpenID Connect (OIDC). Both methods are configured through the top-level `auth` property and can be enabled independently or together.
+To make sure that only you and the people you want to share your dashboard with have access to it, Glance supports local username/password authentication and OpenID Connect (OIDC). Both methods are configured through the top-level `auth` property and can be enabled independently or together. After authentication, Glance returns users to the originally requested dashboard or page when the route remains valid. This also applies to guest authentication. Existing dashboard and page authorization still applies; restricted destinations remain inaccessible. Invalid or unknown return paths fall back to the normal landing page. Only the page path is preserved, not arbitrary query parameters.
 
 For local username/password authentication:
 
@@ -549,7 +549,7 @@ auth:
         - sports  # only the Sports page is guest-accessible
 ```
 
-The dashboard names must match `dashboards` keys; page entries must match pages belonging to that dashboard. An omitted or empty page list grants all pages of that dashboard. Unknown names and duplicate page grants fail configuration validation. Guest access requires at least one dashboard and a configured authentication secret. Local accounts and OIDC may remain enabled alongside guests.
+The dashboard names must match `dashboards` keys; page entries must match pages belonging to that dashboard. An omitted or empty page list grants all pages of that dashboard. Unknown names and duplicate page grants fail configuration validation. Guest access requires at least one dashboard and a configured authentication secret. Guest-only configurations have the same secret-key encoding and length requirements as local and OIDC authentication. Generate the secret using `secret:make`. Local accounts and OIDC may remain enabled alongside guests.
 
 When HTTPS terminates at a reverse proxy, configure `server.proxied: true` so Glance recognizes the forwarded HTTPS request. Configure `server.trusted-proxies` for the direct proxy peers where possible. Otherwise, same-origin guest login requests can be rejected with HTTP 403 because the browser uses HTTPS while Glance sees an HTTP connection.
 

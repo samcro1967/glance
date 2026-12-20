@@ -1,6 +1,7 @@
 package glance
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -63,6 +64,21 @@ func parseReleaseAnnouncementState(value []byte) (forkReleaseVersion, bool) {
 var errPersonalStateNotFound = errors.New("personal state not found")
 var errPersonalStateCorrupt = errors.New("personal state file is corrupt")
 var errPersonalStateCapacityExceeded = errors.New("personal state capacity exceeded")
+var errPersonalStateConflict = errors.New("personal state changed")
+
+type personalStateWriteCondition struct {
+	revision   string
+	createOnly bool
+}
+
+func personalStateETag(value json.RawMessage) string {
+	var compact bytes.Buffer
+	if json.Compact(&compact, value) == nil {
+		value = compact.Bytes()
+	}
+	digest := sha256.Sum256(value)
+	return fmt.Sprintf("%q", hex.EncodeToString(digest[:]))
+}
 
 type personalStateDocument struct {
 	Version int                                              `json:"version"`
@@ -159,12 +175,27 @@ func (s *personalStateStore) get(identity, namespace, id string) (json.RawMessag
 }
 
 func (s *personalStateStore) put(identity, namespace, id string, value json.RawMessage) error {
+	return s.putConditional(identity, namespace, id, value, nil)
+}
+
+func (s *personalStateStore) putConditional(identity, namespace, id string, value json.RawMessage, condition *personalStateWriteCondition) error {
 	if s == nil {
 		return errors.New("personal state store is unavailable")
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if condition != nil {
+		current, exists := s.data.Users[personalStateIdentityKey(identity)][namespace][id]
+		if condition.createOnly {
+			if exists {
+				return errPersonalStateConflict
+			}
+		} else if !exists || personalStateETag(current) != condition.revision {
+			return errPersonalStateConflict
+		}
+	}
 
 	next, err := clonePersonalStateDocument(s.data)
 	if err != nil {
@@ -371,6 +402,13 @@ func (a *application) handlePersonalStateGetRequest(w http.ResponseWriter, r *ht
 
 	namespace := r.PathValue("namespace")
 	id := r.PathValue("id")
+	if namespace == "todo" {
+		scope := r.Header.Get("X-Glance-Personal-Scope")
+		if scope != "" && scope != personalStateIdentityKey(session.AuthorizationIdentity) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	}
 	if namespace == projectAnnouncementNamespace && !a.acceptsProjectState(r, session) {
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -392,6 +430,9 @@ func (a *application) handlePersonalStateGetRequest(w http.ResponseWriter, r *ht
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
+	if namespace == "todo" {
+		w.Header().Set("ETag", personalStateETag(value))
+	}
 	_, _ = w.Write(value)
 }
 
@@ -403,6 +444,13 @@ func (a *application) handlePersonalStatePostRequest(w http.ResponseWriter, r *h
 
 	namespace := r.PathValue("namespace")
 	id := r.PathValue("id")
+	if namespace == "todo" {
+		scope := r.Header.Get("X-Glance-Personal-Scope")
+		if scope != "" && scope != personalStateIdentityKey(session.AuthorizationIdentity) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	}
 	if namespace == projectAnnouncementNamespace && !a.acceptsProjectState(r, session) {
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -454,7 +502,32 @@ func (a *application) handlePersonalStatePostRequest(w http.ResponseWriter, r *h
 		}
 	}
 
-	if err := a.personalState.put(session.AuthorizationIdentity, namespace, id, json.RawMessage(body)); err != nil {
+	var condition *personalStateWriteCondition
+	if namespace == "todo" {
+		match := r.Header.Get("If-Match")
+		noneMatch := r.Header.Get("If-None-Match")
+		switch {
+		case match == "" && noneMatch == "":
+			http.Error(w, "todo state writes require a revision", http.StatusPreconditionRequired)
+			return
+		case match != "" && noneMatch != "":
+			http.Error(w, "conflicting todo state preconditions", http.StatusBadRequest)
+			return
+		case noneMatch == "*":
+			condition = &personalStateWriteCondition{createOnly: true}
+		case match != "" && match != "*":
+			condition = &personalStateWriteCondition{revision: match}
+		default:
+			http.Error(w, "invalid todo state precondition", http.StatusBadRequest)
+			return
+		}
+	}
+
+	if err := a.personalState.putConditional(session.AuthorizationIdentity, namespace, id, json.RawMessage(body), condition); err != nil {
+		if errors.Is(err, errPersonalStateConflict) {
+			http.Error(w, "personal state changed", http.StatusPreconditionFailed)
+			return
+		}
 		if errors.Is(err, errPersonalStateCapacityExceeded) {
 			http.Error(w, "personal state capacity exceeded", http.StatusRequestEntityTooLarge)
 			return

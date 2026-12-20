@@ -1347,8 +1347,8 @@ func TestDashboardAuthorizationUnauthenticatedBehavior(t *testing.T) {
 		if rec.Code != http.StatusSeeOther {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusSeeOther)
 		}
-		if got := rec.Header().Get("Location"); got != "/login" {
-			t.Fatalf("Location = %q, want %q", got, "/login")
+		if got := rec.Header().Get("Location"); got != "/login?return=%2Fpersonal%2Fpage3" {
+			t.Fatalf("Location = %q, want %q", got, "/login?return=%2Fpersonal%2Fpage3")
 		}
 	})
 
