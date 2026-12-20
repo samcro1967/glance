@@ -487,6 +487,83 @@ func requestTestScopedCapability(t *testing.T, handler http.Handler, token, scop
 	return capability
 }
 
+func TestConfigEditorSameScopeFilesystemRefresh(t *testing.T) {
+	editor, root, baseline := configEditorHTTPFixtureWithContent(t,
+		"pages:\n  - name: Home\n    center-vertically: false\n    columns:\n      - size: full\n        widgets:\n          $include: widgets.yml\n",
+		map[string]string{"widgets.yml": "- type: clock\n"})
+	handler := editor.server.handler
+	token := editorTestCookie(t, editor, "writer", time.Now())
+	included := filepath.Join(filepath.Dir(root), "widgets.yml")
+	scope := "page:0:0"
+
+	setMode := func(path string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setMode(root, 0444)
+	setMode(included, 0444)
+	before := requestTestScopedCapability(t, handler, token, scope, "")
+	if before.SourceProven == 0 || len(before.Fields) != 0 {
+		t.Fatalf("expected proven but read-only properties: %d/%d", before.SourceProven, len(before.Fields))
+	}
+
+	verifyContext := func(current configEditorCapability) {
+		t.Helper()
+		if current.Revision != before.Revision ||
+			current.SnapshotRevision != before.SnapshotRevision ||
+			current.CSRF != before.CSRF ||
+			!current.Expires.Equal(before.Expires) {
+			t.Fatal("filesystem refresh changed the edit context")
+		}
+	}
+
+	setMode(root, 0600)
+	partial := requestTestScopedCapability(t, handler, token, scope, "")
+	verifyContext(partial)
+	field := requireTestEditorPageField(t, partial, 0, "center-vertically")
+
+	setMode(included, 0600)
+	full := requestTestScopedCapability(t, handler, token, scope, partial.Revision, field.Handle)
+	verifyContext(full)
+	if len(full.Fields) <= len(partial.Fields) {
+		t.Fatal("restoring included-file eligibility did not expose more fields")
+	}
+	if requireTestEditorPageField(t, full, 0, "center-vertically").Handle != field.Handle {
+		t.Fatal("refresh changed an existing property handle")
+	}
+
+	setMode(included, 0444)
+	restricted := requestTestScopedCapability(t, handler, token, scope, full.Revision, field.Handle)
+	verifyContext(restricted)
+	if len(restricted.Fields) != len(partial.Fields) {
+		t.Fatal("revoked included-file eligibility remained cached")
+	}
+
+	setMode(root, 0444)
+	readOnly := requestTestScopedCapability(t, handler, token, scope, restricted.Revision, field.Handle)
+	verifyContext(readOnly)
+	if len(readOnly.Fields) != 0 || readOnly.SourceProven != before.SourceProven {
+		t.Fatal("revoked filesystem eligibility remained cached")
+	}
+
+	body := fmt.Sprintf(`{"requestId":"revoked-filesystem-test","baseRevision":%q,"operations":[{"handle":%q,"value":true}]}`,
+		readOnly.Revision, field.Handle)
+	response := configEditorTestRequest(handler, http.MethodPost,
+		configEditorPath+"/transactions", token, readOnly.CSRF, body)
+	if response.Code < 400 {
+		t.Fatalf("transaction against read-only source succeeded: %d", response.Code)
+	}
+	if data, err := os.ReadFile(root); err != nil || string(data) != baseline {
+		t.Fatalf("filesystem refresh or rejected transaction changed source: %v", err)
+	}
+	if data, err := os.ReadFile(included); err != nil || string(data) != "- type: clock\n" {
+		t.Fatalf("included source changed: %v", err)
+	}
+}
+
 func TestConfigEditorScopedCapabilitiesRetainAndActivate(t *testing.T) {
 	editor, root, source := configEditorHTTPFixtureWithContent(t, "theme:\n  light: false # preserve theme\npages:\n  - name: First\n    center-vertically: false # first\n    width: default # keep\n    columns: [{size: full}]\n  - name: Second\n    center-vertically: false # second\n    columns: [{size: full}]\ndashboards:\n  Default: [first]\n  Office: [second]\n")
 	handler := editor.server.handler

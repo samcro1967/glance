@@ -1083,6 +1083,7 @@ workspace explains that the draft needs to be staged again. Simultaneous
 workspaces for the same writer share the existing session context and may
 invalidate each other's draft handles; use one workspace for a staged edit.
 All available controls still use the same source and transaction safeguards.
+Refresh the workspace or reload the browser after correcting source filesystem permissions or metadata. Editing eligibility is checked again even when the accepted configuration contents are unchanged.
 
 The writable profile requires a local Linux ext filesystem with writable
 configuration directories. Individual-file mounts, symlinks, hardlinks and

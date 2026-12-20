@@ -718,6 +718,8 @@ The canonical source test, local production-runtime test, and published-developm
 
 `make test-all-stop` is the aggregate cleanup target for all Makefile-managed development and test runtimes. It delegates to the existing source-test, production-runtime-test, and published-development-image stop targets rather than duplicating their cleanup logic, preserving each lifecycle's ownership semantics. The aggregate target is safe to run when one or more managed runtimes are already absent.
 
+**Configuration editor capability refresh** — Re-evaluates writable filesystem eligibility on each capability request, including repeated requests for the same scope. Preserves edit-context identity, expiration, retained draft handles, and transaction-time filesystem safeguards. Refresh and browser reload reflect permission or metadata corrections without requiring navigation to another scope.
+
 ### Phase 4 configuration editor backlog
 
 Use `make config-editor-coverage COVERAGE_FILE=/tmp/glance-editor-coverage.json`

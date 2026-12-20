@@ -156,13 +156,8 @@ func (editor *configEditor) capability(active *application, actor, session [32]b
 		}
 		handles[handle] = selector
 	}
-	if known != nil && known.scope == scope {
-		for _, field := range known.view.Fields {
-			handles[field.Handle] = known.handles[field.Handle]
-		}
-		known.handles = handles
-		return http.StatusOK, known.view
-	}
+	// Source eligibility can change without changing configuration bytes.
+	// Re-enumerate even the current scope while preserving its edit context.
 	if _, exists := editor.contexts[actor]; !exists && len(editor.contexts) >= configEditorMaxContexts {
 		return http.StatusTooManyRequests, configEditorStatus{Outcome: "busy"}
 	}
