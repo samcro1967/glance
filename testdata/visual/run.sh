@@ -32,6 +32,11 @@ case "$MODE" in
         RUNNER_ARGS=(--coverage=/tmp/glance-frontend-coverage-main.json)
         ACTIVITY="Frontend coverage check"
         ;;
+    login-return)
+        RUNNER="testdata/visual/login-return-browser.js"
+        RUNNER_ARGS=()
+        ACTIVITY="Login return browser check"
+        ;;
     guest)
         RUNNER="testdata/visual/guest-access-screenshots.js"
         RUNNER_ARGS=()
@@ -103,7 +108,7 @@ make test-instance-stop >/dev/null 2>&1 || true
 
 echo
 echo "=== START TEST INSTANCE + FIXTURE API ==="
-if [ "$MODE" = "guest" ]; then
+if [ "$MODE" = "guest" ] || [ "$MODE" = "login-return" ]; then
     make test-instance-start TEST_CONFIG=testdata/guest-access.yml
 elif [ "$MODE" = "widget-loading" ]; then
     make test-instance-start TEST_CONFIG=testdata/widget-loading.yml

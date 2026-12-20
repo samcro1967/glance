@@ -470,7 +470,7 @@ For property descriptions, validation and autocompletion of the config within yo
 
 ## Authentication
 
-To make sure that only you and the people you want to share your dashboard with have access to it, Glance supports local username/password authentication and OpenID Connect (OIDC). Both methods are configured through the top-level `auth` property and can be enabled independently or together.
+To make sure that only you and the people you want to share your dashboard with have access to it, Glance supports local username/password authentication and OpenID Connect (OIDC). Both methods are configured through the top-level `auth` property and can be enabled independently or together. After authentication, Glance returns users to the originally requested dashboard or page when the route remains valid. This also applies to guest authentication. Existing dashboard and page authorization still applies; restricted destinations remain inaccessible. Invalid or unknown return paths fall back to the normal landing page. Only the page path is preserved, not arbitrary query parameters.
 
 For local username/password authentication:
 

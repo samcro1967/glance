@@ -1311,8 +1311,10 @@ func (a *application) setAuthSessionCookie(w http.ResponseWriter, r *http.Reques
 }
 
 func (a *application) handleLoginPageRequest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	returnPath := a.validLoginReturnPath(r.URL.Query().Get("return"))
 	if a.isAuthorized(w, r) {
-		http.Redirect(w, r, a.Config.Server.BaseURL+"/", http.StatusSeeOther)
+		http.Redirect(w, r, a.loginDestination(returnPath), http.StatusSeeOther)
 		return
 	}
 
@@ -1320,6 +1322,8 @@ func (a *application) handleLoginPageRequest(w http.ResponseWriter, r *http.Requ
 		App: a,
 	}
 	a.populateTemplateRequestData(&data.Request, r, nil)
+
+	data.Request.LoginReturnPath = returnPath
 
 	if r.URL.Query().Get("reason") == "oidc_not_authorized" {
 		data.Request.LoginMessage = "This account is not authorized to access Glance."
@@ -1362,5 +1366,5 @@ func (a *application) handleGuestAuthentication(w http.ResponseWriter, r *http.R
 		return
 	}
 	a.setAuthSessionCookie(w, r, token, time.Now().Add(AUTH_TOKEN_VALID_PERIOD))
-	http.Redirect(w, r, a.Config.Server.BaseURL+"/", http.StatusSeeOther)
+	http.Redirect(w, r, a.loginDestination(r.URL.Query().Get("return")), http.StatusSeeOther)
 }
