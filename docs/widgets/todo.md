@@ -58,6 +58,8 @@ When authenticated server-side personal state is enabled, updates are saved agai
 
 Existing tasks are assigned persistent identities without changing their text, completion status, or order. If a save fails, the widget displays a warning and offers retry or reload controls. Reload all open Glance tabs after upgrading to ensure they use the updated synchronization implementation.
 
+When navigating between Glance pages or dashboards, pending task changes are saved before navigation continues. This includes edits that have not yet reached their automatic save delay and newly completed drag-and-drop operations. Failed saves keep the current page open so you can retry or explicitly discard the changes. Reloading or closing the browser while changes remain unsaved may trigger the browser’s confirmation warning. Forced browser termination or leaving despite that warning cannot guarantee persistence.
+
 ---
 
 [Widgets](../widgets.md) · [Configuration](../configuration.md) · [Back to top](#todo)

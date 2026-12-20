@@ -1,0 +1,23 @@
+server:
+  host: 127.0.0.1
+  port: 18080
+pages:
+  - name: Utilities
+    slug: utilities
+    columns:
+      - size: full
+        widgets:
+          - type: to-do
+            id: visual-qa-todo
+            css-class: visual-fixture-to-do
+          - type: to-do
+            id: visual-qa-todo
+            css-class: visual-fixture-to-do-mirror
+  - name: Other
+    slug: other
+    columns:
+      - size: full
+        widgets:
+          - type: to-do
+            id: visual-qa-todo
+            css-class: visual-fixture-to-do

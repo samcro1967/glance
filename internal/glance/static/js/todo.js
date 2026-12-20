@@ -144,6 +144,68 @@ function Item(data, onUpdate, onDelete, onEscape, onDragStart) {
     });
 }
 
+// Ordinary dashboard navigation must wait for intentional task changes.
+// Browser-controlled exits retain the unsaved-change warning.
+const navigationGuards = new Set();
+let navigationPending = false;
+
+function registerNavigationGuard(guard) {
+    navigationGuards.add(guard);
+    if (navigationGuards.size !== 1) return;
+
+    const hasPending = () =>
+        Array.from(navigationGuards).some(guard => guard.hasPending());
+
+    const flushDrafts = () => {
+        for (const guard of navigationGuards) guard.flushDrafts();
+    };
+
+    document.addEventListener("click", async event => {
+        if (event.defaultPrevented || event.button !== 0 ||
+            event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+
+        const link = event.target.closest(
+            "a.nav-item, [data-dashboard-menu-section=navigation] a.dashboard-switcher-link"
+        );
+        if (!link || (link.target && link.target !== "_self") ||
+            link.hasAttribute("download") || link.origin !== location.origin) return;
+
+        if (!navigationPending && !hasPending()) return;
+        event.preventDefault();
+        if (navigationPending) return;
+
+        const destination = link.href;
+        navigationPending = true;
+
+        try {
+            do {
+                const results = await Promise.all(
+                    Array.from(navigationGuards, guard => guard.flushAndWait())
+                );
+                if (results.some(result => !result)) return;
+            } while (hasPending());
+
+            window.location.assign(destination);
+        } finally {
+            navigationPending = false;
+        }
+    });
+
+    window.addEventListener("beforeunload", event => {
+        flushDrafts();
+        if (hasPending()) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") flushDrafts();
+    });
+
+    window.addEventListener("pagehide", flushDrafts);
+}
+
 function Todo(state) {
     let items, input, inputArea, inputContainer, lastAddedItem;
     let reorderable;
@@ -151,16 +213,22 @@ function Todo(state) {
     let queuedForRemoval = 0;
     let isDragging = false;
     let processing = false;
+    let processingPromise = null;
     let mutationError = false;
     let loadError = false;
     const operations = [];
 
-    const hasDraft = () =>
-        Array.from(items.children).some(item => item.component?.hasDraft());
+    const taskElements = () => Array.from(reorderable.querySelectorAll(".todo-item"));
+    const hasDraft = () => taskElements().some(item => item.component?.hasDraft?.());
+
+    function flushDrafts() {
+        for (const item of taskElements()) item.component?.flushText?.();
+    }
 
     function showStatus() {
         const error = mutationError || loadError;
-        status.showIf(error);
+        status.showIf(error || processing);
+        status.classesIf(error, "color-negative");
         retryButton.showIf(error);
         discardButton.showIf(mutationError);
 
@@ -168,6 +236,8 @@ function Todo(state) {
             statusText.text("Task change not saved. Retry or reload the list to discard unsaved changes.");
         } else if (loadError) {
             statusText.text("Unable to synchronize tasks. Retry to reconnect.");
+        } else if (processing) {
+            statusText.text("Saving task changes…");
         } else {
             statusText.text("");
         }
@@ -203,23 +273,33 @@ function Todo(state) {
         inputContainer.classesIf(latest.length > 0, "margin-bottom-15");
     }
 
-    async function processOperations() {
-        if (processing || mutationError) return;
+    function processOperations() {
+        if (processingPromise) return processingPromise;
+        if (mutationError) return Promise.resolve(false);
+        if (!operations.length) return Promise.resolve(true);
 
         processing = true;
+        showStatus();
 
-        try {
-            while (operations.length) {
-                await state.mutate(operations[0]);
-                operations.shift();
+        processingPromise = (async () => {
+            try {
+                while (operations.length) {
+                    await state.mutate(operations[0]);
+                    operations.shift();
+                }
+                return true;
+            } catch {
+                mutationError = true;
+                return false;
+            } finally {
+                processing = false;
+                processingPromise = null;
+                showStatus();
+                reconcile();
             }
-        } catch {
-            mutationError = true;
-        } finally {
-            processing = false;
-            showStatus();
-            reconcile();
-        }
+        })();
+
+        return processingPromise;
     }
 
     function submit(operation) {
@@ -334,7 +414,7 @@ function Todo(state) {
         });
 
     const status = elem()
-        .classes("color-negative", "size-h6", "margin-top-10")
+        .classes("size-h6", "margin-top-10")
         .attrs({ role: "status" })
         .append(
             statusText,
@@ -356,7 +436,7 @@ function Todo(state) {
                 ).classes("grow", "min-width-0")
             ),
 
-        reorderable = verticallyReorderable(items, onItemRepositioned, onDragEnd),
+        reorderable = verticallyReorderable(items, onItemRepositioned, onDragEnd, true),
         status
     );
 
@@ -371,11 +451,13 @@ function Todo(state) {
         reconcile();
     });
 
-    window.addEventListener("beforeunload", event => {
-        if (processing || operations.length || hasDraft()) {
-            event.preventDefault();
-            event.returnValue = "";
-        }
+    registerNavigationGuard({
+        hasPending: () => processing || operations.length > 0 || hasDraft(),
+        flushDrafts,
+        flushAndWait() {
+            flushDrafts();
+            return processOperations();
+        },
     });
 
     return content;
@@ -402,7 +484,7 @@ function autoScalingTextarea(yieldTextarea = null) {
     }});
 }
 
-export function verticallyReorderable(itemsContainer, onItemRepositioned, onDragEnd) {
+export function verticallyReorderable(itemsContainer, onItemRepositioned, onDragEnd, commitOnDrop = false) {
     const classToAddToDraggedItem = "is-being-dragged";
 
     const currentlyBeingDragged = {
@@ -527,6 +609,9 @@ export function verticallyReorderable(itemsContainer, onItemRepositioned, onDrag
         removeDocumentEvents();
         const item = currentlyBeingDragged;
         const element = item.element;
+        const initialIndex = item.initialIndex;
+        const finalIndex = decoy.currentIndex;
+        const changed = initialIndex !== finalIndex;
         element.styles({ pointerEvents: "none" });
         const animate = animateReposition(element, () => {
             item.element = null;
@@ -536,8 +621,8 @@ export function verticallyReorderable(itemsContainer, onItemRepositioned, onDrag
 
             if (typeof onDragEnd === "function") onDragEnd(element);
 
-            if (item.initialIndex != decoy.currentIndex && typeof onItemRepositioned === "function")
-                onItemRepositioned(element, item.initialIndex, decoy.currentIndex);
+            if (!commitOnDrop && changed && typeof onItemRepositioned === "function")
+                onItemRepositioned(element, initialIndex, finalIndex);
         });
 
         decoy.element.swapWith(element);
@@ -546,6 +631,9 @@ export function verticallyReorderable(itemsContainer, onItemRepositioned, onDrag
 
         item.element = null;
         decoy.element.remove();
+
+        if (commitOnDrop && changed && typeof onItemRepositioned === "function")
+            onItemRepositioned(element, initialIndex, finalIndex);
 
         animate();
     }

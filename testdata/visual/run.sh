@@ -32,6 +32,11 @@ case "$MODE" in
         RUNNER_ARGS=(--coverage=/tmp/glance-frontend-coverage-main.json)
         ACTIVITY="Frontend coverage check"
         ;;
+    todo-navigation|todo-navigation-server)
+        RUNNER="testdata/visual/todo-navigation-browser.js"
+        RUNNER_ARGS=()
+        ACTIVITY="To-do navigation persistence check"
+        ;;
     login-return)
         RUNNER="testdata/visual/login-return-browser.js"
         RUNNER_ARGS=()
@@ -59,7 +64,7 @@ case "$MODE" in
         ;;
     *)
         echo "ERROR: unknown visual runner mode: $MODE" >&2
-        echo "Expected: frontend, frontend-coverage, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-origins, config-editor-gallery, config-editor-registry, config-editor-ux, config-editor-refinement, config-editor-final, qa, docs, or all" >&2
+        echo "Expected: frontend, frontend-coverage, login-return, todo-navigation, todo-navigation-server, guest, widget-loading, config-inspector, config-inspector-scale, config-editor, config-editor-origins, config-editor-gallery, config-editor-registry, config-editor-ux, config-editor-refinement, config-editor-final, qa, docs, or all" >&2
         exit 2
         ;;
 esac
@@ -110,6 +115,26 @@ echo
 echo "=== START TEST INSTANCE + FIXTURE API ==="
 if [ "$MODE" = "guest" ] || [ "$MODE" = "login-return" ]; then
     make test-instance-start TEST_CONFIG=testdata/guest-access.yml
+elif [ "$MODE" = "todo-navigation" ]; then
+    make test-instance-start TEST_CONFIG=testdata/todo-navigation.yml
+elif [ "$MODE" = "todo-navigation-server" ]; then
+    fixture_dir="$(mktemp -d /tmp/glance-todo-navigation.XXXXXX)"
+    {
+        head -n 3 testdata/todo-navigation.yml
+        printf "%s\n" \
+            "  personal-state:" \
+            "    enabled: true" \
+            "    path: $fixture_dir/state.json"
+        tail -n +4 testdata/todo-navigation.yml
+        printf "\n%s\n" \
+            "auth:" \
+            "  secret-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" \
+            "  users:" \
+            "    todo-test:" \
+            "      password: fixture-password"
+    } > "$fixture_dir/glance.yml"
+    RUNNER_ARGS=(--server)
+    make test-instance-start TEST_CONFIG="$fixture_dir/glance.yml"
 elif [ "$MODE" = "widget-loading" ]; then
     make test-instance-start TEST_CONFIG=testdata/widget-loading.yml
 elif [ "$MODE" = "config-inspector" ]; then

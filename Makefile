@@ -255,6 +255,7 @@ help:
 	@echo "  make frontend-audit           Audit frontend architecture contracts"
 	@echo "  make frontend-unit            Run targeted frontend JavaScript unit tests"
 	@echo "  make frontend-check           Run frontend regression checks"
+	@echo "  make todo-navigation-check    Verify To-do persistence during navigation"
 	@echo "  make login-return-check       Verify login destination preservation in Chromium"
 	@echo "  make widget-loading-check     Check cold widget loading and late SSE delivery"
 	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
@@ -3287,6 +3288,12 @@ frontend-check:
 	@echo "=== FRONTEND REGRESSION CHECK ==="
 	@bash testdata/visual/run.sh frontend
 	@$(MAKE) login-return-check
+	@$(MAKE) todo-navigation-check
+
+.PHONY: todo-navigation-check
+todo-navigation-check:
+	@bash testdata/visual/run.sh todo-navigation
+	@bash testdata/visual/run.sh todo-navigation-server
 
 .PHONY: login-return-check
 login-return-check:
