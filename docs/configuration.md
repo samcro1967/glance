@@ -549,7 +549,7 @@ auth:
         - sports  # only the Sports page is guest-accessible
 ```
 
-The dashboard names must match `dashboards` keys; page entries must match pages belonging to that dashboard. An omitted or empty page list grants all pages of that dashboard. Unknown names and duplicate page grants fail configuration validation. Guest access requires at least one dashboard and a configured authentication secret. Local accounts and OIDC may remain enabled alongside guests.
+The dashboard names must match `dashboards` keys; page entries must match pages belonging to that dashboard. An omitted or empty page list grants all pages of that dashboard. Unknown names and duplicate page grants fail configuration validation. Guest access requires at least one dashboard and a configured authentication secret. Guest-only configurations have the same secret-key encoding and length requirements as local and OIDC authentication. Generate the secret using `secret:make`. Local accounts and OIDC may remain enabled alongside guests.
 
 When HTTPS terminates at a reverse proxy, configure `server.proxied: true` so Glance recognizes the forwarded HTTPS request. Configure `server.trusted-proxies` for the direct proxy peers where possible. Otherwise, same-origin guest login requests can be rejected with HTTP 403 because the browser uses HTTPS while Glance sees an HTTP connection.
 

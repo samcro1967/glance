@@ -3452,3 +3452,68 @@ func TestParseConfigVariablesScalarSourceDiagnostic(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestOnlyAuthenticationSecretValidation(t *testing.T) {
+	validSecret, err := makeAuthSecretKey(AUTH_SECRET_KEY_LENGTH)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name      string
+		secret    string
+		wantError string
+	}{
+		{"valid", validSecret, ""},
+		{"malformed", "not-valid-base64!!!", "decoding secret-key"},
+		{"wrong-length", "c2hvcnQ=", "secret-key must be exactly"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "glance.yml")
+			writeConfigTestFile(t, path, "auth:\n  secret-key: "+tc.secret+`
+  guest:
+    enabled: true
+    dashboards:
+      Default: [home]
+pages:
+  - name: Home
+    columns:
+      - size: full
+dashboards:
+  Default: [home]
+`)
+			parsed, err := parseYAMLIncludesWithSources(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			cfg, err := newConfigFromParsedYAML(parsed)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if issues := configValidationIssues(cfg); len(issues) != 0 {
+					t.Fatalf("unexpected validation issues: %v", issues)
+				}
+				return
+			}
+
+			if err == nil {
+				t.Fatal("guest-only invalid secret accepted")
+			}
+
+			var diagnostic *configDiagnostic
+			if !errors.As(err, &diagnostic) {
+				t.Fatalf("expected source-aware diagnostic, got %v", err)
+			}
+			if diagnostic.File != path || diagnostic.Line != 2 {
+				t.Fatalf("unexpected diagnostic location: %s:%d", diagnostic.File, diagnostic.Line)
+			}
+			if !strings.Contains(diagnostic.Message, tc.wantError) {
+				t.Fatalf("unexpected diagnostic: %v", diagnostic)
+			}
+		})
+	}
+}
