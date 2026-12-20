@@ -63,7 +63,7 @@ if (loginURL.searchParams.get("reason") === "oidc_not_authorized") {
             {{- if .Request.LoginMessage }}
             <div class="login-error-message">{{ .Request.LoginMessage }}</div>
             {{- end }}
-            <a class="login-button animate-entrance" href="{{ .App.Config.Server.BaseURL }}/auth/oidc/login">
+            <a class="login-button animate-entrance" href="{{ .App.Config.Server.BaseURL }}/auth/oidc/login{{ if .Request.LoginReturnPath }}?return={{ .Request.LoginReturnPath }}{{ end }}">
                 <div>SIGN IN WITH {{ .App.OIDCProviderName }}</div>
                 <svg stroke="currentColor" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
@@ -71,7 +71,7 @@ if (loginURL.searchParams.get("reason") === "oidc_not_authorized") {
             </a>
             {{- end }}
             {{- if .App.Config.Auth.Guest.Enabled }}
-            <form method="post" action="{{ .App.Config.Server.BaseURL }}/api/auth/guest" class="animate-entrance">
+            <form method="post" action="{{ .App.Config.Server.BaseURL }}/api/auth/guest{{ if .Request.LoginReturnPath }}?return={{ .Request.LoginReturnPath }}{{ end }}" class="animate-entrance">
                 <button type="submit" class="login-button">CONTINUE AS GUEST</button>
             </form>
             {{- end }}

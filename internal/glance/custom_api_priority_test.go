@@ -212,6 +212,41 @@ func TestPriorityCustomAPITimeHelpers(t *testing.T) {
 	}
 }
 
+func TestPriorityCustomAPITimeOnlyLayout(t *testing.T) {
+	const source = `{{ "17:08:09" | parseTime "TimeOnly" | formatTime "03:04 PM" }}|{{ "17:08:09" | parseLocalTime "timeonly" | formatTime "TIMEONLY" }}|{{ "17:08:09" | parseTime "15:04:05" | formatTime "TimeOnly" }}`
+	tmpl := template.Must(template.New("time-only").Funcs(customAPITemplateFuncs).Parse(source))
+
+	var output strings.Builder
+	if err := tmpl.Execute(&output, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "05:08 PM|17:08:09|17:08:09"; got != want {
+		t.Fatalf("time-only pipeline = %q, want %q", got, want)
+	}
+
+	locations := []*time.Location{
+		time.UTC,
+		time.FixedZone("UTC-6", -6*60*60),
+		time.FixedZone("UTC+5:30", 5*60*60+30*60),
+		time.FixedZone("UTC+9", 9*60*60),
+	}
+
+	for _, loc := range locations {
+		t.Run(loc.String(), func(t *testing.T) {
+			parsed := customAPIFuncParseTimeInLocation("TimeOnly", "17:08:09", loc)
+			if parsed.Location() != loc || parsed.Hour() != 17 || parsed.Minute() != 8 || parsed.Second() != 9 {
+				t.Fatalf("parsed TimeOnly = %v, location %v", parsed, loc)
+			}
+			if got := customAPIFuncFormatTime("TIMEONLY", parsed); got != "17:08:09" {
+				t.Fatalf("formatted TimeOnly = %q", got)
+			}
+			if got := customAPIFuncParseTimeInLocation("TimeOnly", "invalid", loc); !got.Equal(time.Unix(0, 0)) {
+				t.Fatalf("invalid TimeOnly = %v, want Unix epoch", got)
+			}
+		})
+	}
+}
+
 func TestPriorityCustomAPITemplateSubrequestMissingReturnsExecutionError(t *testing.T) {
 	tmpl := template.Must(template.New("priority").Parse(`{{ (.Subrequest "missing").JSON.String "name" }}`))
 	_, err := fetchAndRenderCustomAPIRequest(context.Background(), nil, nil, nil, tmpl)

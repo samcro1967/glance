@@ -48,6 +48,7 @@ until you enable them.
 | --- | --- | --- | --- |
 | `search-engine` | string | no | `duckduckgo` |
 | `new-tab` | boolean | no | `false` |
+| `clear-on-search` | boolean | no | `true` |
 | `autofocus` | boolean | no | `false` |
 | `target` | string | no | `_blank` |
 | `placeholder` | string | no | `Type here to search…` |
@@ -79,6 +80,10 @@ Either a value from the table below or a URL to a custom search engine. Use `{QU
 
 ### `new-tab`
 When set to `true`, swaps the shortcuts for showing results in the same or new tab, defaulting to showing results in a new tab.
+
+### `clear-on-search`
+
+Defaults to `true`, preserving the existing behavior of clearing the input after successful navigation. Set `clear-on-search: false` to retain the submitted query and active bang for further refinement, especially when opening results in a new tab. Search history and navigation behavior remain unchanged.
 
 ### `autofocus`
 When set to `true`, automatically focuses the search input on page load.

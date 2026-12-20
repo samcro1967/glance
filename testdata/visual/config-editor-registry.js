@@ -351,4 +351,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { run, captureProviderSettings };
+module.exports = { run, captureProviderSettings, fillFields };

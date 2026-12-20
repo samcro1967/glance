@@ -75,6 +75,8 @@ Required when using Control D and sent as a bearer token to its reporting API.
 ### `hide-graph`
 Whether to hide the graph showing the number of queries over time.
 
+The graph displays the last 24 hours. AdGuard Home can return daily statistics when retention exceeds seven days. When daily data is returned, Glance automatically suppresses the hourly graph and displays an explanation while preserving summary metrics and top blocked domains. The graph returns automatically when hourly data becomes available again. The configured `hide-graph` setting is not changed.
+
 ### `hide-top-domains`
 Whether to hide the list of top blocked domains.
 

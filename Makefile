@@ -255,6 +255,8 @@ help:
 	@echo "  make frontend-audit           Audit frontend architecture contracts"
 	@echo "  make frontend-unit            Run targeted frontend JavaScript unit tests"
 	@echo "  make frontend-check           Run frontend regression checks"
+	@echo "  make todo-navigation-check    Verify To-do persistence during navigation"
+	@echo "  make login-return-check       Verify login destination preservation in Chromium"
 	@echo "  make widget-loading-check     Check cold widget loading and late SSE delivery"
 	@echo "  make config-editor-check      Verify configuration editing in desktop and mobile browsers"
 	@echo "  make config-editor-origins-check  Verify approved HTTP and HTTPS editor origins"
@@ -3242,6 +3244,10 @@ test-container-restart:
 config-editor-check:
 	@bash testdata/visual/run.sh config-editor
 
+.PHONY: config-editor-rss-filter-check
+config-editor-rss-filter-check:
+	@bash testdata/visual/run.sh config-editor-rss-filter
+
 config-editor-origins-check:
 	@bash testdata/visual/run.sh config-editor-origins
 
@@ -3276,11 +3282,22 @@ frontend-unit:
 	@node --test testdata/visual/search.test.mjs
 	@node --test testdata/visual/release-announcement-state.test.mjs
 	@node --test testdata/visual/project-announcement-state.test.mjs
-	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/reddit-auth.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
+	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/reddit-auth.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/todo-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
 
 frontend-check:
 	@echo "=== FRONTEND REGRESSION CHECK ==="
 	@bash testdata/visual/run.sh frontend
+	@$(MAKE) login-return-check
+	@$(MAKE) todo-navigation-check
+
+.PHONY: todo-navigation-check
+todo-navigation-check:
+	@bash testdata/visual/run.sh todo-navigation
+	@bash testdata/visual/run.sh todo-navigation-server
+
+.PHONY: login-return-check
+login-return-check:
+	@bash testdata/visual/run.sh login-return
 
 frontend-coverage:
 	@echo "=== FRONTEND JS EXECUTION COVERAGE ==="

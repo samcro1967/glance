@@ -988,3 +988,21 @@ test('provider lifecycle selections are structural while scalar provider setting
     assert.equal(isStructuralField({kind: 'profile-choice', property: 'replace-provider-profile'}), true);
     assert.equal(isStructuralField({kind: 'text', property: 'provider-url'}), false);
 });
+
+test("RSS nested feed filters align with one-based editable collection paths", () => {
+    const fields = [
+        { property: "feeds[1].include", state: "configured", value: "[\"security\"]" },
+        { property: "feeds[1].exclude", state: "configured", value: "[\"beta\"]" },
+        { property: "feeds[1].include.append-collection", kind: "add-widget" },
+        { property: "feeds[1].exclude.append-collection", kind: "add-widget" },
+        { property: "feeds[1].include[1].remove-item", kind: "action" },
+        { property: "feeds[1].exclude[1].remove-item", kind: "action" },
+    ];
+    const feeds = settingsCollections(fields).collections.get("feeds");
+    assert.deepEqual([...feeds.items.keys()], [1]);
+    const nested = feeds.items.get(1).collections;
+    assert.deepEqual([...nested.keys()], ["feeds[1].include", "feeds[1].exclude"]);
+    assert.equal(nested.get("feeds[1].include").actions[0], fields[2]);
+    assert.equal(nested.get("feeds[1].exclude").actions[0], fields[3]);
+    assert.equal(nested.get("feeds[1].include").items.get(1).fields[0], fields[4]);
+});

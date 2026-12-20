@@ -1814,10 +1814,10 @@ async function main() {
     await todoInput.fill('Frontend regression task');
     await todoInput.press('Enter');
 
-    const todoItem = todo.locator('.todo-item', {
-      hasText: 'Frontend regression task'
-    });
-    await todoItem.waitFor({ state: 'visible', timeout: 10000 });
+    await page.waitForFunction(() => {
+      const tasks = JSON.parse(localStorage.getItem("todo-visual-qa-todo") || "[]");
+      return tasks.length === 1 && tasks[0].text === "Frontend regression task";
+    }, null, { polling: 100, timeout: 10000 });
 
     const persistedTodo = await page.evaluate(() =>
       JSON.parse(localStorage.getItem('todo-visual-qa-todo') || '[]')
@@ -1837,6 +1837,8 @@ async function main() {
     console.log('PASS sudoku interaction');
     console.log('PASS unit converter interaction');
     console.log('PASS to-do persistence interaction');
+    await require("./todo-browser.js").run(browser, new URL(page.url()).origin);
+
 
     await page.evaluate(() => {
       localStorage.removeItem('timer-visual-qa-timer');

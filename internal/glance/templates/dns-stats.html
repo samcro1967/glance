@@ -25,7 +25,7 @@
         {{ end }}
     </div>
 
-    {{ $showGraph := not (or .HideGraph (eq (len .Stats.Series) 0)) }}
+    {{ $showGraph := .ShowGraph }}
     {{ if $showGraph }}
     <div class="dns-stats-graph margin-top-15">
         <div class="dns-stats-graph-gridlines-container">
@@ -70,6 +70,8 @@
             {{ end }}
         </div>
     </div>
+    {{ else if .GraphNotice }}
+    <div class="size-h6 color-subdue text-center margin-top-15">{{ .GraphNotice }}</div>
     {{ end }}
 
     {{ if and (not .HideTopDomains) .Stats.TopBlockedDomains }}

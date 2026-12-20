@@ -1007,3 +1007,35 @@ func TestServerStatsTemplateRendersAllMountpointProgressValues(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchClearOnSearchConfigurationAndRendering(t *testing.T) {
+	config, err := newConfigFromYAML([]byte(`
+pages:
+  - name: Test
+    columns:
+      - size: full
+        widgets:
+          - type: search
+          - type: search
+            clear-on-search: true
+          - type: search
+            clear-on-search: false
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for index, want := range []bool{true, true, false} {
+		widget := config.Pages[0].Columns[0].Widgets[index].(*searchWidget)
+		if widget.ClearOnSearch != want {
+			t.Fatalf("widget %d clear-on-search = %v, want %v", index, widget.ClearOnSearch, want)
+		}
+		expected := `data-clear-on-search="true"`
+		if !want {
+			expected = `data-clear-on-search="false"`
+		}
+		if !strings.Contains(string(widget.Render()), expected) {
+			t.Fatalf("widget %d missing %s", index, expected)
+		}
+	}
+}

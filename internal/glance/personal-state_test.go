@@ -165,6 +165,7 @@ func TestPersonalStateHandlersRequireIdentityAndRoundTrip(t *testing.T) {
 	postRequest := httptest.NewRequest(http.MethodPost, "/api/personal-state/todo/home", strings.NewReader(`[{"text":"persisted"}]`))
 	postRequest.SetPathValue("namespace", "todo")
 	postRequest.SetPathValue("id", "home")
+	postRequest.Header.Set("If-None-Match", "*")
 	postRequest.AddCookie(&http.Cookie{Name: AUTH_SESSION_COOKIE_NAME, Value: token})
 	postRecorder := httptest.NewRecorder()
 	app.handlePersonalStatePostRequest(postRecorder, postRequest)
@@ -459,5 +460,147 @@ func TestReleaseAnnouncementSessionEligibility(t *testing.T) {
 				t.Fatalf("personal state eligibility=%v want=%v", got, tt.expected)
 			}
 		})
+	}
+}
+
+func TestTodoPersonalStateConditionalWrites(t *testing.T) {
+	app := newAuthTestApplication(t)
+	app.Config.Server.PersonalState.Enabled = true
+	app.Config.Server.PersonalState.Path = filepath.Join(t.TempDir(), "state.json")
+
+	store, err := newPersonalStateStore(app.Config.Server.PersonalState.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.personalState = store
+
+	token := authTestSessionToken(t, app, "test-user", time.Now())
+
+	request := func(method, body, match, noneMatch string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/api/personal-state/todo/home", strings.NewReader(body))
+		r.SetPathValue("namespace", "todo")
+		r.SetPathValue("id", "home")
+		r.AddCookie(&http.Cookie{Name: AUTH_SESSION_COOKIE_NAME, Value: token})
+		if match != "" {
+			r.Header.Set("If-Match", match)
+		}
+		if noneMatch != "" {
+			r.Header.Set("If-None-Match", noneMatch)
+		}
+
+		w := httptest.NewRecorder()
+		if method == http.MethodGet {
+			app.handlePersonalStateGetRequest(w, r)
+		} else {
+			app.handlePersonalStatePostRequest(w, r)
+		}
+		return w
+	}
+
+	checkStatus := func(w *httptest.ResponseRecorder, want int) {
+		t.Helper()
+		if w.Code != want {
+			t.Fatalf("status = %d, want %d: %s", w.Code, want, w.Body.String())
+		}
+	}
+
+	first := `[{"text":"Buy milk","checked":false}]`
+	second := `[{"text":"Buy milk","checked":false},{"text":"Buy bread","checked":false}]`
+
+	checkStatus(request(http.MethodGet, "", "", ""), http.StatusNotFound)
+	checkStatus(request(http.MethodPost, first, "", ""), http.StatusPreconditionRequired)
+	checkStatus(request(http.MethodPost, first, "", "*"), http.StatusNoContent)
+
+	initial := request(http.MethodGet, "", "", "")
+	checkStatus(initial, http.StatusOK)
+	revision := initial.Header().Get("ETag")
+	if revision == "" {
+		t.Fatal("missing todo revision")
+	}
+
+	checkStatus(request(http.MethodPost, second, revision, ""), http.StatusNoContent)
+	checkStatus(request(http.MethodPost, first, revision, ""), http.StatusPreconditionFailed)
+	checkStatus(request(http.MethodPost, first, "", "*"), http.StatusPreconditionFailed)
+	checkStatus(request(http.MethodPost, first, "", ""), http.StatusPreconditionRequired)
+	checkStatus(request(http.MethodPost, first, "*", ""), http.StatusBadRequest)
+	checkStatus(request(http.MethodPost, first, revision, "*"), http.StatusBadRequest)
+
+	final := request(http.MethodGet, "", "", "")
+	checkStatus(final, http.StatusOK)
+	if final.Body.String() != second {
+		t.Fatalf("stale request overwrote current tasks: %s", final.Body.String())
+	}
+	if final.Header().Get("ETag") == revision {
+		t.Fatal("revision did not change after update")
+	}
+}
+
+func TestTodoPersonalStateConcurrentConditionalWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	store, err := newPersonalStateStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	original := json.RawMessage(`[{"text":"Original","checked":true}]`)
+	if err := store.put("user-a", "todo", "home", original); err != nil {
+		t.Fatal(err)
+	}
+
+	revision := personalStateETag(original)
+	condition := &personalStateWriteCondition{revision: revision}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+
+	for _, value := range []json.RawMessage{
+		json.RawMessage(`[{"text":"Original","checked":true},{"text":"A","checked":false}]`),
+		json.RawMessage(`[{"text":"Original","checked":true},{"text":"B","checked":false}]`),
+	} {
+		go func(value json.RawMessage) {
+			<-start
+			results <- store.putConditional("user-a", "todo", "home", value, condition)
+		}(value)
+	}
+
+	close(start)
+	successes, conflicts := 0, 0
+	for range 2 {
+		err := <-results
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, errPersonalStateConflict):
+			conflicts++
+		default:
+			t.Fatal(err)
+		}
+	}
+
+	if successes != 1 || conflicts != 1 {
+		t.Fatalf("successes = %d, conflicts = %d", successes, conflicts)
+	}
+
+	stored, err := store.get("user-a", "todo", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if personalStateETag(stored) == revision {
+		t.Fatal("successful write did not change state")
+	}
+
+	reloaded, err := newPersonalStateStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := reloaded.get("user-a", "todo", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if personalStateETag(stored) != personalStateETag(persisted) {
+		t.Fatal("revision changed after store reload")
+	}
+
+	if err := reloaded.putConditional("user-b", "todo", "home", original, condition); !errors.Is(err, errPersonalStateConflict) {
+		t.Fatalf("revision was incorrectly accepted for another identity: %v", err)
 	}
 }

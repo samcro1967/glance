@@ -452,3 +452,104 @@ func TestMonitorWidgetStyles(t *testing.T) {
 		})
 	}
 }
+
+func TestMonitorFailureClassificationConsistency(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code int
+	}{
+		{"created", http.StatusCreated},
+		{"no-content", http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetMonitorResourceCache(t)
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/healthy" {
+					w.WriteHeader(http.StatusOK)
+					return
+				}
+				w.WriteHeader(tc.code)
+			}))
+			defer server.Close()
+
+			micro := &microMonitor{
+				monitorWidget: monitorWidget{
+					ShowFailingOnly: true,
+					Sites: []monitorSite{
+						{
+							Title:             "Healthy service",
+							SiteStatusRequest: &SiteStatusRequest{DefaultURL: server.URL + "/healthy"},
+						},
+						{
+							Title:             "Checked service",
+							SiteStatusRequest: &SiteStatusRequest{DefaultURL: server.URL + "/checked"},
+						},
+					},
+				},
+			}
+
+			widget := &micro.monitorWidget
+
+			if err := widget.initialize(); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, accepted := range []bool{false, true} {
+				if accepted {
+					widget.Sites[1].AltStatusCodes = []int{tc.code}
+				}
+
+				widget.update(context.Background())
+				wantFailing := !accepted
+				wantStyle := "error"
+				if accepted {
+					wantStyle = "ok"
+				}
+
+				if widget.Sites[1].StatusStyle != wantStyle {
+					t.Errorf("accepted=%t: site style=%q, want %q", accepted, widget.Sites[1].StatusStyle, wantStyle)
+				}
+
+				if widget.HasFailing != wantFailing || widget.Critical != wantFailing {
+					t.Errorf("accepted=%t: HasFailing=%t Critical=%t, want both %t", accepted, widget.HasFailing, widget.Critical, wantFailing)
+				}
+
+				for _, style := range []string{"", "compact", "grid-cards"} {
+					widget.Style = style
+					html := string(widget.Render())
+
+					if strings.Contains(html, "Checked service") != wantFailing ||
+						strings.Contains(html, "All sites are online") != accepted ||
+						strings.Contains(html, "Healthy service") ||
+						strings.Contains(html, `data-widget-status="critical"`) != wantFailing {
+						t.Errorf("accepted=%t: unexpected filtered rendering for style %q", accepted, style)
+					}
+				}
+
+				expanded := string(widget.RenderExpanded())
+				if strings.Contains(expanded, "Checked service") != wantFailing ||
+					strings.Contains(expanded, "All sites are online") != accepted ||
+					strings.Contains(expanded, "Healthy service") {
+					t.Errorf("accepted=%t: unexpected expanded rendering", accepted)
+				}
+
+				footer := string(micro.Render())
+				if strings.Contains(footer, "Checked service") != wantFailing ||
+					strings.Contains(footer, "All online") != accepted ||
+					strings.Contains(footer, "Healthy service") {
+					t.Errorf("accepted=%t: unexpected footer rendering", accepted)
+				}
+
+				items := micro.MicroItems(true)
+				wantLabel := "Checked service"
+				if accepted {
+					wantLabel = "All online"
+				}
+				if len(items) != 1 || items[0].Line1 != wantLabel || items[0].StatusStyle != wantStyle {
+					t.Errorf("accepted=%t: unexpected status bar items: %+v", accepted, items)
+				}
+			}
+		})
+	}
+}

@@ -743,6 +743,7 @@ type templateRequestData struct {
 	AuthDisplayName                string
 	AuthDescription                string
 	LoginMessage                   string
+	LoginReturnPath                string
 	SearchHistoryScope             string
 	ReleaseAnnouncementServerState bool
 }
@@ -898,7 +899,7 @@ func (a *application) renderPage(
 func (a *application) handlePageRequest(w http.ResponseWriter, r *http.Request) {
 	session, authenticated := a.authorizeSession(w, r)
 	if !authenticated {
-		http.Redirect(w, r, a.Config.Server.BaseURL+"/login", http.StatusSeeOther)
+		a.redirectPageToLogin(w, r)
 		return
 	}
 
@@ -1001,7 +1002,7 @@ func (a *application) handleDashboardPageRequest(
 ) {
 	session, authenticated := a.authorizeSession(w, r)
 	if !authenticated {
-		http.Redirect(w, r, a.Config.Server.BaseURL+"/login", http.StatusSeeOther)
+		a.redirectPageToLogin(w, r)
 		return
 	}
 
@@ -1365,12 +1366,7 @@ func (a *application) router() http.Handler {
 				func(w http.ResponseWriter, r *http.Request) {
 					session, authenticated := a.authorizeSession(w, r)
 					if !authenticated {
-						http.Redirect(
-							w,
-							r,
-							a.Config.Server.BaseURL+"/login",
-							http.StatusSeeOther,
-						)
+						a.redirectPageToLogin(w, r)
 						return
 					}
 
