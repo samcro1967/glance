@@ -1962,7 +1962,7 @@ Summary mode displays containers in the normal running state over the total numb
 
 ### Monitor
 
-Displays compact site status using the same site configuration and status behavior as the Monitor widget.
+Displays compact site status using the same site configuration and status behavior as the [Monitor widget](widgets/monitor.md), including `error-url` for failed sites, accepted alternate status codes, and automatic restoration of the normal link after recovery.
 
 ```yaml
 - type: monitor

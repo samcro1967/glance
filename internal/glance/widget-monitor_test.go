@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -279,11 +280,11 @@ func TestMonitorWidgetUpdateAggregatesSiteState(t *testing.T) {
 			http.StatusServiceUnavailable,
 		)
 	}
-	if widget.Sites[2].URL != widget.Sites[2].DefaultURL {
+	if widget.Sites[2].URL != widget.Sites[2].ErrorURL {
 		t.Fatalf(
-			"HTTP failure site URL = %q, want default URL %q",
+			"HTTP failure site URL = %q, want error URL %q",
 			widget.Sites[2].URL,
-			widget.Sites[2].DefaultURL,
+			widget.Sites[2].ErrorURL,
 		)
 	}
 	if widget.Sites[2].StatusText != "Server Error" {
@@ -550,6 +551,125 @@ func TestMonitorFailureClassificationConsistency(t *testing.T) {
 					t.Errorf("accepted=%t: unexpected status bar items: %+v", accepted, items)
 				}
 			}
+		})
+	}
+}
+
+func TestMonitorErrorURLClassificationAndRecovery(t *testing.T) {
+	const (
+		defaultURL = "https://example.invalid/service"
+		errorURL   = "https://example.invalid/diagnostics"
+	)
+
+	for _, tc := range []struct {
+		name        string
+		code        int
+		alternate   []int
+		noErrorURL  bool
+		wantFailing bool
+	}{
+		{name: "healthy", code: http.StatusOK},
+		{name: "not found", code: http.StatusNotFound, wantFailing: true},
+		{name: "server error", code: http.StatusInternalServerError, wantFailing: true},
+		{name: "unavailable", code: http.StatusServiceUnavailable, wantFailing: true},
+		{name: "unaccepted no content", code: http.StatusNoContent, wantFailing: true},
+		{name: "accepted not found", code: http.StatusNotFound, alternate: []int{http.StatusNotFound}},
+		{name: "accepted unavailable", code: http.StatusServiceUnavailable, alternate: []int{http.StatusServiceUnavailable}},
+		{name: "no error URL", code: http.StatusServiceUnavailable, noErrorURL: true, wantFailing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetMonitorResourceCache(t)
+
+			var responseCode atomic.Int32
+			responseCode.Store(int32(tc.code))
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(int(responseCode.Load()))
+			}))
+			defer server.Close()
+
+			micro := &microMonitor{
+				monitorWidget: monitorWidget{
+					Sites: []monitorSite{{
+						Title: "Checked service",
+						SiteStatusRequest: &SiteStatusRequest{
+							DefaultURL: defaultURL,
+							CheckURL:   server.URL,
+						},
+						ErrorURL:       errorURL,
+						AltStatusCodes: tc.alternate,
+					}},
+				},
+			}
+			if tc.noErrorURL {
+				micro.Sites[0].ErrorURL = ""
+			}
+
+			if err := micro.initialize(); err != nil {
+				t.Fatal(err)
+			}
+
+			widget := &micro.monitorWidget
+
+			// Cron-triggered refreshes request fresh provider data.
+			// Exercise recovery without waiting for cache expiration.
+			widget.cacheType = cacheTypeCron
+
+			assertState := func(wantURL string, wantFailing bool) {
+				t.Helper()
+
+				site := &widget.Sites[0]
+				if site.URL != wantURL {
+					t.Fatalf("site URL = %q, want %q", site.URL, wantURL)
+				}
+
+				if widget.HasFailing != wantFailing || widget.Critical != wantFailing {
+					t.Fatalf("HasFailing=%t Critical=%t, want both %t",
+						widget.HasFailing, widget.Critical, wantFailing)
+				}
+
+				wantStyle := "ok"
+				if wantFailing {
+					wantStyle = "error"
+				}
+				if site.StatusStyle != wantStyle {
+					t.Fatalf("status style = %q, want %q", site.StatusStyle, wantStyle)
+				}
+
+				wantLink := "href=\"" + wantURL + "\""
+
+				for _, style := range []string{"", "compact", "grid-cards"} {
+					widget.Style = style
+					if !strings.Contains(string(widget.Render()), wantLink) {
+						t.Errorf("style %q missing expected link %q", style, wantLink)
+					}
+				}
+
+				if !strings.Contains(string(widget.RenderExpanded()), wantLink) {
+					t.Error("expanded Monitor missing expected link")
+				}
+
+				if !strings.Contains(string(micro.Render()), wantLink) {
+					t.Error("footer Monitor missing expected link")
+				}
+
+				items := micro.MicroItems(true)
+				if len(items) != 1 || items[0].URL != wantURL || items[0].StatusStyle != wantStyle {
+					t.Fatalf("unexpected Status Bar Monitor items: %+v", items)
+				}
+			}
+
+			widget.update(context.Background())
+
+			wantURL := defaultURL
+			if tc.wantFailing && !tc.noErrorURL {
+				wantURL = errorURL
+			}
+			assertState(wantURL, tc.wantFailing)
+
+			responseCode.Store(http.StatusOK)
+			widget.update(context.Background())
+			assertState(defaultURL, false)
 		})
 	}
 }

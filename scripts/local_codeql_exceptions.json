@@ -20,7 +20,7 @@
     "rationale": "The session cookie follows effective HTTPS and trusts forwarded scheme only from a configured proxy.",
     "sources": {
       "internal/glance/auth.go": "74c8a18af376cf517d0b2b70f9d1249951b0a5c8415e87b51e76ef26b3b7522f",
-      "internal/glance/glance.go": "29f54bff5d446fe9bb263d51611ac4525a49d1b2791ac7f2aa4a1a68e0ac25c3",
+      "internal/glance/glance.go": "3e828f326b6b5d6b5662fdbe76035e7f719433c98c043a1faa5a511602a661ad",
       "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
     },
     "flow": ""
@@ -33,7 +33,7 @@
     "fingerprint": "e379853315e3557c:1",
     "rationale": "The OIDC flow cookie follows effective HTTPS and trusts forwarded scheme only from a configured proxy.",
     "sources": {
-      "internal/glance/glance.go": "29f54bff5d446fe9bb263d51611ac4525a49d1b2791ac7f2aa4a1a68e0ac25c3",
+      "internal/glance/glance.go": "3e828f326b6b5d6b5662fdbe76035e7f719433c98c043a1faa5a511602a661ad",
       "internal/glance/oidc-auth.go": "e030c65bdd83d48bc10b63b64c76a9bc7f3fa3c45c432b4c23e3c5edb3048a12",
       "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
     },
@@ -47,7 +47,7 @@
     "fingerprint": "be4856e1b65cbedf:1",
     "rationale": "OIDC flow cleanup uses the same effective HTTPS, cookie path and cookie identity as flow setup.",
     "sources": {
-      "internal/glance/glance.go": "29f54bff5d446fe9bb263d51611ac4525a49d1b2791ac7f2aa4a1a68e0ac25c3",
+      "internal/glance/glance.go": "3e828f326b6b5d6b5662fdbe76035e7f719433c98c043a1faa5a511602a661ad",
       "internal/glance/oidc-auth.go": "e030c65bdd83d48bc10b63b64c76a9bc7f3fa3c45c432b4c23e3c5edb3048a12",
       "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
     },
@@ -75,7 +75,7 @@
     "sources": {
       "internal/glance/http-request-policy.go": "09817195355504849a4f1fdfd871c19d6218788c54b8a4fa954338547f2ae291",
       "internal/glance/monitor-resource.go": "b523e17d3d2f40e4e42e7015bc97af077e247eed6a14e0530ad11b8141a22296",
-      "internal/glance/widget-monitor.go": "e17fcd3be46e6b0387481a30ff07045b72a1895ed284bd89a46bdc8afc3954e8",
+      "internal/glance/widget-monitor.go": "0bb8ca3303101ff8b8e4a669b25fea8ee90a47ba02e557d73ddc6ab5a3c82230",
       "internal/glance/widget-utils.go": "3e6b603c9f0dd680bf176afbd9dfd6455117f7687555964d06cdc800dd2dea68",
       "internal/glance/config-fields.go": "4bf5c8592daa113771d091dd2b00d876d66fc5378791e927743b229b9993a8fb"
     },
