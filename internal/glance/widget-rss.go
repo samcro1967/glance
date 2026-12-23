@@ -667,7 +667,7 @@ func recursiveFindThumbnailInExtensions(extensions map[string][]gofeedext.Extens
 
 var htmlCommentPattern = regexp.MustCompile(`(?s)<!--.*?-->`)
 
-var htmlTagsWithAttributesPattern = regexp.MustCompile(`<\/?[a-zA-Z0-9-]+ *(?:[a-zA-Z-]+=(?:"|').*?(?:"|') ?)* *\/?>`)
+var htmlTagsWithAttributesPattern = regexp.MustCompile(`<\/?[a-zA-Z0-9-]+ *(?:[a-zA-Z_:][a-zA-Z0-9_:.-]*=(?:"|').*?(?:"|') ?)* *\/?>`)
 
 func sanitizeFeedDescription(description string) string {
 	if description == "" {

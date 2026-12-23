@@ -723,12 +723,32 @@ func TestPriorityRSSFeedItemImageURLPrecedence(t *testing.T) {
 	}
 }
 
-func TestPriorityRSSDescriptionStripsHTMLComments(t *testing.T) {
+func TestPriorityRSSDescriptionStripsHTMLCommentsAndTags(t *testing.T) {
 	tests := []struct {
 		name  string
 		input string
 		want  string
 	}{
+		{
+			name:  "namespaced attribute",
+			input: `<p xml:lang="en">Hello</p>`,
+			want:  "Hello",
+		},
+		{
+			name:  "numeric attribute",
+			input: `<span data-v-1a2b3c="">Hello</span> world`,
+			want:  "Hello world",
+		},
+		{
+			name:  "underscore attribute",
+			input: `<div data_id="5"><b>Hello</b></div>`,
+			want:  "Hello",
+		},
+		{
+			name:  "namespace declaration",
+			input: `<svg xmlns:xlink="http://www.w3.org/1999/xlink"></svg>Hello`,
+			want:  "Hello",
+		},
 		{
 			name:  "full content marker",
 			input: "Before <!--FULLCONTENT--> After",
