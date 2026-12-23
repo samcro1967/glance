@@ -544,6 +544,7 @@ auth:
   secret-key: ${GLANCE_AUTH_SECRET_KEY}
   guest:
     enabled: true
+    hide-footer: true
     dashboards:
       Default:
         - sports  # only the Sports page is guest-accessible
@@ -554,6 +555,8 @@ The dashboard names must match `dashboards` keys; page entries must match pages 
 When HTTPS terminates at a reverse proxy, configure `server.proxied: true` so Glance recognizes the forwarded HTTPS request. Configure `server.trusted-proxies` for the direct proxy peers where possible. Otherwise, same-origin guest login requests can be rejected with HTTP 403 because the browser uses HTTPS while Glance sees an HTTP connection.
 
 Guest sessions use a distinct signed V4 identity and expire like other sessions. Removing guest access invalidates guest sessions on subsequent requests. Dashboard and page navigation, direct routes, page content, widget content, search, and live-update subscriptions are restricted to granted pages. Guest sessions cannot access operator diagnostics, personal-state storage, the resource proxy, or documentation routes. Do not place sensitive information in a guest-accessible widget or page; guest grants are not widget-level redaction rules.
+
+`auth.guest.hide-footer` optionally suppresses the entire footer for authenticated guest sessions, including custom footer content, decorations and footer micro-widgets. It defaults to `false` for backward compatibility. Named users and the login page retain their normal footer behavior. Guest restrictions on direct global widget requests remain in effect regardless of this setting.
 
 ### Dashboard authorization
 

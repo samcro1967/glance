@@ -735,6 +735,7 @@ func (a *application) resolveUserDefinedAssetPath(path string) string {
 }
 
 type templateRequestData struct {
+	HideFooter                     bool
 	Theme                          *themeProperties
 	ThemeChoices                   []*themeProperties
 	GlobalCustomCSSFile            string
@@ -853,6 +854,7 @@ func (a *application) renderPage(
 		DashboardPath: dashboardPath,
 	}
 	a.populateTemplateRequestData(&data.Request, r, page)
+	data.Request.HideFooter = session.Method == authMethodGuest && a.Config.Auth.Guest.HideFooter
 	if a.Config.Server.ConfigInspector.Enabled {
 		data.ShowConfigInspector = a.canInspectConfig(session)
 		data.CheckConfigEditor = data.ShowConfigInspector && a.canOfferConfigEditor(r, session)
@@ -1213,6 +1215,7 @@ func (a *application) renderNotFound(
 		DashboardPath: dashboardPath,
 	}
 	a.populateTemplateRequestData(&data.Request, r, nil)
+	data.Request.HideFooter = session.Method == authMethodGuest && a.Config.Auth.Guest.HideFooter
 
 	if a.RequiresAuth && session.DisplayName != "" {
 		data.Request.AuthDisplayName = session.DisplayName

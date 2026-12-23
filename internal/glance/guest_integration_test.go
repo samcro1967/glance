@@ -320,3 +320,127 @@ func TestGuestLoginOriginSchemeBehindTrustedProxy(t *testing.T) {
 		})
 	}
 }
+
+func TestGuestHideFooter(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		option       string
+		guestHidden  bool
+		globalHidden bool
+	}{
+		{name: "omitted"},
+		{name: "explicit false", option: "    hide-footer: false\n"},
+		{name: "guest only", option: "    hide-footer: true\n", guestHidden: true},
+		{name: "global", globalHidden: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secret, err := makeAuthSecretKey(AUTH_SECRET_KEY_LENGTH)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := newDashboardTestApplication(t, fmt.Sprintf(`
+auth:
+  secret-key: %s
+  guest:
+    enabled: true
+%s    dashboards:
+      Default: [sports]
+branding:
+  hide-footer: %t
+  custom-footer: "<span>private-footer-branding</span>"
+footer-micro-widgets:
+  left:
+    - type: bookmark
+      position: 1
+      title: Private Footer
+      url: https://example.invalid/private-footer
+pages:
+  - name: Home
+    columns: [{size: full}]
+  - name: Sports
+    columns: [{size: full}]
+dashboards:
+  Default: [home, sports]
+`, secret, tc.option, tc.globalHidden))
+
+			if app.Config.Auth.Guest.HideFooter != tc.guestHidden {
+				t.Fatal("guest hide-footer configuration was not loaded correctly")
+			}
+
+			login := httptest.NewRecorder()
+			app.handleGuestAuthentication(login, httptest.NewRequest(http.MethodPost, "/api/auth/guest", nil))
+			cookies := login.Result().Cookies()
+			if login.Code != http.StatusSeeOther || len(cookies) != 1 {
+				t.Fatal("guest session creation failed")
+			}
+
+			checkFooter := func(body string, hidden, withPage bool) {
+				t.Helper()
+				if strings.Contains(body, `class="footer flex`) == hidden {
+					t.Fatalf("unexpected footer visibility: hidden=%v", hidden)
+				}
+				if strings.Contains(body, "private-footer-branding") == hidden {
+					t.Fatalf("unexpected custom footer visibility: hidden=%v", hidden)
+				}
+				if strings.Contains(body, "https://example.invalid/private-footer") != (!hidden && withPage) {
+					t.Fatal("unexpected footer micro-widget visibility")
+				}
+			}
+
+			for _, route := range []struct {
+				slug string
+				code int
+			}{
+				{"sports", http.StatusOK},
+				{"home", http.StatusNotFound},
+			} {
+				req := httptest.NewRequest(http.MethodGet, "/"+route.slug, nil)
+				req.SetPathValue("page", route.slug)
+				req.AddCookie(cookies[0])
+				rec := httptest.NewRecorder()
+				app.handlePageRequest(rec, req)
+				if rec.Code != route.code {
+					t.Fatalf("guest route %s returned %d, want %d", route.slug, rec.Code, route.code)
+				}
+				checkFooter(rec.Body.String(), tc.guestHidden || tc.globalHidden, route.code == http.StatusOK)
+			}
+
+			sports := app.slugToPage["sports"]
+			for _, method := range []authMethod{authMethodLocal, authMethodOIDC} {
+				session := authenticatedSession{
+					Method:                method,
+					AuthorizationIdentity: "named-user",
+					DisplayName:           "Named user",
+				}
+				req := httptest.NewRequest(http.MethodGet, "/sports", nil)
+				rec := httptest.NewRecorder()
+				app.renderPage(rec, req, session, sports, []*page{sports}, app.defaultDashboard, "")
+				if rec.Code != http.StatusOK {
+					t.Fatalf("named user page returned %d", rec.Code)
+				}
+				checkFooter(rec.Body.String(), tc.globalHidden, true)
+			}
+
+			if len(app.globalWidgetIDs) == 0 {
+				t.Fatal("footer widget fixture was not registered")
+			}
+			for id := range app.globalWidgetIDs {
+				if app.canAccessWidget(guestSessionIdentity, id) {
+					t.Fatal("guest gained access to a global footer widget")
+				}
+				if !app.canAccessWidget("named-user", id) {
+					t.Fatal("named user lost footer widget access")
+				}
+
+				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				req.SetPathValue("widget", fmt.Sprint(id))
+				req.AddCookie(cookies[0])
+				rec := httptest.NewRecorder()
+				app.handleWidgetContentRequest(rec, req)
+				if rec.Code != http.StatusNotFound {
+					t.Fatalf("guest footer widget request returned %d", rec.Code)
+				}
+			}
+		})
+	}
+}

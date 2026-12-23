@@ -1,4 +1,4 @@
-{{ if not .App.Config.Branding.HideFooter }}
+{{ if and (not .App.Config.Branding.HideFooter) (not .Request.HideFooter) }}
 <footer class="footer flex items-center flex-column color-base">
 {{ if and .Page .App.Config.Decorations.Enabled }}<div class="decoration-footer-center"><span data-decoration-footer="left" aria-hidden="true" hidden></span>{{ end }}
 {{ if eq "" .App.Config.Branding.CustomFooter }}

@@ -137,6 +137,7 @@ type authAccessConfig struct {
 // authGuestConfig is an explicit, opt-in grant set for anonymous guest sessions.
 // An omitted pages list grants every page in the named dashboard.
 type authGuestConfig struct {
+	HideFooter bool                `yaml:"hide-footer"`
 	Enabled    bool                `yaml:"enabled"`
 	Dashboards map[string][]string `yaml:"dashboards"`
 }
