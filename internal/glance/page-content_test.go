@@ -28,7 +28,7 @@ pages:
     show-mobile-header: true
     head-widgets:
       - type: html
-        source: "<p>head-fragment</p><p>second-root</p>"
+        source: '<p>head-fragment</p><p>second-root</p><img src="/example.png" alt="fixture">'
     columns:
       - size: full
         widgets:
@@ -136,7 +136,10 @@ dashboards:
 				assembled = strings.Replace(assembled, slot, fragment.Body.String(), 1)
 			}
 			legacy := request(t, "/api/pages/home/content/", identity, http.StatusOK).Body.String()
-			if assembled != legacy {
+			if !strings.Contains(legacy, `<img src="/example.png" alt="fixture">`) || !strings.Contains(assembled, `<img loading="lazy" fetchpriority="low" src="/example.png" alt="fixture">`) {
+				t.Fatal("legacy or progressive image loading contract not preserved")
+			}
+			if assembled != prioritizeWidgetImages(legacy) {
 				t.Fatalf("reassembled page differs from legacy delivery\nassembled: %s\nlegacy: %s", assembled, legacy)
 			}
 
@@ -181,5 +184,30 @@ func TestProgressivePageStatusBarRenderIDs(t *testing.T) {
 	bar := &statusBarWidget{widgetBase: widgetBase{ID: 10}, Widgets: children}
 	if got := pageWidgetRenderIDs(bar); got != "10" {
 		t.Fatalf("status bar render IDs = %q, want only the bar ID", got)
+	}
+}
+
+func TestPrioritizeWidgetImages(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"missing hints", `<img src="a&amp;b" alt='a > b'>`, `<img loading="lazy" fetchpriority="low" src="a&amp;b" alt='a > b'>`},
+		{"explicit hints", `<IMG LOADING="eager" fetchpriority='high' src=x>`, `<IMG LOADING="eager" fetchpriority='high' src=x>`},
+		{"explicit lazy", `<img loading="lazy" src=x/>`, `<img fetchpriority="low" loading="lazy" src=x/>`},
+		{"explicit priority", `<img fetchpriority=high src=x>`, `<img loading="lazy" fetchpriority=high src=x>`},
+		{"non-images", `<script>const sample = '<img src=x>';</script><!--<img src=x>--><style>.x{content:'<img src=x>'}</style><image href="x"/><img-custom src=x></img-custom>`, `<script>const sample = '<img src=x>';</script><!--<img src=x>--><style>.x{content:'<img src=x>'}</style><image href="x"/><img-custom src=x></img-custom>`},
+		{"multiple roots", `<p>first</p><picture><source srcset="a"><img src=b /></picture><img src=c>`, `<p>first</p><picture><source srcset="a"><img loading="lazy" fetchpriority="low" src=b /></picture><img loading="lazy" fetchpriority="low" src=c>`},
+		{"incomplete markup", `<p>first</p><img src="unterminated`, `<p>first</p><img src="unterminated`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := prioritizeWidgetImages(tc.input); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if got := prioritizeWidgetImages(tc.want); got != tc.want {
+				t.Fatalf("image hints are not idempotent: %q", got)
+			}
+		})
 	}
 }

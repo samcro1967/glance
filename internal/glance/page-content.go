@@ -3,10 +3,13 @@ package glance
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/html"
 )
 
 // The page layout contains only immutable configuration and widget identifiers.
@@ -77,7 +80,7 @@ func (a *application) handlePageWidgetContentRequest(w http.ResponseWriter, r *h
 	}
 
 	started := time.Now()
-	content := renderWidget(candidate)
+	content := prioritizeWidgetImages(string(renderWidget(candidate)))
 	setContentRenderTiming(w, started)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(content))
@@ -108,4 +111,55 @@ func pageWidgetRenderIDs(candidate widget) string {
 // header contains only an elapsed duration, not widget data or identities.
 func setContentRenderTiming(w http.ResponseWriter, started time.Time) {
 	w.Header().Set("Server-Timing", fmt.Sprintf("render;dur=%.3f", float64(time.Since(started))/float64(time.Millisecond)))
+}
+
+// Make image-heavy fragments compete less with the remaining dashboard HTML.
+// Preserve the original markup byte-for-byte except for missing image hints;
+// in particular, do not rewrite scripts, text, comments, URLs or explicit hints.
+func prioritizeWidgetImages(markup string) string {
+	if !strings.Contains(markup, "<") {
+		return markup
+	}
+	tokens := html.NewTokenizer(strings.NewReader(markup))
+	var output strings.Builder
+	output.Grow(len(markup))
+	for {
+		kind := tokens.Next()
+		raw := tokens.Raw()
+		if kind == html.ErrorToken {
+			if tokens.Err() != io.EOF {
+				return markup
+			}
+			output.Write(raw)
+			return output.String()
+		}
+		if (kind == html.StartTagToken || kind == html.SelfClosingTagToken) && len(raw) >= 4 && strings.EqualFold(string(raw[:4]), "<img") {
+			// Token() may normalize the tokenizer's backing buffer in place.
+			original := string(raw)
+			token := tokens.Token()
+			if token.Data == "img" {
+				var hasLoading, hasPriority bool
+				for _, attr := range token.Attr {
+					switch attr.Key {
+					case "loading":
+						hasLoading = true
+					case "fetchpriority":
+						hasPriority = true
+					}
+				}
+				output.WriteString(original[:4])
+				if !hasLoading {
+					output.WriteString(` loading="lazy"`)
+				}
+				if !hasPriority {
+					output.WriteString(` fetchpriority="low"`)
+				}
+				output.WriteString(original[4:])
+			} else {
+				output.WriteString(original)
+			}
+			continue
+		}
+		output.Write(raw)
+	}
 }

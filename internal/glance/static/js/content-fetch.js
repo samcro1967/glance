@@ -51,7 +51,7 @@ export async function fetchHTMLContent(url, {
             report('start');
             try {
                 armPhaseTimer(phase, headersTimeoutMS);
-                const response = await fetch(url, { signal: controller.signal });
+                const response = await fetch(url, { signal: controller.signal, priority: 'high' });
                 clearTimeout(phaseTimer);
                 controller.signal.throwIfAborted();
                 report('response', { status: response.status, elapsedMS: performance.now() - started });

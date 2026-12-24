@@ -1309,7 +1309,7 @@ func (a *application) handleWidgetContentRequest(w http.ResponseWriter, r *http.
 
 	a.setAuthenticatedDynamicResponseHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(renderWidget(widget)))
+	_, _ = w.Write([]byte(prioritizeWidgetImages(string(renderWidget(widget)))))
 }
 
 func (a *application) handleWidgetExpandedRequest(w http.ResponseWriter, r *http.Request) {

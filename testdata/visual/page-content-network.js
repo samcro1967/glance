@@ -23,6 +23,12 @@ async function runPageContentNetworkChecks(browser, baseURL) {
 
     const proxy = http.createServer((req, res) => {
         const target = new URL(req.url, base);
+        if (target.pathname === '/__glance-lazy-image-test') {
+            const pixel = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+            res.writeHead(200, { 'content-type': 'image/gif', 'cache-control': 'no-store' });
+            res.end(pixel);
+            return;
+        }
         if (target.origin !== base.origin) { res.writeHead(400); res.end(); return; }
         const scenario = mode;
         const isFragment = FRAGMENT.test(target.pathname);
@@ -105,6 +111,10 @@ async function runPageContentNetworkChecks(browser, baseURL) {
     try {
         const page = await context.newPage();
         const errors = [];
+        let lazyImageRequests = 0;
+        page.on('request', request => {
+            if (new URL(request.url()).pathname === '/__glance-lazy-image-test') lazyImageRequests++;
+        });
         page.on('pageerror', error => errors.push(error.message));
         const start = async scenario => {
             mode = scenario;
@@ -192,6 +202,19 @@ async function runPageContentNetworkChecks(browser, baseURL) {
 
         await start('normal');
         await ready();
+        const hiddenImage = page.locator('.visual-lazy-image-fixture img');
+        await hiddenImage.waitFor({ state: 'attached' });
+        assert.equal(await hiddenImage.getAttribute('loading'), 'lazy');
+        assert.equal(await hiddenImage.getAttribute('fetchpriority'), 'low');
+        assert.equal(lazyImageRequests, 0, 'Hidden fixture must not compete with page HTML');
+        await page.locator('.visual-lazy-image-fixture').evaluate(element => { element.hidden = false; });
+        await hiddenImage.scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => {
+            const image = document.querySelector('.visual-lazy-image-fixture img');
+            return image?.complete && image.naturalWidth === 1;
+        });
+        assert.equal(lazyImageRequests, 1);
+        console.log('PASS hidden widget image defers network request until visible');
         const metrics = await page.evaluate(async ({ layout, legacy }) => {
             const entries = performance.getEntriesByType('resource').filter(entry => {
                 const path = new URL(entry.name).pathname;

@@ -383,6 +383,7 @@ pages:
                 cache: 1h
                 template: |
                   <div class="glance-card">Grouped API compact content</div>
+                  <span hidden class="visual-lazy-image-fixture"><img src="/__glance-lazy-image-test" width="1" height="1" alt=""></span>
                 expanded-template: |
                   <div class="glance-card">Expanded grouped child details</div>
               - type: markdown
