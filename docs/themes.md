@@ -581,7 +581,14 @@ theme:
 
 ## Named user themes
 
-Additional selectable themes are defined beneath `presets`:
+Additional selectable themes are defined beneath `presets`.
+Preset names containing URL-special characters are encoded automatically
+when selected through the theme picker. Quote YAML keys where necessary,
+for example `"Ocean #1"`. If a theme change request fails, the existing
+theme remains active and another preset can be selected without reloading
+the page.
+
+Example:
 
 ``` yaml
 theme:

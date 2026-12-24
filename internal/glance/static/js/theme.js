@@ -43,7 +43,7 @@ async function changeTheme(pageData, key, onChanged) {
             ? `?page=${encodeURIComponent(pageData.slug)}`
             : "";
 
-        const response = await fetch(`${pageData.baseURL}/api/set-theme/${key}${pageQuery}`, {
+        const response = await fetch(`${pageData.baseURL}/api/set-theme/${encodeURIComponent(key)}${pageQuery}`, {
             method: "POST",
         });
 

@@ -1423,6 +1423,104 @@ async function main() {
     console.log("PASS theme picker scrollbar cleanup");
     console.log("PASS theme picker accessibility state synchronization");
 
+    const specialTheme = "Ocean #1? / 50%";
+    const specialThemePath = `/api/set-theme/${encodeURIComponent(specialTheme)}`;
+
+    const selectThemePreset = async key => {
+      await themePicker.hover();
+      const preset = page.locator(
+        `.theme-choices .theme-preset[data-key="${key}"]:visible`
+      ).first();
+      await preset.waitFor({ state: "visible", timeout: 10000 });
+      await preset.click({ timeout: 10000 });
+    };
+
+    const assertFailedThemeChange = async failureType => {
+      const matcher = url => url.pathname.startsWith("/api/set-theme/");
+      let attemptedURL;
+
+      const failRequest = async route => {
+        attemptedURL = route.request().url();
+        if (failureType === "network") {
+          await route.abort("failed");
+        } else {
+          await route.fulfill({
+            status: 500,
+            body: "Simulated theme service failure"
+          });
+        }
+      };
+
+      await page.route(matcher, failRequest);
+      try {
+        await Promise.all([
+          page.waitForEvent("dialog", { timeout: 10000 }).then(async dialog => {
+            const message = dialog.message();
+            await dialog.dismiss();
+            if (!message.startsWith("Failed to set theme")) {
+              throw new Error(`Unexpected theme failure dialog: ${message}`);
+            }
+          }),
+          selectThemePreset(specialTheme)
+        ]);
+      } finally {
+        await page.unroute(matcher, failRequest);
+      }
+
+      if (!attemptedURL || new URL(attemptedURL).pathname !== specialThemePath) {
+        throw new Error(`Theme key was not correctly encoded: ${attemptedURL}`);
+      }
+
+      if (await page.locator("html").getAttribute("data-theme") !== targetTheme) {
+        throw new Error(`Theme changed despite ${failureType} failure`);
+      }
+
+      await assertThemePickerAccessibility(targetTheme);
+      console.log(`PASS theme picker preserves selected theme after ${failureType} failure`);
+    };
+
+    await assertFailedThemeChange("HTTP");
+    await assertFailedThemeChange("network");
+
+    const specialThemeResponsePromise = page.waitForResponse(response =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === specialThemePath,
+      { timeout: 10000 }
+    );
+
+    await selectThemePreset(specialTheme);
+
+    const specialThemeResponse = await specialThemeResponsePromise;
+    if (!specialThemeResponse.ok()) {
+      throw new Error(`Special-character theme failed: ${specialThemeResponse.status()}`);
+    }
+
+    await page.waitForFunction(
+      key => document.documentElement.dataset.theme === key,
+      specialTheme,
+      { timeout: 10000 }
+    );
+    await assertThemePickerAccessibility(specialTheme);
+
+    console.log("PASS theme picker recovers after HTTP and network failures");
+    console.log("PASS theme picker encodes special-character preset keys");
+
+    await openPage(page, "/themes/theme-components", coveragePath);
+    if (await page.locator("html").getAttribute("data-theme") !== specialTheme) {
+      throw new Error("Special-character theme did not persist across navigation");
+    }
+    await assertThemePickerAccessibility(specialTheme);
+    console.log("PASS special-character theme persistence");
+
+    await selectThemePreset(targetTheme);
+    await page.waitForFunction(
+      key => document.documentElement.dataset.theme === key,
+      targetTheme,
+      { timeout: 10000 }
+    );
+    await assertThemePickerAccessibility(targetTheme);
+
+
     await openPage(page, '/themes/theme-components', coveragePath);
     const themedWidget = page.locator('.widget').filter({
       has: page.getByRole('heading', { name: 'Typography', exact: true })
