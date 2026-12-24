@@ -120,7 +120,7 @@ for (const status of [401, 403, 404, 500]) {
     test(`HTTP ${status} does not retry or return an error body`, async () => {
         let requests = 0;
         await withServer((req, res) => { requests++; res.writeHead(status); res.end('not content'); }, async url => {
-            await assert.rejects(fetchHTMLContent(url), new RegExp(`HTTP ${status}`));
+            await assert.rejects(fetchHTMLContent(url), { message: new RegExp(`HTTP ${status}`), status });
             assert.equal(requests, 1);
         });
     });

@@ -73,8 +73,8 @@ function zoneDiffText(diffInMinutes) {
     return { text: `${sign}${hours}h~`, title: `${hours} hour${hourSuffix} and ${minutes} minutes ${signText}` };
 }
 
-function setupClocks() {
-    const clocks = document.getElementsByClassName('clock');
+function setupClocks(root = document) {
+    const clocks = root.getElementsByClassName('clock');
 
     if (clocks.length == 0) {
         return;
@@ -122,16 +122,18 @@ function setupClocks() {
         }
     }
 
+    let timer;
     const updateClocks = () => {
         const now = new Date();
 
         for (var i = 0; i < updateCallbacks.length; i++)
             updateCallbacks[i](now);
 
-        setTimeout(updateClocks, (60 - now.getSeconds()) * 1000);
+        timer = setTimeout(updateClocks, (60 - now.getSeconds()) * 1000);
     };
 
     updateClocks();
+    return () => clearTimeout(timer);
 }
 
 function setupFooterMicroClocks() {
@@ -181,8 +183,8 @@ function setupFooterMicroClocks() {
     }
 }
 
-function setupAnalogClocks() {
-    const clocks = document.getElementsByClassName('analog-clock');
+function setupAnalogClocks(root = document) {
+    const clocks = root.getElementsByClassName('analog-clock');
 
     if (clocks.length == 0) {
         return;
@@ -236,6 +238,7 @@ function setupAnalogClocks() {
         }
     }
 
+    let timer;
     const updateAnalogClocks = () => {
         const now = new Date();
 
@@ -243,10 +246,11 @@ function setupAnalogClocks() {
             updateCallbacks[i](now);
         }
 
-        setTimeout(updateAnalogClocks, 1000 - now.getMilliseconds());
+        timer = setTimeout(updateAnalogClocks, 1000 - now.getMilliseconds());
     };
 
     updateAnalogClocks();
+    return () => clearTimeout(timer);
 }
 
 

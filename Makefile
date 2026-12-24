@@ -3274,7 +3274,7 @@ frontend-unit:
 	@node --test testdata/visual/search.test.mjs
 	@node --test testdata/visual/release-announcement-state.test.mjs
 	@node --test testdata/visual/project-announcement-state.test.mjs
-	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/content-fetch.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/todo-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
+	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/content-fetch.test.mjs testdata/visual/progressive-content.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/todo-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
 
 frontend-check:
 	@echo "=== FRONTEND REGRESSION CHECK ==="

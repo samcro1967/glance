@@ -58,7 +58,9 @@ export async function fetchHTMLContent(url, {
 
                 if (!response.ok) {
                     // Never retry HTTP errors, including authorization errors.
-                    throw new Error(`Failed to load content: HTTP ${response.status}`);
+                    const error = new Error(`Failed to load content: HTTP ${response.status}`);
+                    error.status = response.status;
+                    throw error;
                 }
 
                 phase = 'response body';

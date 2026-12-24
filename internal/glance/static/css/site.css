@@ -230,6 +230,16 @@ body {
     translate: 0 -250%;
 }
 
+/* Progressive slots occupy their final layout positions until replaced. */
+.page-widget-slot {
+    min-height: 5rem;
+    padding: 1rem;
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    color: var(--color-text-subdue);
+}
+
 .page-load-error {
     min-height: 100%;
     display: flex;

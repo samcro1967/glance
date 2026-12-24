@@ -619,7 +619,7 @@ func TestGroupCriticalStateBrowserContract(t *testing.T) {
 		}
 	}
 
-	setupStart := strings.Index(pageSource, "function setupGroups()")
+	setupStart := strings.Index(pageSource, "function setupGroups(root = document)")
 	lazyStart := strings.Index(pageSource, "function setupLazyImages")
 	if setupStart == -1 || lazyStart == -1 || lazyStart <= setupStart {
 		t.Fatal("page.js group setup boundaries not found")
@@ -781,13 +781,15 @@ func TestStatusBarTickerBrowserContract(t *testing.T) {
 		`statusBar.removeEventListener("pointerup", handlePointerUp)`,
 		`return cleanupCallbacks`,
 		`...runStage("status_bar_tickers", () => setupStatusBarTickers(root))`,
-		`async function initializeContentRoot(root, diagnostics = false)`,
+		`async function initializeContentRoot(root, diagnostics = false, registerCleanup = null)`,
 		`const cleanupCallbacks = await initializeContentRoot(widgetElement)`,
 		`event.pointerType !== "mouse"`,
 		`event.target.closest("a")`,
 		`link.blur()`,
 		`"status_bar_tickers"`,
-		`const contentInitialization = initializeContentRoot(document, true)`,
+		`["shell", () => initializeContentRoot(document, true)]`,
+		`await initializeContentRoot(scope, false, register)`,
+		`registerLiveWidgetCleanup(scope.owner, callback)`,
 	}
 
 	for _, fragment := range required {
@@ -955,7 +957,7 @@ func TestSearchOpenDomainsBrowserContract(t *testing.T) {
 	pageSource := string(pageJS)
 	for _, fragment := range []string{
 		`import { setupSearchBoxes } from './search.js';`,
-		`runStage("search_boxes", () => setupSearchBoxes(root, registerLiveWidgetCleanup))`,
+		`runStage("search_boxes", () => setupSearchBoxes(root, registerCleanup ? null : registerLiveWidgetCleanup))`,
 	} {
 		if !strings.Contains(pageSource, fragment) {
 			t.Fatalf("page.js missing Search composition contract fragment %q", fragment)

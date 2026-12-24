@@ -1104,6 +1104,7 @@ func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Re
 
 	var err error
 	var responseBytes bytes.Buffer
+	renderStarted := time.Now()
 
 	func() {
 		lockWaitStarted := time.Now()
@@ -1121,6 +1122,7 @@ func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	setContentRenderTiming(w, renderStarted)
 	_, _ = w.Write(responseBytes.Bytes())
 }
 

@@ -79,8 +79,13 @@ dashboards:
 		if rec.Code != status {
 			t.Fatalf("%s as %s: status %d, want %d; body=%q", path, identity, rec.Code, status, rec.Body.String())
 		}
-		if status == http.StatusOK && rec.Header().Get("Cache-Control") != "private, no-store" {
-			t.Fatalf("%s: missing private cache boundary", path)
+		if status == http.StatusOK {
+			if rec.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatalf("%s: missing private cache boundary", path)
+			}
+			if !strings.HasPrefix(rec.Header().Get("Server-Timing"), "render;dur=") {
+				t.Fatalf("%s: missing server render timing", path)
+			}
 		}
 		return rec
 	}
@@ -97,6 +102,10 @@ dashboards:
 	}
 	layoutURL := "/api/pages/home/layout/"
 	group := topLevel[1].(*groupWidget)
+	wantRenderIDs := fmt.Sprintf("%d %d %d", group.GetID(), group.Widgets[0].GetID(), group.Widgets[1].GetID())
+	if got := pageWidgetRenderIDs(group); got != wantRenderIDs {
+		t.Fatalf("group render IDs = %q, want %q", got, wantRenderIDs)
+	}
 	privateID := app.slugToPage["private"].Columns[0].Widgets[0].GetID()
 
 	for _, identity := range []string{"guest", "mark"} {
@@ -110,7 +119,7 @@ dashboards:
 			}
 			last := -1
 			for _, candidate := range topLevel {
-				slot := fmt.Sprintf(`<div data-page-widget-slot="%d"></div>`, candidate.GetID())
+				slot := fmt.Sprintf(`<div data-page-widget-slot="%d" data-page-widget-render-ids="%s"></div>`, candidate.GetID(), pageWidgetRenderIDs(candidate))
 				pos := strings.Index(layout, slot)
 				if pos <= last {
 					t.Fatalf("missing or out-of-order slot %s", slot)
@@ -119,7 +128,7 @@ dashboards:
 			}
 			assembled := layout
 			for _, candidate := range topLevel {
-				slot := fmt.Sprintf(`<div data-page-widget-slot="%d"></div>`, candidate.GetID())
+				slot := fmt.Sprintf(`<div data-page-widget-slot="%d" data-page-widget-render-ids="%s"></div>`, candidate.GetID(), pageWidgetRenderIDs(candidate))
 				fragment := request(t, fragmentURL("home", candidate.GetID()), identity, http.StatusOK)
 				if fragment.Header().Get("Content-Type") != "text/html; charset=utf-8" {
 					t.Fatal("fragment returned unexpected content type")
@@ -161,5 +170,16 @@ func TestProgressivePageLayoutDoesNotRenderOrRefreshWidgets(t *testing.T) {
 	}
 	if candidate.updateCount.Load() != 0 || candidate.renderSnapshotReady {
 		t.Fatal("layout caused widget refresh or rendering")
+	}
+}
+
+func TestProgressivePageStatusBarRenderIDs(t *testing.T) {
+	children := microWidgets{
+		&microBookmark{widgetBase: widgetBase{ID: 11}},
+		&microBookmark{widgetBase: widgetBase{ID: 12}},
+	}
+	bar := &statusBarWidget{widgetBase: widgetBase{ID: 10}, Widgets: children}
+	if got := pageWidgetRenderIDs(bar); got != "10" {
+		t.Fatalf("status bar render IDs = %q, want only the bar ID", got)
 	}
 }

@@ -1104,7 +1104,8 @@ async function main() {
     if (!criticalChildID || !/^\d+$/.test(criticalChildID)) {
       throw new Error('Group critical-state fixture has no valid child widget ID');
     }
-    const groupPageURL = `${BASE_URL}/api/pages/layout-composition/content/`;
+    const initialGroupID = await page.locator('.visual-fixture-group').getAttribute('data-widget-id');
+    const groupPageURL = `${BASE_URL}/api/pages/layout-composition/widgets/${initialGroupID}/content/`;
     const criticalChildURL = `${BASE_URL}/api/widgets/${criticalChildID}/content/`;
     let childCritical = true;
     const groupStatusResponse = async route => {
@@ -1146,10 +1147,26 @@ async function main() {
       }, { critical, selected }, { timeout: 10000 });
       console.log(`PASS group critical tab ${stage}`);
     };
-    await page.route(groupPageURL, groupStatusResponse);
+    let releaseInitialGroup;
+    const initialGroupGate = new Promise(resolve => { releaseInitialGroup = resolve; });
+    const delayedGroupResponse = async route => {
+      await initialGroupGate;
+      await groupStatusResponse(route);
+    };
+    await page.route(groupPageURL, delayedGroupResponse);
     await page.route(criticalChildURL, groupStatusResponse);
     try {
-      await openPage(page, '/layout-composition', coveragePath);
+      const groupRequestStarted = page.waitForRequest(groupPageURL);
+      const opening = openPage(page, '/layout-composition', coveragePath);
+      await Promise.race([groupRequestStarted, opening.then(() => {
+        throw new Error('Page completed without requesting the controlled group fragment');
+      })]);
+      const deferredNotification = page.waitForResponse(criticalChildURL);
+      await page.evaluate(id => window.__glanceTestLiveUpdate(id), criticalChildID);
+      releaseInitialGroup();
+      await opening;
+      await deferredNotification;
+      console.log('PASS live update received before initial group content was replayed');
       await page.mouse.move(0, 0);
       await assertGroupStatus(true, false, 'initial hidden');
       await secondTab.hover();
@@ -1168,7 +1185,8 @@ async function main() {
       await assertGroupStatus(false, false, 'live hidden recovery');
       await secondTab.click();
     } finally {
-      await page.unroute(groupPageURL, groupStatusResponse);
+      releaseInitialGroup();
+      await page.unroute(groupPageURL, delayedGroupResponse);
       await page.unroute(criticalChildURL, groupStatusResponse);
     }
 
@@ -1751,7 +1769,7 @@ async function main() {
 
     console.log('PASS cross-scheme page theme semantics');
 
-    const utilitiesContentURL = `${BASE_URL}/api/pages/utilities/content/`;
+    const utilitiesContentURL = `${BASE_URL}/api/pages/utilities/widgets/*/content/`;
 
     await page.route(utilitiesContentURL, async route => {
       const response = await route.fetch();
@@ -1760,7 +1778,8 @@ async function main() {
       const matches = body.match(pattern);
 
       if (!matches) {
-        throw new Error('Unit converter catalog was not found in utilities page content');
+        await route.fulfill({ response, body });
+        return;
       }
 
       const corruptedBody = body.replace(pattern, `$1{invalid-json$2`);
@@ -2481,7 +2500,7 @@ async function main() {
 
     console.log('PASS contained frontend failure diagnostics');
 
-    const failedPageContentURL = `${BASE_URL}/api/pages/layout-composition/content/`;
+    const failedPageContentURL = `${BASE_URL}/api/pages/layout-composition/layout/`;
     const failedPageBodySentinel = 'PAGE_CONTENT_500_BODY_MUST_NOT_BE_RENDERED';
 
     await page.route(failedPageContentURL, async route => {
@@ -2580,7 +2599,7 @@ async function main() {
     if (await page.locator('.page-load-error').isVisible()) throw new Error('Manual page retry failed');
     console.log('PASS manual page-content retry');
 
-    const timedOutPageContentURL = `${BASE_URL}/api/pages/feeds-content/content/`;
+    const timedOutPageContentURL = `${BASE_URL}/api/pages/feeds-content/layout/`;
     let timedOutPageContentDiagnostic;
 
     let releaseTimedOutRoute;

@@ -8,7 +8,9 @@ const http = require('node:http');
 const { randomBytes } = require('node:crypto');
 const { gzipSync } = require('node:zlib');
 
-const TARGET = '/api/pages/layout-composition/content/';
+const LAYOUT = '/api/pages/layout-composition/layout/';
+const LEGACY = '/api/pages/layout-composition/content/';
+const FRAGMENT = /^\/api\/pages\/layout-composition\/widgets\/\d+\/content\/$/;
 const HOP_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection']);
 const cleanHeaders = headers => Object.fromEntries(Object.entries(headers).filter(([key]) => !HOP_HEADERS.has(key)));
 
@@ -17,14 +19,28 @@ async function runPageContentNetworkChecks(browser, baseURL) {
     assert.equal(base.protocol, 'http:', 'Network test requires the canonical local HTTP test runtime');
     assert.ok(['127.0.0.1', 'localhost'].includes(base.hostname), 'Network test must not target production');
     let mode = 'slow', attempts = 0, cancelled = false, expectedBytes = 0, fragmentTarget = '';
+    let activeFragments = 0, peakFragments = 0;
 
     const proxy = http.createServer((req, res) => {
         const target = new URL(req.url, base);
         if (target.origin !== base.origin) { res.writeHead(400); res.end(); return; }
         const scenario = mode;
-        const selected = target.pathname === TARGET ||
-            (scenario === 'fragments' && target.pathname === fragmentTarget);
+        const isFragment = FRAGMENT.test(target.pathname);
+        if (isFragment && !fragmentTarget) fragmentTarget = target.pathname;
+        const selected = scenario === 'headers'
+            ? target.pathname === LAYOUT : target.pathname === fragmentTarget;
         const attempt = selected ? ++attempts : 0;
+        const content = isFragment || target.pathname === LAYOUT || target.pathname === LEGACY;
+        if (isFragment) {
+            activeFragments++;
+            peakFragments = Math.max(peakFragments, activeFragments);
+            res.once('close', () => { activeFragments--; });
+        }
+        if (selected && scenario === 'failure' && attempt === 1) {
+            res.writeHead(503, { 'content-type': 'text/plain' });
+            res.end('PRIVATE_ERROR_BODY_MUST_NOT_RENDER');
+            return;
+        }
         let timer;
         const upstream = http.request(target, {
             method: req.method,
@@ -32,7 +48,7 @@ async function runPageContentNetworkChecks(browser, baseURL) {
             agent: false,
         }, incoming => {
             incoming.on('error', () => res.destroy());
-            if (!selected || incoming.statusCode !== 200 || scenario === 'normal') {
+            if (!content || incoming.statusCode !== 200) {
                 res.writeHead(incoming.statusCode, cleanHeaders(incoming.headers));
                 incoming.pipe(res);
                 return;
@@ -42,20 +58,20 @@ async function runPageContentNetworkChecks(browser, baseURL) {
             incoming.on('end', () => {
                 if (res.destroyed) return;
                 let body = Buffer.concat(chunks);
-                if (scenario === 'slow') {
+                if (selected && scenario === 'slow') {
                     const padding = Buffer.from('<!--' + randomBytes(1294968).toString('hex') + '-->');
                     body = Buffer.concat([body, padding]);
                 }
-                expectedBytes = body.length;
+                if (selected) expectedBytes = body.length;
                 const compressed = gzipSync(body);
                 const sendHeaders = () => {
                     if (res.destroyed) return;
                     const headers = cleanHeaders(incoming.headers);
                     res.writeHead(200, { ...headers, 'cache-control': 'no-store', 'content-encoding': 'gzip', 'content-length': compressed.length });
-                    if (scenario === 'interrupted' && attempt === 1) {
+                    if (selected && scenario === 'interrupted' && attempt === 1) {
                         res.write(compressed.subarray(0, Math.max(1, Math.floor(compressed.length / 4))));
                         timer = setTimeout(() => res.destroy(), 300);
-                    } else if (scenario === 'slow') {
+                    } else if (selected && scenario === 'slow') {
                         let index = 0;
                         const sendChunk = () => {
                             if (res.destroyed) return;
@@ -66,11 +82,11 @@ async function runPageContentNetworkChecks(browser, baseURL) {
                             else timer = setTimeout(sendChunk, 1000);
                         };
                         sendChunk();
-                    } else if (scenario === 'navigation') {
+                    } else if (selected && scenario === 'navigation') {
                         res.write(compressed.subarray(0, 1));
                     } else res.end(compressed);
                 };
-                if (scenario === 'headers' || scenario === 'fragments') timer = setTimeout(sendHeaders, 6000);
+                if (selected && scenario === 'headers') timer = setTimeout(sendHeaders, 6000);
                 else sendHeaders();
             });
         });
@@ -93,7 +109,13 @@ async function runPageContentNetworkChecks(browser, baseURL) {
         const start = async scenario => {
             mode = scenario;
             attempts = 0;
-            const response = page.waitForResponse(r => new URL(r.url()).pathname === TARGET && r.status() === 200);
+            fragmentTarget = '';
+            peakFragments = 0;
+            const response = page.waitForResponse(r => {
+                const path = new URL(r.url()).pathname;
+                return path === (scenario === 'headers' ? LAYOUT : fragmentTarget)
+                    && r.status() === (scenario === 'failure' ? 503 : 200);
+            });
             await page.goto(`${origin}/layout-composition`, { waitUntil: 'domcontentloaded' });
             return response;
         };
@@ -101,93 +123,110 @@ async function runPageContentNetworkChecks(browser, baseURL) {
             await page.locator('#page[data-enhancements-ready="true"]').waitFor({ timeout: 45000 });
             assert.equal(await page.locator('.page-load-error').isVisible(), false);
             assert.ok(await page.locator('#page-content [data-widget-id]').count());
+            if (mode !== 'failure') assert.equal(await page.locator('[data-page-widget-slot]').count(), 0);
             return page.evaluate(path => {
                 const entry = performance.getEntriesByName(location.origin + path).at(-1);
                 return { headersMS: entry.responseStart - entry.startTime,
                     bodyMS: entry.responseEnd - entry.responseStart,
                     encodedBytes: entry.encodedBodySize, decodedBytes: entry.decodedBodySize,
+                    renderMS: entry.serverTiming.find(timing => timing.name === 'render')?.duration,
                     readyMS: performance.now() };
-            }, TARGET);
+            }, mode === 'headers' ? LAYOUT : fragmentTarget);
+        };
+        const siblingVisible = async () => {
+            await page.locator('#page-content .widget:visible').first().waitFor({ timeout: 10000 });
+            return page.evaluate(() => performance.now());
         };
 
         await start('slow');
-        await page.waitForTimeout(6000);
-        assert.equal(await page.locator('.page-loading-container').isVisible(), true);
+        const firstVisibleMS = await siblingVisible();
+        const slowID = fragmentTarget.split('/').at(-3);
+        const slowSlot = page.locator(`[data-page-widget-slot="${slowID}"]`);
+        assert.equal(await slowSlot.getAttribute('aria-busy'), 'true');
+        assert.equal(await page.locator('.page-loading-container').isVisible(), false);
+        assert.equal(await page.locator('#page').getAttribute('data-enhancements-ready'), null);
+        const group = page.locator('.visual-fixture-group');
+        const secondTab = group.locator('[role="tab"]').nth(1);
+        await secondTab.click({ timeout: 10000 });
+        assert.equal(await secondTab.getAttribute('aria-selected'), 'true');
+        assert.equal(await slowSlot.getAttribute('aria-busy'), 'true');
         const slow = await ready();
         assert.ok(slow.bodyMS >= 30000, `Expected >30 seconds of real body delivery: ${JSON.stringify(slow)}`);
         assert.equal(slow.decodedBytes, expectedBytes);
         assert.ok(slow.encodedBytes > 0 && slow.encodedBytes < slow.decodedBytes);
         assert.equal(attempts, 1);
-        console.log(`PASS slow compressed page-content download ${JSON.stringify(slow)}`);
+        assert.ok(peakFragments <= 4, `Exceeded four fragment requests: ${peakFragments}`);
+        console.log(`PASS progressive slow widget download and early interaction ${JSON.stringify({ ...slow, firstVisibleMS, peakFragments })}`);
 
         await start('headers');
         const headers = await ready();
         assert.ok(headers.headersMS >= 5000);
         assert.equal(attempts, 1);
-        console.log(`PASS delayed page-content headers ${JSON.stringify(headers)}`);
+        console.log(`PASS delayed page-layout headers ${JSON.stringify(headers)}`);
 
         await start('interrupted');
         await ready();
         assert.equal(attempts, 2);
-        console.log('PASS interrupted page-content automatic recovery');
+        console.log('PASS interrupted widget-content automatic recovery');
+
+        await start('failure');
+        await ready();
+        const failedSlot = page.locator(`[data-page-widget-slot="${fragmentTarget.split('/').at(-3)}"]`);
+        assert.equal(await failedSlot.getAttribute('aria-busy'), 'false');
+        assert.equal(await failedSlot.getByRole('button', { name: 'Retry' }).isVisible(), true);
+        assert.equal(await page.locator('#page-content').innerText().then(text => text.includes('PRIVATE_ERROR_BODY_MUST_NOT_RENDER')), false);
+        assert.equal(attempts, 1, 'HTTP failures must not be retried automatically');
+        await failedSlot.getByRole('button', { name: 'Retry' }).click();
+        await failedSlot.waitFor({ state: 'detached' });
+        assert.equal(attempts, 2);
+        console.log('PASS widget failure isolation and manual recovery');
 
         await start('navigation');
         await page.goto(`${origin}/feeds-content`, { waitUntil: 'domcontentloaded' });
         await page.locator('#page[data-enhancements-ready="true"]').waitFor({ timeout: 10000 });
-        // Give the proxy time to observe cancellation without slowing the suite.
         for (let i = 0; i < 20 && !cancelled; i++) await page.waitForTimeout(50);
         assert.equal(cancelled, true);
         assert.equal(attempts, 1);
         assert.deepEqual(errors, []);
-        console.log('PASS page-content cancellation on navigation');
+        console.log('PASS progressive request cancellation on navigation');
 
-        // Qualification of the page-scoped delivery protocol, before the
-        // production page loader consumes it. The first fragment is delayed
-        // independently of its siblings and the page layout.
-        mode = 'normal';
         await start('normal');
         await ready();
-        const layoutPath = '/api/pages/layout-composition/layout/';
-        const inventory = await page.evaluate(async path => {
-            const started = performance.now();
-            const response = await fetch(path);
-            if (!response.ok) throw new Error(`Layout HTTP ${response.status}`);
-            const html = await response.text();
-            const template = document.createElement('template');
-            template.innerHTML = html;
-            const ids = [...template.content.querySelectorAll('[data-page-widget-slot]')]
-                .map(slot => slot.dataset.pageWidgetSlot);
-            return { ids, layoutMS: performance.now() - started,
-                layoutBytes: new TextEncoder().encode(html).length };
-        }, layoutPath);
-        assert.ok(inventory.ids.length > 1);
-        assert.equal(new Set(inventory.ids).size, inventory.ids.length);
-        const paths = inventory.ids.map(id => `/api/pages/layout-composition/widgets/${id}/content/`);
-        fragmentTarget = paths[0];
-        mode = 'fragments';
-        const fragments = await page.evaluate(async urls => {
-            const started = performance.now();
-            return Promise.all(urls.map(async url => {
-                const response = await fetch(url);
-                if (!response.ok) throw new Error(`Fragment HTTP ${response.status}`);
-                const html = await response.text();
-                const timing = performance.getEntriesByName(location.origin + url).at(-1);
-                return { url, completeMS: performance.now() - started,
-                    decodedBytes: new TextEncoder().encode(html).length,
-                    encodedBytes: timing?.encodedBodySize ?? 0 };
+        const metrics = await page.evaluate(async ({ layout, legacy }) => {
+            const entries = performance.getEntriesByType('resource').filter(entry => {
+                const path = new URL(entry.name).pathname;
+                return path === layout || /^\/api\/pages\/layout-composition\/widgets\/\d+\/content\/$/.test(path);
+            });
+            const progressive = entries.map(entry => ({
+                url: new URL(entry.name).pathname,
+                headersMS: entry.responseStart - entry.startTime,
+                bodyMS: entry.responseEnd - entry.responseStart,
+                decodedBytes: entry.decodedBodySize,
+                encodedBytes: entry.encodedBodySize,
+                completeMS: entry.responseEnd,
+                renderMS: entry.serverTiming.find(timing => timing.name === 'render')?.duration,
             }));
-        }, paths);
-        const firstSibling = Math.min(...fragments.slice(1).map(item => item.completeMS));
-        assert.ok(fragments[0].completeMS >= 5000, 'Selected fragment was not delayed');
-        assert.ok(firstSibling < fragments[0].completeMS, 'An unrelated fragment did not complete independently');
-        console.log(`PASS independent page-fragment protocol ${JSON.stringify({
-            slots: inventory.ids.length,
-            layoutMS: inventory.layoutMS,
-            layoutBytes: inventory.layoutBytes,
-            firstSiblingMS: firstSibling,
-            delayedFragmentMS: fragments[0].completeMS,
-            totalDecodedBytes: inventory.layoutBytes + fragments.reduce((total, item) => total + item.decodedBytes, 0),
-            largestFragments: [...fragments].sort((a, b) => b.decodedBytes - a.decodedBytes).slice(0, 5),
+            const response = await fetch(legacy);
+            if (!response.ok) throw new Error(`Legacy HTTP ${response.status}`);
+            await response.text();
+            const baseline = performance.getEntriesByName(location.origin + legacy).at(-1);
+            return {
+                progressive,
+                legacy: { headersMS: baseline.responseStart - baseline.startTime,
+                    bodyMS: baseline.responseEnd - baseline.responseStart,
+                    decodedBytes: baseline.decodedBodySize, encodedBytes: baseline.encodedBodySize,
+                    renderMS: baseline.serverTiming.find(timing => timing.name === 'render')?.duration },
+            };
+        }, { layout: LAYOUT, legacy: LEGACY });
+        assert.ok(metrics.progressive.length > 2);
+        assert.ok(peakFragments <= 4);
+        console.log(`PASS progressive normal-load transfer metrics ${JSON.stringify({
+            requests: metrics.progressive.length,
+            decodedBytes: metrics.progressive.reduce((total, item) => total + item.decodedBytes, 0),
+            encodedBytes: metrics.progressive.reduce((total, item) => total + item.encodedBytes, 0),
+            renderMS: metrics.progressive.reduce((total, item) => total + (item.renderMS ?? 0), 0),
+            largestFragments: metrics.progressive.sort((a,b) => b.decodedBytes - a.decodedBytes).slice(0,5),
+            legacy: metrics.legacy,
         })}`);
 
     } finally {
