@@ -1105,7 +1105,7 @@ The following functions are available on the `Options` object:
 
 - `StringOr(key string, default string) string`: Returns the value of the key as a string, or the default value if the key does not exist.
 - `IntOr(key string, default int) int`: Returns the value of the key as an integer, or the default value if the key does not exist.
-- `FloatOr(key string, default float) float`: Returns the value of the key as a float, or the default value if the key does not exist.
+- `FloatOr(key string, default float) float`: Returns a floating-point option or converts an integer option to a float. Both `5` and `5.0` are accepted. Missing keys, quoted numbers, and other incompatible value types return the default.
 - `BoolOr(key string, default bool) bool`: Returns the value of the key as a boolean, or the default value if the key does not exist.
 - `JSON(key string) string`: Returns the selected option encoded as JSON. A missing key or value that cannot be encoded fails the template.
 

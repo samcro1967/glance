@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"gopkg.in/yaml.v3"
 )
 
 func TestPriorityCustomAPIOptionsTypedDefaultsAndJSON(t *testing.T) {
@@ -307,5 +308,77 @@ func TestPriorityCustomAPIUnixTimezones(t *testing.T) {
 
 	if got := html.UnescapeString(output.String()); got != want {
 		t.Fatalf("Unix timezone pipeline = %q, want %q", got, want)
+	}
+}
+
+func TestPriorityCustomAPIFloatOrYAML(t *testing.T) {
+	const source = `
+options:
+  positive: 5
+  negative: -4
+  zero: 0
+  fraction: 2.5
+  quoted: "5"
+  boolean: true
+  null-value: null
+  sequence: [1, 2]
+  mapping: {value: 5}
+`
+
+	var config struct {
+		Options customAPIOptions `yaml:"options"`
+	}
+
+	if err := yaml.Unmarshal([]byte(source), &config); err != nil {
+		t.Fatal(err)
+	}
+
+	const fallback = 99.5
+
+	cases := []struct {
+		key  string
+		want float64
+	}{
+		{"positive", 5},
+		{"negative", -4},
+		{"zero", 0},
+		{"fraction", 2.5},
+		{"quoted", fallback},
+		{"boolean", fallback},
+		{"null-value", fallback},
+		{"sequence", fallback},
+		{"mapping", fallback},
+		{"missing", fallback},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.key, func(t *testing.T) {
+			if got := config.Options.FloatOr(tc.key, fallback); got != tc.want {
+				t.Errorf("FloatOr(%q) = %v, want %v", tc.key, got, tc.want)
+			}
+		})
+	}
+
+	if got := config.Options.IntOr("positive", 99); got != 5 {
+		t.Fatalf("IntOr after FloatOr = %d, want 5", got)
+	}
+	if got := config.Options.IntOr("fraction", 99); got != 99 {
+		t.Fatalf("IntOr float mismatch = %d, want 99", got)
+	}
+	if got := config.Options.StringOr("quoted", "fallback"); got != "5" {
+		t.Fatalf("StringOr quoted number = %q, want 5", got)
+	}
+
+	const templateSource = `{{ .Options.FloatOr "positive" 99.5 }}|{{ .Options.FloatOr "negative" 99.5 }}|{{ .Options.FloatOr "zero" 99.5 }}|{{ .Options.FloatOr "fraction" 99.5 }}|{{ .Options.FloatOr "quoted" 99.5 }}|{{ .Options.FloatOr "missing" 99.5 }}`
+
+	tmpl := template.Must(template.New("float-or-yaml").Funcs(customAPITemplateFuncs).Parse(templateSource))
+
+	var output strings.Builder
+	if err := tmpl.Execute(&output, &config); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := output.String(), "5|-4|0|2.5|99.5|99.5"; got != want {
+		t.Fatalf("FloatOr template = %q, want %q", got, want)
 	}
 }

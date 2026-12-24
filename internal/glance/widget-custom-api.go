@@ -482,6 +482,9 @@ func (o *customAPIOptions) IntOr(key string, defaultValue int) int {
 }
 
 func (o *customAPIOptions) FloatOr(key string, defaultValue float64) float64 {
+	if value, ok := (*o)[key].(int); ok {
+		return float64(value)
+	}
 	return customAPIGetOptionOrDefault(*o, key, defaultValue)
 }
 
