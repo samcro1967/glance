@@ -2572,11 +2572,22 @@ async function main() {
     }
     console.log('PASS page-content HTTP failure recovery');
 
+    await Promise.all([
+      page.waitForEvent('load'),
+      page.locator('[data-page-retry]').click(),
+    ]);
+    await page.locator('#page[data-enhancements-ready="true"]').waitFor({ timeout: 10000 });
+    if (await page.locator('.page-load-error').isVisible()) throw new Error('Manual page retry failed');
+    console.log('PASS manual page-content retry');
+
     const timedOutPageContentURL = `${BASE_URL}/api/pages/feeds-content/content/`;
     let timedOutPageContentDiagnostic;
 
-    await page.route(timedOutPageContentURL, async () => {
-      await new Promise(() => {});
+    let releaseTimedOutRoute;
+    const timedOutRouteReleased = new Promise(resolve => { releaseTimedOutRoute = resolve; });
+    await page.route(timedOutPageContentURL, async route => {
+      await timedOutRouteReleased;
+      await route.abort().catch(() => {});
     });
 
     const timedOutPageContentDiagnosticPromise = page.waitForResponse(response => {
@@ -2596,13 +2607,13 @@ async function main() {
         timedOutPageContentDiagnostic = batch.events?.find(
           event =>
             event.event === 'page_content_load_error' &&
-            event.detail?.includes('AbortError')
+            event.detail?.includes('TimeoutError') && event.detail?.includes('response headers')
         );
         return timedOutPageContentDiagnostic !== undefined;
       } catch {
         return false;
       }
-    });
+    }, { timeout: 45000 });
 
     const timedOutPageResponse = await page.goto(`${BASE_URL}/feeds-content`, {
       waitUntil: 'domcontentloaded',
@@ -2617,10 +2628,11 @@ async function main() {
 
     await page.locator('#page.content-ready[aria-busy="false"]').waitFor({
       state: 'attached',
-      timeout: 10000
+      timeout: 40000
     });
 
     await timedOutPageContentDiagnosticPromise;
+    releaseTimedOutRoute();
     await page.unroute(timedOutPageContentURL);
 
     const timedOutPageLoadError = page.locator('.page-load-error');
@@ -2932,6 +2944,7 @@ async function main() {
     await mobileContext.close();
 
     await require('./decorations-browser').runDecorationChecks(browser, BASE_URL);
+    await require('./page-content-network').runPageContentNetworkChecks(browser, BASE_URL);
     writeCoverage(coveragePath);
   } finally {
     if (browser) await browser.close();

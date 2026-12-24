@@ -1,6 +1,7 @@
 import { setupReleaseAnnouncement } from "./release-announcement.js";
 import { setupProjectAnnouncements } from "./project-announcements.js";
 import { createPageReadiness, runPageEnhancements } from "./page-readiness.js";
+import { fetchHTMLContent } from "./content-fetch.js";
 import { reconcileLoadingWidgets } from "./widget-loading.js";
 import { setupPresentation } from './presentation.js';
 import { setupDecorations } from './decorations.js';
@@ -26,46 +27,13 @@ import {
     runFrontendDiagnosticStage
 } from "./diagnostics.js";
 
-const PAGE_CONTENT_FETCH_TIMEOUT_MS = 5000;
+const CONFIG_EDITOR_AVAILABILITY_TIMEOUT_MS = 5000;
 
-async function fetchPageContent(pageData) {
-    const fetchStarted = performance.now();
-    frontendDiagnostic("page_content_fetch_start");
-
-    const controller = new AbortController();
-    const timeout = setTimeout(
-        () => controller.abort(),
-        PAGE_CONTENT_FETCH_TIMEOUT_MS
-    );
-
-    try {
-        const response = await fetch(
-            `${pageData.baseURL}/api/pages/${pageData.slug}/content/`,
-            { signal: controller.signal }
-        );
-
-        frontendDiagnostic("page_content_fetch_response", {
-            status: response.status,
-            elapsedMS: performance.now() - fetchStarted,
-        });
-
-        if (!response.ok) {
-            throw new Error(
-                `Failed to load page content: ${response.status} ${response.statusText}`
-            );
-        }
-
-        const bodyStarted = performance.now();
-        const content = await response.text();
-        frontendDiagnostic("page_content_fetch_complete", {
-            length: content.length,
-            elapsedMS: performance.now() - bodyStarted,
-        });
-
-        return content;
-    } finally {
-        clearTimeout(timeout);
-    }
+function fetchPageContent(pageData, signal) {
+    return fetchHTMLContent(`${pageData.baseURL}/api/pages/${pageData.slug}/content/`, {
+        signal,
+        report: (event, fields) => frontendDiagnostic(`page_content_fetch_${event}`, fields),
+    });
 }
 
 function setupWidgetExpanders(root = document) {
@@ -1278,7 +1246,7 @@ function setupConfigEditorLinks() {
                 mode: "same-origin",
                 credentials: "same-origin",
                 cache: "no-store",
-                signal: AbortSignal.timeout(PAGE_CONTENT_FETCH_TIMEOUT_MS),
+                signal: AbortSignal.timeout(CONFIG_EDITOR_AVAILABILITY_TIMEOUT_MS),
             });
             if (!response.ok) {
                 rename("Inspect config");
@@ -1326,19 +1294,33 @@ async function setupPage() {
     const pageContentElement = document.getElementById("page-content");
 
     let pageContent;
+    const loadController = new AbortController();
+    // A document restored from the back-forward cache may have an aborted
+    // initial request. Reload only that incomplete document on restoration.
+    const cancelLoad = event => {
+        if (event.persisted) {
+            window.addEventListener('pageshow', () => window.location.reload(), { once: true });
+        }
+        loadController.abort();
+    };
+    window.addEventListener('pagehide', cancelLoad, { once: true });
 
     try {
-        pageContent = await fetchPageContent(pageData);
+        pageContent = await fetchPageContent(pageData, loadController.signal);
     } catch (error) {
+        if (loadController.signal.aborted) return;
         frontendDiagnosticError("page_content_load_error", error);
 
         const pageLoadError = pageElement.querySelector(".page-load-error");
         if (pageLoadError) {
             pageLoadError.hidden = false;
+            pageLoadError.querySelector('[data-page-retry]')?.addEventListener('click', () => window.location.reload(), { once: true });
         }
 
         markPageContentReady();
         return;
+    } finally {
+        window.removeEventListener('pagehide', cancelLoad);
     }
 
     const parseStarted = performance.now();

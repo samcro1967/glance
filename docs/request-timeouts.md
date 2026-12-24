@@ -95,3 +95,9 @@ Set `timeout` on the micro-widget's request, or on the appropriate entry in `sit
 - **Resource proxy:** the shared image proxy keeps its independent central 5s HTTP limit and security policy. Widget refresh timeout settings do not change browser image loads or proxy-service settings. Server authentication/release-status/diagnostic HTTP requests are also separate from widget-default inheritance.
 
 Timeout changes do not alter cache freshness schedules, authentication credentials, TLS validation, response-size restrictions, retry classification, or stale/partial-content handling. A longer deadline cannot guarantee provider availability or current content.
+
+## Browser page-content delivery
+
+Page content fetched by the Glance browser is independent of the server-side provider timeouts described above. The browser allows 30 seconds to receive response headers, 30 seconds without response-body progress, and a maximum of 180 seconds for the complete operation, including any retry. A response that continues delivering body data can therefore take longer than 30 seconds to complete.
+
+Transport failures, including interrupted downloads, receive at most one retry after 500 milliseconds. HTTP errors and expired deadlines are not automatically retried. No partial HTML is inserted into the page. Navigating away cancels an unfinished page load; a terminal failure exposes a Retry button that reloads the page through the normal authentication and authorization flow. Existing server-side request settings, configuration editor availability checks and authenticated cache isolation are unchanged.
