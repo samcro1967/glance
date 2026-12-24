@@ -144,6 +144,11 @@ func (w *widgets) UnmarshalYAML(node *yaml.Node) error {
 			continue
 		}
 
+		if meta.Type == retiredRedditType {
+			*w = append(*w, newInvalidConfiguredWidget(nil, meta.Type, node.Line, errRetiredRedditWidget))
+			continue
+		}
+
 		candidate, err := newWidget(meta.Type)
 		if err != nil {
 			*w = append(*w, newInvalidConfiguredWidget(nil, meta.Type, node.Line, err))

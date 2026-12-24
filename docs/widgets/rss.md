@@ -216,7 +216,7 @@ Supplies HTTP Basic Authentication credentials for a feed.
 
 ### Retired browser-backed feeds
 
-The `use-playwright` feed option has been removed. Remove feeds that depended on the retired Reddit browser integration and see the [migration instructions](../configuration.md#retired-integrations). RSS now uses the ordinary HTTP retrieval path exclusively.
+The `use-playwright` feed option has been removed. Existing occurrences are ignored with a source-aware retirement warning and do not block configuration validation or editing. RSS now uses ordinary HTTP retrieval exclusively; feeds that depended on browser-backed Reddit access may fail and should be removed. See the [migration instructions](../configuration.md#retired-integrations).
 
 ## HTTP request timeout
 

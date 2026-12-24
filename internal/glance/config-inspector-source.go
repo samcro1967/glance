@@ -592,7 +592,9 @@ func (b *configInspectorBuilder) diagnostics() []string {
 			break
 		}
 		label := "Unknown configuration property"
-		if diagnostic.deprecated() {
+		if diagnostic.Retired {
+			label = "Retired configuration entry"
+		} else if diagnostic.deprecated() {
 			label = "Deprecated configuration property"
 		}
 		labels = append(labels, b.diagnosticLabel(label, &diagnostic.configDiagnostic))

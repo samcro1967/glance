@@ -9,8 +9,8 @@ import (
 // preserve the distinction between an omitted value and an explicit zero,
 // false, or empty value.
 type widgetDefaultsConfig struct {
-	Global widgetDefaultValues            `yaml:"global"`
-	Types  map[string]widgetDefaultValues `yaml:"types"`
+	Global widgetDefaultValues `yaml:"global"`
+	Types  widgetDefaultTypes  `yaml:"types"`
 }
 
 type widgetDefaultValues struct {

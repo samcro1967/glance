@@ -119,10 +119,10 @@ Warnings identify the original file and line, configuration path, property name,
 
 Property checks cover application, page, column, widget, nested widget, micro-widget, and widget-default settings. Shared inline properties and custom mapping or scalar forms remain supported. User-defined names in maps such as headers, Custom API options, subrequests, theme presets, and dashboards are allowed; structured values inside those maps are still checked against their configuration type.
 
-The `config:validate` command returns a nonzero exit status for unknown properties as well as existing configuration errors. Supported deprecated properties produce a warning without failing validation. The legacy `stocks` property on Markets widgets remains supported as a compatibility fallback; use `markets` instead. Deprecation warnings are based on known compatibility settings rather than guesses about an unknown property's history. Existing handling of invalid values, unknown widget types, and unrecoverable configuration errors remains unchanged.
+The `config:validate` command returns a nonzero exit status for unknown properties as well as existing configuration errors. Supported deprecated properties produce a warning without failing validation. The legacy `stocks` property on Markets widgets remains supported as a compatibility fallback; use `markets` instead. Deprecation warnings are based on known compatibility settings rather than guesses about an unknown property's history. Explicitly recognized [retired integrations](#retired-integrations) also produce warning-only diagnostics. Other unknown properties, unknown widget types, invalid values, and unrecoverable configuration errors retain the existing strict behavior.
 
 ### Environment variables
-Use `${ENV_VAR}` or `${env:ENV_VAR}` to substitute an environment variable in configuration values. Glance resolves `$include` paths before substitution, so each directive needs a literal path. If a referenced variable is missing, startup enters configuration recovery and a reload keeps serving the last working configuration. For example:
+Use `${ENV_VAR}` or `${env:ENV_VAR}` to substitute an environment variable in configuration values. Glance resolves `$include` paths before substitution, so each directive needs a literal path. If a referenced variable in active configuration is missing, startup enters configuration recovery and a reload keeps serving the last working configuration. Source-proven variables used only in [retired integrations](#retired-integrations) are not expanded. For example:
 
 ```yaml
 server:
@@ -2483,13 +2483,13 @@ Widgets are the individual components used to build Glance pages. See the [widge
 
 ## Retired integrations
 
-The native Reddit widget and runtime Playwright/Chromium CDP integration have been removed following continued Reddit access failures. Before upgrading:
+The native Reddit widget and runtime Playwright/Chromium CDP integration have been removed following continued Reddit access failures. Upgrading with the known retired settings still present is supported: Glance logs source-aware, value-free retirement warnings without blocking `config:validate` or the configuration editor. The original YAML is not rewritten.
 
-- Remove all `type: reddit` widgets, including nested children and included YAML files. Remove `widget-defaults.types.reddit` and Reddit provider profiles.
-- Remove the top-level `playwright` configuration and associated credential substitutions. Remove RSS feeds that depended on browser-backed retrieval and any remaining `use-playwright` feed properties.
-- Keep ordinary RSS feeds: their HTTP retrieval, timeout, filtering and refresh behavior remain supported. Ordinary Reddit bookmarks and search shortcuts are unaffected.
-- Run `glance config:validate` against the migrated configuration before deploying. Unsupported properties and removed widget types are reported by configuration validation; recoverable runtime errors retain the existing configuration diagnostic behavior.
-- Retire the external Chromium service and credentials only if no other applications need them. Playwright used for repository browser tests is not removed.
+- The top-level `playwright` section, `widget-defaults.types.reddit`, the legacy Reddit-only `widget-defaults.global.proxy` setting, and named Reddit provider profiles are ignored. No retired provider or proxy is initialized or offered for creation in the editor.
+- Existing `type: reddit` widgets (including nested and included widgets) retain an informational error placeholder at the original layout position. They have no editable widget fields or active requests; edit the YAML to remove them. Valid siblings and unrelated editor operations remain available.
+- RSS ignores the retired `use-playwright` feed property and uses ordinary HTTP retrieval. Remove feeds that required browser-backed access rather than expecting Reddit scraping to resume.
+- Variable expressions in source-proven retired scalar values are left unexpanded, so credentials used only by those entries can be removed. Values shared through YAML aliases or otherwise not provably confined to retired entries still follow normal variable validation. Active configuration always requires its normal variables and secrets.
+- Remove the obsolete sections, widgets and profiles when convenient. Retain ordinary RSS feeds, bookmarks and search shortcuts, and run `glance config:validate` to confirm no unrelated configuration errors exist. Retire the external Chromium service and credentials only if no other applications need them. Playwright used for repository browser tests is not removed.
 
 ---
 

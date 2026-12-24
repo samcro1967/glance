@@ -2637,6 +2637,58 @@ async function filesystemCapabilityRefresh(browser, directory) {
     }
 }
 
+async function retiredIntegrationCompatibility(browser, directory) {
+    const root = path.join(directory, 'config/glance.yml');
+    const original = await fs.readFile(root, 'utf8');
+    const legacy = original.replace('widget-defaults:\n  types:\n',
+        'widget-defaults:\n  types:\n    reddit:\n      cache: 30m\n') +
+        '\nplaywright:\n  reddit:\n    password: ${GLANCE_EDITOR_RETIRED_MISSING_PASSWORD}\n';
+    assert.notEqual(legacy, original);
+    assert.ok(legacy.includes('    reddit:\n      cache: 30m'));
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const waitForLegacy = async expected => {
+        for (let attempt = 0; attempt < 50; attempt++) {
+            const response = await context.request.get(base + snapshot);
+            if (response.ok()) {
+                const projection = (await response.json()).snapshot;
+                const retired = (projection.diagnostics || []).filter(label => label.includes('Retired configuration entry'));
+                if (expected ? retired.length === 2 : retired.length === 0) return;
+            }
+            await delay(200);
+        }
+        assert.fail('The watcher did not accept the expected retirement diagnostic state');
+    };
+    try {
+        await signIn(context, 'fixture-retirement-writer');
+        await fs.writeFile(root, legacy);
+        await waitForLegacy(true);
+        const page = await context.newPage();
+        await page.goto(base);
+        const editorLinks = page.locator('[data-check-config-editor]');
+        await editorLinks.filter({ hasText: /^Edit config$/ }).first().waitFor({ state: 'attached' });
+        await page.goto(base + workspace + '?dashboard=0&page=0');
+        await page.locator('[data-inspector-mode]').filter({ hasText: /^Editable$/ }).waitFor();
+        await openProperties(page, false);
+        const width = page.getByRole('combobox', { name: 'Width', exact: true });
+        const apply = page.getByRole('button', { name: 'Review & apply', exact: true });
+        const status = page.locator('[data-inspector-status]');
+        assert.equal(await width.inputValue(), 'default');
+        await width.selectOption('wide');
+        await submitReview(page, apply);
+        await status.filter({ hasText: 'Changes applied.' }).waitFor();
+        assert.equal(await fs.readFile(root, 'utf8'), legacy.replace('width: default', 'width: wide'));
+        await width.selectOption('default');
+        await submitReview(page, apply);
+        await status.filter({ hasText: 'Changes applied.' }).waitFor();
+        assert.equal(await fs.readFile(root, 'utf8'), legacy);
+        console.log('Retired configuration: missing credentials, Edit config, editable workspace, Apply, and exact legacy YAML preservation passed.');
+    } finally {
+        await fs.writeFile(root, original);
+        // Do not return to the normal suite until the original generation is active.
+        try { await waitForLegacy(false); } finally { await context.close(); }
+    }
+}
+
 async function main() {
     if (process.argv[2] === '--production-derived') {
         await require('./config-editor-acceptance.js').run({ chromium, signIn, openManagement, submitReview });
@@ -2713,6 +2765,7 @@ async function main() {
         await filesystemCapabilityRefresh(browser, directory);
         await dashboardEditorEntry(browser);
         if (process.argv.includes('--dashboard-entry')) return;
+        if (!galleryPath) await retiredIntegrationCompatibility(browser, directory);
         const missingTypes = evidence ? await exploreEditorGallery(browser, directory, evidence) : undefined;
         await recordWorkflow(browser, 'responsive-navigation', recorded => responsiveWorkspace(recorded, evidence));
         for (const [name, exercise, ...args] of [

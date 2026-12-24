@@ -561,7 +561,7 @@ func visitConfigEditorScalars(owner reflect.Value, path []configEditStep, visit 
 			}
 		}
 	case reflect.Map:
-		if owner.Type() == reflect.TypeFor[map[string]widgetDefaultValues]() {
+		if owner.Type() == reflect.TypeFor[widgetDefaultTypes]() {
 			// Registered defaults are optional named mappings. Reflect a zero
 			// owner for an absent key without materializing it in configuration.
 			for _, key := range slices.Sorted(maps.Keys(widgetRegistry)) {
@@ -612,7 +612,7 @@ func configEditorReflectOwner(owner reflect.Value, parts []configEditStep) refle
 			namedSettings = false
 			continue
 		}
-		if owner.Type() == reflect.TypeFor[map[string]widgetDefaultValues]() {
+		if owner.Type() == reflect.TypeFor[widgetDefaultTypes]() {
 			if _, supported := widgetRegistry[part.key]; !supported {
 				return reflect.Value{}
 			}

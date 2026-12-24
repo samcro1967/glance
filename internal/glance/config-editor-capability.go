@@ -3,6 +3,7 @@ package glance
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -744,6 +745,11 @@ func configEditorSelectorsForScope(configuration *config, dashboardSelectors []c
 			}
 			child := selector
 			child.widgets = append(append([]int(nil), selector.widgets...), i)
+			// Retain its index for sibling source proof, but do not advertise
+			// editable settings or provider recipes for a retired placeholder.
+			if invalid, ok := widget.(*invalidConfiguredWidget); ok && errors.Is(invalid.configError, errRetiredRedditWidget) {
+				continue
+			}
 			appendFields(child, reflect.ValueOf(widget), nil)
 			if scope.profiles {
 				profiles := configuration.Server.ConfigInspector.Editor.MountpointProfiles

@@ -902,18 +902,40 @@ func (reads configVariableReads) expand(contents []byte, parsed *parsedYAMLConfi
 	var scan yamlVariableScanState
 	lines := bytes.Split(contents, []byte("\n"))
 	var expandedSources []configSourceLocation
+	retiredSpans := retiredConfigVariableSpans(contents)
+	var skipped []retiredConfigSpan
+	sourceOffset, expandedOffset := 0, 0
 	for i, line := range lines {
 		generatedLine = i + 1
 		commentIdx := scan.commentStart(line)
+		part := line
 		if commentIdx >= 0 {
-			// Only apply variable substitution to the part before the comment
-			lines[i] = append(
-				configVariablePattern.ReplaceAllFunc(line[:commentIdx], replaceFunc),
-				line[commentIdx:]...,
-			)
-		} else {
-			lines[i] = configVariablePattern.ReplaceAllFunc(line, replaceFunc)
+			part = line[:commentIdx]
 		}
+		var expanded []byte
+		if len(retiredSpans) == 0 {
+			expanded = configVariablePattern.ReplaceAllFunc(part, replaceFunc)
+		} else {
+			cursor := 0
+			for _, match := range configVariablePattern.FindAllIndex(part, -1) {
+				expanded = append(expanded, part[cursor:match[0]]...)
+				if retiredConfigSpanContains(retiredSpans, sourceOffset+match[0], sourceOffset+match[1]) {
+					start := expandedOffset + len(expanded)
+					expanded = append(expanded, part[match[0]:match[1]]...)
+					skipped = append(skipped, retiredConfigSpan{start, expandedOffset + len(expanded)})
+				} else {
+					expanded = append(expanded, replaceFunc(part[match[0]:match[1]])...)
+				}
+				cursor = match[1]
+			}
+			expanded = append(expanded, part[cursor:]...)
+		}
+		if commentIdx >= 0 {
+			expanded = append(expanded, line[commentIdx:]...)
+		}
+		lines[i] = expanded
+		sourceOffset += len(line) + 1
+		expandedOffset += len(expanded) + 1
 		if parsed != nil && i < len(parsed.Sources) {
 			for range bytes.Count(lines[i], []byte("\n")) + 1 {
 				expandedSources = append(expandedSources, parsed.Sources[i])
@@ -928,7 +950,18 @@ func (reads configVariableReads) expand(contents []byte, parsed *parsedYAMLConfi
 		parsed.Sources = expandedSources
 	}
 
-	return bytes.Join(lines, []byte("\n")), nil
+	result := bytes.Join(lines, []byte("\n"))
+	if len(skipped) != 0 {
+		// A different variable can introduce YAML structure. Re-prove every
+		// skipped token against the final expanded tree before accepting it.
+		verified := retiredConfigVariableSpans(result)
+		for _, span := range skipped {
+			if !retiredConfigSpanContains(verified, span.start, span.end) {
+				return nil, errors.New("retired configuration variable context changed during expansion")
+			}
+		}
+	}
+	return result, nil
 }
 
 func parseConfigVariableOfType(variableType, variableName string) (string, bool, error) {
@@ -1336,7 +1369,9 @@ func resolveInvalidWidgetDiagnostics(
 
 			diagnostic := semanticConfigDiagnostic(parsed, generatedLine, invalid.configError)
 			invalid.Error = diagnostic
-			*issues = append(*issues, diagnostic)
+			if !errors.Is(invalid.configError, errRetiredRedditWidget) {
+				*issues = append(*issues, diagnostic)
+			}
 			continue
 		}
 

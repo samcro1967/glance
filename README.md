@@ -17,7 +17,7 @@
 > [!WARNING]
 > **Reddit and runtime Playwright integration retired.**
 >
-> Remove native Reddit widgets, browser-backed Reddit feeds and the top-level Playwright configuration before upgrading. See [migration instructions](docs/configuration.md#retired-integrations).
+> Existing installations can upgrade with retired settings still present: Glance warns, ignores them and keeps the configuration editor available. Remove native Reddit widgets, browser-backed Reddit feeds and the top-level Playwright configuration when convenient; native Reddit and runtime Playwright functionality are not restored. See [migration instructions](docs/configuration.md#retired-integrations).
 
 ![Glance dashboard preview](docs/images/pages/overview.png)
 
