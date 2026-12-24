@@ -48,7 +48,11 @@ async function runPageContentNetworkChecks(browser, baseURL) {
             return;
         }
         let timer;
-        const upstream = http.request(target, {
+        const upstream = http.request({
+            protocol: "http:",
+            hostname: base.hostname,
+            port: base.port || 80,
+            path: target.pathname + target.search,
             method: req.method,
             headers: { ...cleanHeaders(req.headers), host: base.host, 'accept-encoding': 'identity' },
             agent: false,
