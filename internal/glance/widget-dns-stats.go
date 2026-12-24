@@ -936,7 +936,12 @@ func fetchPiholeStats(
 }
 
 func fetchPiholeSessionID(ctx context.Context, instanceURL string, client *http.Client, password string) (string, error) {
-	requestBody := []byte(`{"password":"` + password + `"}`)
+	requestBody, err := json.Marshal(struct {
+		Password string `json:"password"`
+	}{Password: password})
+	if err != nil {
+		return "", fmt.Errorf("encoding authentication request: %w", err)
+	}
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, instanceURL+"/api/auth", bytes.NewBuffer(requestBody))
 	if err != nil {

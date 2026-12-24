@@ -65,6 +65,8 @@ Required when using AdGuard Home, where the password is the one used to log into
 
 For Pi-hole version 6+, this field is required if you have set a password to log into Pi-hole. You can either use the password you use to log into the admin dashboard or the application password, which can be found in `Settings -> Web Interface / API -> Configure app password`.
 
+Passwords containing quotes, backslashes, Unicode, or other special characters are supported. Supply the original password using valid YAML string syntax; Glance handles JSON encoding for the authentication request automatically.
+
 ### `token`
 Required when using Pi-hole major version 5 or earlier. The API token which can be found in `Settings -> API -> Show API token`.
 

@@ -2,6 +2,7 @@ package glance
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1148,6 +1149,76 @@ func TestAdguardGraphTimeUnits(t *testing.T) {
 						t.Error("summary or blocked domains missing from rendered output")
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestFetchPiholeSessionIDPasswordJSONEncoding(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		password string
+	}{
+		{"ordinary", "ordinary-password"},
+		{"quotes", `my"password`},
+		{"backslashes", `my\password`},
+		{"literal escape sequence", `my\npassword`},
+		{"control characters", "my\npass\tword"},
+		{"unicode", "pässwörd🔒"},
+		{"empty", ""},
+		{"JSON-like content", `pass","unexpected":"value`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/api/auth" {
+					t.Error("unexpected authentication request method or path")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				if r.Header.Get("Content-Type") != "application/json" {
+					t.Error("authentication request must use JSON")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error("could not read authentication request")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				var payload map[string]string
+				if err := json.Unmarshal(body, &payload); err != nil {
+					t.Error("authentication request contains invalid JSON")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				password, exists := payload["password"]
+				if !exists || len(payload) != 1 || password != tc.password {
+					t.Error("authentication request did not preserve the exact password")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `{"session":{"sid":"fixture-session"}}`)
+			}))
+			defer server.Close()
+
+			sid, err := fetchPiholeSessionID(
+				context.Background(),
+				server.URL,
+				server.Client(),
+				tc.password,
+			)
+			if err != nil {
+				t.Fatalf("authentication failed: %v", err)
+			}
+			if sid != "fixture-session" {
+				t.Fatal("unexpected authentication session ID")
 			}
 		})
 	}
