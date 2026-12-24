@@ -465,7 +465,6 @@ func editorCoverageSample(kind string, choices []string) any {
 		"search-bang-template":          "https://example.org/search?q={QUERY}",
 		"search-engine-template":        "https://example.org/search?q={QUERY}",
 		"hacker-news-comments-template": "https://example.org/item?id={POST-ID}",
-		"reddit-comments-template":      "https://example.org/{POST-PATH}",
 		"video-link-template":           "https://example.org/watch?v={VIDEO-ID}",
 		"cron":                          "15 6 * * *", "decoration-icon": "mdi:home", "asset-image": "/assets/background.png"}
 	sample := samples[kind]

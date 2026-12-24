@@ -148,12 +148,14 @@ Pull requests with your page configurations are welcome!
 
         - type: group
           widgets:
-            - type: reddit
-              show-thumbnails: true
-              subreddit: technology
-            - type: reddit
-              show-thumbnails: true
-              subreddit: wallstreetbets
+            - type: rss
+              title: Technology
+              feeds:
+                - url: https://www.theverge.com/rss/index.xml
+            - type: rss
+              title: Markets
+              feeds:
+                - url: https://feeds.content.dowjones.io/public/rss/mw_topstories
 
         - type: videos
           style: grid-cards
@@ -203,11 +205,14 @@ Pull requests with your page configurations are welcome!
       widgets:
         - type: group
           widgets:
-            - type: reddit
-              show-thumbnails: true
-              subreddit: pcgaming
-            - type: reddit
-              subreddit: games
+            - type: rss
+              title: Rock Paper Shotgun
+              feeds:
+                - url: https://www.rockpapershotgun.com/feed
+            - type: rss
+              title: Games
+              feeds:
+                - url: https://www.eurogamer.net/feed
 
         - type: videos
           style: grid-cards
@@ -220,10 +225,11 @@ Pull requests with your page configurations are welcome!
 
     - size: small
       widgets:
-        - type: reddit
-          subreddit: gamingnews
+        - type: rss
+          title: PC Gamer
           limit: 7
-          style: vertical-cards
+          feeds:
+            - url: https://www.pcgamer.com/rss/
 ```
 </details>
 

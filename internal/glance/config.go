@@ -69,8 +69,6 @@ type config struct {
 		ConfigEditorRouteWriters   configInspectorGrants      `yaml:"config-editor-route-writers"`
 	} `yaml:"auth"`
 
-	Playwright redditBrowserConfig `yaml:"playwright"`
-
 	Analytics   analyticsConfig   `yaml:"analytics"`
 	Decorations decorationsConfig `yaml:"decorations"`
 
@@ -637,14 +635,14 @@ func compileExpandedConfig(parsed *parsedYAMLConfig, logDefaults bool) (*config,
 
 	for p := range config.Pages {
 		for w := range config.Pages[p].HeadWidgets {
-			candidate := configureRedditBrowser(config.Pages[p].HeadWidgets[w], config.Playwright)
+			candidate := config.Pages[p].HeadWidgets[w]
 			defaultsSummary, initialized := initializeConfiguredWidget(candidate, config.WidgetDefaults)
 			config.Pages[p].HeadWidgets[w] = initialized
 			defaultsLogSummary.add(defaultsSummary)
 		}
 
 		for w := range config.Pages[p].BottomWidgets {
-			candidate := configureRedditBrowser(config.Pages[p].BottomWidgets[w], config.Playwright)
+			candidate := config.Pages[p].BottomWidgets[w]
 			defaultsSummary, initialized := initializeConfiguredWidget(candidate, config.WidgetDefaults)
 			config.Pages[p].BottomWidgets[w] = initialized
 			defaultsLogSummary.add(defaultsSummary)
@@ -652,7 +650,7 @@ func compileExpandedConfig(parsed *parsedYAMLConfig, logDefaults bool) (*config,
 
 		for c := range config.Pages[p].Columns {
 			for w := range config.Pages[p].Columns[c].Widgets {
-				candidate := configureRedditBrowser(config.Pages[p].Columns[c].Widgets[w], config.Playwright)
+				candidate := config.Pages[p].Columns[c].Widgets[w]
 				defaultsSummary, initialized := initializeConfiguredWidget(candidate, config.WidgetDefaults)
 				config.Pages[p].Columns[c].Widgets[w] = initialized
 				defaultsLogSummary.add(defaultsSummary)

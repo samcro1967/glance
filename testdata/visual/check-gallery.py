@@ -311,7 +311,6 @@ if not isinstance(docs_images, dict):
 # be referenced by the corresponding widget documentation.
 for widget, (page, styles) in {
     "rss": ("feeds-content", ("vertical-list", "detailed-list", "horizontal-cards-2")),
-    "reddit": ("feeds-content", ("vertical-list", "vertical-cards", "vertical-list-thumbnails")),
     "videos": ("feeds-content", ("horizontal-cards", "vertical-list")),
     "split-column": ("layout-composition", ("three-columns", "four-columns", "masonry")),
     "status-bar": ("layout-composition", ("wrap",)),

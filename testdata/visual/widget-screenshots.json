@@ -35,10 +35,6 @@
     "route": "/feeds-content",
     "selector": ".visual-fixture-lobsters"
   },
-  "reddit": {
-    "route": "/feeds-content",
-    "selector": ".visual-fixture-reddit"
-  },
   "search": {
     "route": "/search-custom-content",
     "selector": ".visual-fixture-search"

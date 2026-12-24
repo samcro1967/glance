@@ -21,10 +21,8 @@ type rssResourceCall struct {
 }
 
 type rssResourceRequestOptions struct {
-	Timeout         durationField
-	AllowInsecure   bool
-	BrowserEndpoint string
-	BrowserIdentity string
+	Timeout       durationField
+	AllowInsecure bool
 }
 
 var rssResourceRequests = struct {
@@ -35,7 +33,7 @@ var rssResourceRequests = struct {
 }
 
 func rssResourceRequestKey(request *http.Request, options rssResourceRequestOptions) [32]byte {
-	return httpResourceRequestKey(request, options.Timeout, options.AllowInsecure, options.BrowserEndpoint, options.BrowserIdentity)
+	return httpResourceRequestKey(request, options.Timeout, options.AllowInsecure)
 }
 
 func fetchRSSResource(ctx context.Context, request *http.Request, options rssResourceRequestOptions) (rssResourceResponse, error) {

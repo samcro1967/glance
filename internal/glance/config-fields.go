@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -231,59 +230,6 @@ func (i *customIconField) resolveResourceProxy(resolver func(string) (string, er
 	}
 	i.renderURL = template.URL(resolved)
 	i.renderURLResolved = true
-}
-
-type proxyOptionsField struct {
-	URL           string        `yaml:"url"`
-	AllowInsecure bool          `yaml:"allow-insecure"`
-	Timeout       durationField `yaml:"timeout"`
-	client        *http.Client  `yaml:"-"`
-}
-
-func (p *proxyOptionsField) UnmarshalYAML(node *yaml.Node) error {
-	type proxyOptionsFieldAlias proxyOptionsField
-	alias := (*proxyOptionsFieldAlias)(p)
-	var proxyURL string
-
-	if err := node.Decode(&proxyURL); err != nil {
-		if err := node.Decode(alias); err != nil {
-			return err
-		}
-	}
-
-	if proxyURL == "" && p.URL == "" {
-		return nil
-	}
-
-	if p.URL != "" {
-		proxyURL = p.URL
-	}
-
-	p.URL = proxyURL
-	return p.initializeClient(proxyURL)
-}
-
-func (p *proxyOptionsField) initializeClient(proxyURL string) error {
-	if proxyURL == "" {
-		p.client = nil
-		return nil
-	}
-
-	parsedURL, err := url.Parse(proxyURL)
-	if err != nil {
-		return fmt.Errorf("parsing proxy URL: %w", err)
-	}
-
-	p.client = newHTTPClient(p.Timeout, p.AllowInsecure)
-
-	transport := defaultHTTPTransport.Clone()
-	if p.AllowInsecure {
-		transport = defaultInsecureHTTPTransport.Clone()
-	}
-	transport.Proxy = http.ProxyURL(parsedURL)
-	p.client.Transport = observeHTTPTransport(transport)
-
-	return nil
 }
 
 type queryParametersField map[string][]string

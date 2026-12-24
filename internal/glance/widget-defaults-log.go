@@ -159,9 +159,6 @@ func logWidgetDefaultValues(
 	if values.BasicAuth != nil {
 		args = append(args, "basic_auth", "configured")
 	}
-	if values.Proxy != nil {
-		args = append(args, "proxy", "configured")
-	}
 
 	slog.Info(message, args...)
 }

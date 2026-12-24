@@ -130,7 +130,6 @@ func TestEditorProviderOriginMatrix(t *testing.T) {
 		"monitor":           {"sites: [{check-url: " + configured + "}]", configured},
 		"now-playing":       {"server: " + configured, configured},
 		"prometheus":        {"server: " + configured, configured},
-		"reddit":            {"app-auth: {id: fixture-id}", "https://oauth.reddit.com"},
 		"releases":          {"repositories: [{repository: 'gitlab:org/project', base-url: " + configured + "}]", configured},
 		"repository":        {"repository: org/project", "https://api.github.com"},
 		"rss":               {"feeds: [{url: " + configured + "}]", configured},
@@ -257,25 +256,6 @@ pages:
 		req, _ := http.NewRequest(http.MethodGet, approved, nil)
 		if !isolated.editorProviderNetwork.permits(req) {
 			t.Fatal("explicit primary or secondary origin was omitted")
-		}
-	}
-}
-
-func TestEditorProviderRejectsBrowserAndProxyModes(t *testing.T) {
-	for _, widget := range []string{
-		"type: rss\nfeeds: [{url: 'https://feed.example.test', use-playwright: true}]",
-		"type: reddit\nsubreddit: test\nuse-playwright: true",
-		"type: reddit\nsubreddit: test\nproxy: https://relay.example.test",
-	} {
-		yaml := "pages:\n  - name: Home\n    columns:\n      - size: full\n        widgets:\n          - " +
-			strings.ReplaceAll(widget, "\n", "\n            ") + "\n            editor-provider-policy: isolated-v1\n"
-		cfg, err := newConfigFromParsedYAML(&parsedYAMLConfig{Contents: []byte(yaml)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if invalid, ok := cfg.Pages[0].Columns[0].Widgets[0].(*invalidConfiguredWidget); !ok ||
-			!errors.Is(invalid.configError, errEditorProviderDestination) {
-			t.Fatalf("browser or proxy mode escaped the scoped policy: %s", widget)
 		}
 	}
 }

@@ -213,8 +213,7 @@ pages:
           - type: group
             widgets:
               - $include: rss.yml
-              - type: reddit
-                subreddit: news
+              - type: lobsters
 ```
 
 `rss.yml`
@@ -351,7 +350,6 @@ Some capabilities are meaningful only for particular widget types. They can be c
 | `allow-insecure` | boolean | Allow invalid/self-signed TLS certificates |
 | `headers` | map | HTTP request headers |
 | `basic-auth` | object | HTTP Basic Authentication credentials |
-| `proxy` | string or object | HTTP proxy configuration where supported |
 
 YAML aliases and merges preserve explicitly configured values, including `false` and `0s`, ahead of global and type defaults. Declared defaults have matching capability implementations; ARR, Seerr, Latest Media, Media History, Now Playing, and Torrenting inherit `allow-insecure`, and their supported type-level collapse settings apply consistently.
 
@@ -748,7 +746,7 @@ Custom API templates opt individual resource URLs into this behavior with the `p
 <img src="{{ proxyURL $imageURL }}">
 ```
 
-When `$imageURL` belongs to an allowed HTTP origin, `proxyURL` returns a Glance-local `/api/resource-proxy/` URL containing an opaque identifier rather than the upstream URL. This is useful when an internal service requires credentials in an image URL: the credential-bearing upstream URL remains server-side instead of being rendered into browser HTML, browser history, or normal resource requests. Template-level `proxyURL` calls retain their existing passthrough behavior for URLs that are not eligible for the configured proxy. Browser-managed image surfaces apply a stricter policy: HTTPS and local relative images are rendered normally, allowlisted HTTP images are proxied, and non-allowlisted HTTP, protocol-relative, credential-bearing, or unsupported-scheme images are omitted rather than emitted as insecure browser requests. Configured branding images, icon fields, and provider images from RSS, Reddit, Twitch, and Videos use this browser-image policy automatically, alongside the existing page, widget, bookmark, monitor, footer micro-widget, Docker-label, Status Bar Custom API, and media image integrations.
+When `$imageURL` belongs to an allowed HTTP origin, `proxyURL` returns a Glance-local `/api/resource-proxy/` URL containing an opaque identifier rather than the upstream URL. This is useful when an internal service requires credentials in an image URL: the credential-bearing upstream URL remains server-side instead of being rendered into browser HTML, browser history, or normal resource requests. Template-level `proxyURL` calls retain their existing passthrough behavior for URLs that are not eligible for the configured proxy. Browser-managed image surfaces apply a stricter policy: HTTPS and local relative images are rendered normally, allowlisted HTTP images are proxied, and non-allowlisted HTTP, protocol-relative, credential-bearing, or unsupported-scheme images are omitted rather than emitted as insecure browser requests. Configured branding images, icon fields, and provider images from RSS, Twitch, and Videos use this browser-image policy automatically, alongside the existing page, widget, bookmark, monitor, footer micro-widget, Docker-label, Status Bar Custom API, and media image integrations.
 
 Static widget HTML is refreshed after image-provider binding. Existing opaque registrations survive reloads with the same normalized allowed-origin policy, preserving artwork in reused widget data. Policy changes and process restarts create a new registry; registry capacity remains bounded.
 
@@ -1263,7 +1261,7 @@ The editor cannot change the configuration outside the approved source tree.
 #### Browser navigation
 
 The editor supports the documented browser targets for Bookmarks and Search.
-Search engines and bangs, Hacker News and Reddit discussion links, and video
+Search engines and bangs, Hacker News discussion links, and video
 links can use their documented placeholders in the path or as a complete
 query parameter value on a fixed HTTP(S) origin. Literal query values,
 credentials, and placeholders in the hostname remain outside the editor
@@ -1348,7 +1346,7 @@ the approved source settings into the widget without writing resolved secrets.
 New copies carry `editor-provider-policy: isolated-v1`. This policy is
 compiled from the copied definition. Ordinary presentation defaults can
 apply. Operator request defaults for headers, basic authentication, timeouts,
-TLS overrides, proxies, limits and refresh schedules are excluded, including
+TLS overrides, limits and refresh schedules are excluded, including
 for child requests.
 
 Copied providers use their configured HTTP(S) origins and the selected
@@ -1357,9 +1355,7 @@ must match. Fixed provider paths still come from the provider implementation.
 The HTTP transport stops redirects, ignores deployment proxy variables and
 rejects alternate HTTP authorities for these copies. Custom API and Extension
 also persist `follow-redirects: false`, including Custom API named requests.
-Profiled Reddit uses official app authentication. Browser-driven RSS and
-Reddit retrieval, Reddit forward proxies and Reddit request relays remain
-operator-managed YAML modes. A Docker recipe must name the socket or endpoint.
+A Docker recipe must name the socket or endpoint.
 Image requests through Glance's resource proxy continue under its separately
 configured origin allowlist.
 
@@ -2485,25 +2481,15 @@ columns:
 
 Widgets are the individual components used to build Glance pages. See the [widget catalog and reference](widgets.md) for available widgets, shared widget properties, examples, and configuration details.
 
-## Playwright
+## Retired integrations
 
-An optional top-level `playwright` section provides a shared Chromium CDP
-endpoint and Reddit credentials for widgets with `use-playwright: true`.
+The native Reddit widget and runtime Playwright/Chromium CDP integration have been removed following continued Reddit access failures. Before upgrading:
 
-```yaml
-playwright:
-  endpoint: http://playwright:9223
-  reddit:
-    username: ${REDDIT_USERNAME}
-    password: ${secret:reddit_password}
-```
-
-Use the existing Glance `${VAR}` and `${secret:name}` interpolation mechanisms;
-no additional credential store is required. Credentials support automated login
-and session recovery. Both credentials may be omitted when an existing authenticated Chromium profile is available. See the [Playwright setup guide](playwright.md) for Docker Compose, connectivity, troubleshooting, and security.
-Do not expose the CDP relay to the public Internet. Persist Chromium's user profile separately from Glance so an existing
-authenticated session survives container restarts. If Reddit requests fail,
-Glance reports widget errors and retains its normal last-good-content behavior.
+- Remove all `type: reddit` widgets, including nested children and included YAML files. Remove `widget-defaults.types.reddit` and Reddit provider profiles.
+- Remove the top-level `playwright` configuration and associated credential substitutions. Remove RSS feeds that depended on browser-backed retrieval and any remaining `use-playwright` feed properties.
+- Keep ordinary RSS feeds: their HTTP retrieval, timeout, filtering and refresh behavior remain supported. Ordinary Reddit bookmarks and search shortcuts are unaffected.
+- Run `glance config:validate` against the migrated configuration before deploying. Unsupported properties and removed widget types are reported by configuration validation; recoverable runtime errors retain the existing configuration diagnostic behavior.
+- Retire the external Chromium service and credentials only if no other applications need them. Playwright used for repository browser tests is not removed.
 
 ---
 

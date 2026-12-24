@@ -125,14 +125,6 @@
   "prometheus": {
     "variants": ["representative-state"]
   },
-  "reddit": {
-    "variants": [
-      "vertical-list",
-      "horizontal-cards",
-      "vertical-cards",
-      "vertical-list-thumbnails"
-    ]
-  },
   "releases": {
     "variants": ["standard"]
   },

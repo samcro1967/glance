@@ -15,9 +15,6 @@
   "instructions/pages-and-columns.png": {
     "kind": "static"
   },
-  "instructions/reddit-field-search.png": {
-    "kind": "static"
-  },
   "instructions/reorder-todo-tasks.gif": {
     "kind": "static"
   },
@@ -401,24 +398,6 @@
     "route": "/homelab-monitoring",
     "selector": ".visual-fixture-monitor"
   },
-  "widgets/reddit-vertical-cards.png": {
-    "kind": "browser",
-    "capture": "element",
-    "route": "/feeds-content",
-    "selector": ".visual-variant-reddit-vertical-cards"
-  },
-  "widgets/reddit-vertical-list-thumbnails.png": {
-    "kind": "browser",
-    "capture": "element",
-    "route": "/feeds-content",
-    "selector": ".visual-variant-reddit-vertical-list-thumbnails"
-  },
-  "widgets/reddit-vertical-list.png": {
-    "kind": "browser",
-    "capture": "element",
-    "route": "/feeds-content",
-    "selector": ".visual-variant-reddit-vertical-list"
-  },
   "widgets/rss-detailed-list.png": {
     "kind": "browser",
     "capture": "element",
@@ -472,12 +451,6 @@
     "capture": "element",
     "route": "/feeds-content",
     "selector": ".visual-variant-videos-vertical-list"
-  },
-  "widgets/reddit.png": {
-    "kind": "browser",
-    "capture": "element",
-    "route": "/feeds-content",
-    "selector": ".visual-fixture-reddit"
   },
   "widgets/releases.png": {
     "kind": "browser",
@@ -1280,16 +1253,6 @@
     "capture": "element",
     "route": "/daily-discovery",
     "selector": ".widget-type-quote-of-the-day",
-    "viewport": {
-      "width": 430,
-      "height": 900
-    }
-  },
-  "widgets/mobile/reddit.png": {
-    "kind": "browser",
-    "capture": "element",
-    "route": "/feeds-content",
-    "selector": ".visual-fixture-reddit",
     "viewport": {
       "width": 430,
       "height": 900

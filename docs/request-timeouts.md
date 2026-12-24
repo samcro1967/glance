@@ -58,7 +58,6 @@ The limit includes connection establishment, TLS, receiving response headers, an
 | [on-this-day](widgets/on-this-day.md) | Widget instance | 5s |
 | [prometheus](widgets/prometheus.md) | Widget instance | 5s |
 | [quote-of-the-day](widgets/quote-of-the-day.md) | Widget instance | 5s |
-| [reddit](widgets/reddit.md) | Widget HTTP requests and CDP metadata; see browser exception below | 5s |
 | [releases](widgets/releases.md) | Widget instance | 5s |
 | [repository](widgets/repository.md) | Widget instance | 5s |
 | [search](widgets/search.md) | Widget instance; remote suggestions only | 5s |
@@ -90,7 +89,6 @@ Set `timeout` on the micro-widget's request, or on the appropriate entry in `sit
 ## Exceptions and compatibility
 
 - **Dilbert:** the built-in archive-request default remains 15s. Global, type, or instance settings can override it. An explicit instance `0s` selects the central 5s baseline. Archive retries remain separate requests.
-- **Reddit:** `timeout` controls direct HTTP, OAuth token and guest-challenge HTTP requests, and CDP metadata discovery (including endpoint DNS). Existing specialized TLS and proxy transports are preserved. A positive `proxy.timeout` overrides the widget HTTP budget on proxy requests; otherwise the widget budget applies. Browser attachment, navigation, login, authenticated-session reuse, and listing-stage waits retain their existing behavior and limits. A small global HTTP timeout does not impose that deadline on browser login or listing extraction.
 - **Search:** the setting affects remote suggestions, retaining origin validation, redirect restrictions, and response-size limits. Local search is unaffected.
 - **Astronomy:** a named `location` requires HTTP geocoding; explicit coordinates and timezone are calculated locally.
 - **Monitor and remote Server Stats:** the built-in timeout changes from 3s to the central 5s. Longer configured limits no longer encounter a hidden five-second HTTP-client cap.

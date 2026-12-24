@@ -149,9 +149,6 @@ func configEditCreationFieldsAt(owner reflect.Value, depth int, active map[refle
 			continue
 		} // Footer placement belongs to the destination.
 		field := fields[name]
-		if field.semantic == "existing-reddit-proxy" {
-			continue // Creating a proxy mapping would override the inherited route.
-		}
 		if depth < configEditCreationDepth && !field.protected && field.replacement == "" {
 			if catalog, types := configEditNestedWidgetCatalog(owner.Type(), configEditorValueType(field.typeOf)); catalog != "" {
 				result = append(result, configEditorCreationField{Name: name, Kind: "widget-list", Catalog: catalog, Options: types, Required: field.required})

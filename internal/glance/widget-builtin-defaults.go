@@ -54,11 +54,6 @@ var builtinWidgetDefaults = map[string]widgetDefaultValues{
 	"prometheus": {
 		Cache: durationDefault(5 * time.Minute),
 	},
-	"reddit": {
-		Limit:         intDefault(15),
-		CollapseAfter: intDefault(5),
-		Cache:         durationDefault(30 * time.Minute),
-	},
 	"releases": {
 		Limit:         intDefault(10),
 		CollapseAfter: intDefault(5),

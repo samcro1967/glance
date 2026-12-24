@@ -15,13 +15,9 @@
 <p align="center">A lightweight, highly customizable dashboard that displays<br>your feeds and services in a beautiful, streamlined interface.</p>
 
 > [!WARNING]
-> **Reddit Integration — Currently Unavailable**
+> **Reddit and runtime Playwright integration retired.**
 >
-> Reddit's recent access restrictions and RSS discontinuation have rendered both native Reddit widgets and Reddit RSS feeds nonfunctional in our environment.
->
-> We are monitoring potential solutions before deciding whether to retire these integrations.
->
-> See [Issue #439](https://github.com/samcro1967/glance/issues/439) for details and updates.
+> Remove native Reddit widgets, browser-backed Reddit feeds and the top-level Playwright configuration before upgrading. See [migration instructions](docs/configuration.md#retired-integrations).
 
 ![Glance dashboard preview](docs/images/pages/overview.png)
 
@@ -57,7 +53,7 @@ The detailed implementation history, provenance, compatibility contracts, and li
 
 ### Dashboard and widgets
 
-* RSS feeds, Reddit, Hacker News, Lobsters, Dilbert comics, YouTube, Twitch, releases, markets, weather, astronomy, astrology, calendars, bookmarks, search, server statistics, Docker monitoring, and many more
+* RSS feeds, Hacker News, Lobsters, Dilbert comics, YouTube, Twitch, releases, markets, weather, astronomy, astrology, calendars, bookmarks, search, server statistics, Docker monitoring, and many more
 * Native Custom API, Extension, HTML, iframe, and Markdown options for custom content
 * Multiple pages, flexible column layouts, groups, nested groups, stacks, split columns, head widgets, and bottom widgets
 * Fork widgets including ICS Events, Timer, Stopwatch, Torrenting, ARR, Seerr, Latest Media, Media History, Now Playing, Unit Converter, Calculator, Analog Clock, Status Bar, and additional layout and utility components
@@ -128,7 +124,6 @@ The repository provides several levels of configuration documentation:
 * [`docs/glance.yml`](docs/glance.yml) — a fuller starting configuration that can be copied and customized.
 * [Configuration documentation](docs/configuration.md) — page structure, shared configuration, widget defaults, server settings, branding, themes, and other top-level options.
 * [Widget catalog](docs/widgets.md) — configuration and examples for individual widgets.
-* [Playwright browser integration](docs/playwright.md) — optional shared Chromium setup, authentication, troubleshooting, and security.
 * [Theme documentation](docs/themes.md) — native themes, presets, page overrides, and custom styling.
 * [`test-instance.yml`](test-instance.yml) — the comprehensive development, regression, and visual-QA fixture. It demonstrates a broad portion of the supported configuration surface, but is intended for testing and reference rather than as a production starting configuration.
 
