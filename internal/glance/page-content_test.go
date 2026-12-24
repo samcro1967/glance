@@ -1,0 +1,165 @@
+package glance
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestProgressivePageContent(t *testing.T) {
+	secret, err := makeAuthSecretKey(AUTH_SECRET_KEY_LENGTH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newDashboardTestApplication(t, fmt.Sprintf(`
+auth:
+  secret-key: %s
+  users:
+    mark:
+      password-hash: unused
+  guest:
+    enabled: true
+    dashboards:
+      Default: [home]
+pages:
+  - name: Home
+    show-mobile-header: true
+    head-widgets:
+      - type: html
+        source: "<p>head-fragment</p><p>second-root</p>"
+    columns:
+      - size: full
+        widgets:
+          - type: group
+            title: Fixture
+            widgets:
+              - type: markdown
+                title: First tab
+                source: first-fragment
+              - type: markdown
+                title: Second tab
+                source: second-fragment
+          - type: markdown
+            source: ordinary-fragment
+    bottom-widgets:
+      - type: markdown
+        source: bottom-fragment
+  - name: Private
+    columns:
+      - size: full
+        widgets:
+          - type: markdown
+            source: private-fragment
+dashboards:
+  Default: [home]
+  Personal: [private]
+`, secret))
+
+	router := app.router()
+	login := httptest.NewRecorder()
+	app.handleGuestAuthentication(login, httptest.NewRequest(http.MethodPost, "/api/auth/guest", nil))
+	cookies := login.Result().Cookies()
+	if login.Code != http.StatusSeeOther || len(cookies) != 1 {
+		t.Fatal("guest session creation failed")
+	}
+
+	request := func(t *testing.T, path, identity string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		switch identity {
+		case "guest":
+			req.AddCookie(cookies[0])
+		case "mark":
+			addDashboardAuthorizationSession(t, app, req, identity)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s as %s: status %d, want %d; body=%q", path, identity, rec.Code, status, rec.Body.String())
+		}
+		if status == http.StatusOK && rec.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("%s: missing private cache boundary", path)
+		}
+		return rec
+	}
+
+	home := app.slugToPage["home"]
+	topLevel := []widget{
+		home.HeadWidgets[0],
+		home.Columns[0].Widgets[0],
+		home.Columns[0].Widgets[1],
+		home.BottomWidgets[0],
+	}
+	fragmentURL := func(slug string, id uint64) string {
+		return fmt.Sprintf("/api/pages/%s/widgets/%d/content/", slug, id)
+	}
+	layoutURL := "/api/pages/home/layout/"
+	group := topLevel[1].(*groupWidget)
+	privateID := app.slugToPage["private"].Columns[0].Widgets[0].GetID()
+
+	for _, identity := range []string{"guest", "mark"} {
+		t.Run(identity, func(t *testing.T) {
+			layout := request(t, layoutURL, identity, http.StatusOK).Body.String()
+			if strings.Contains(layout, "-fragment") || strings.Contains(layout, "second-root") {
+				t.Fatal("layout included widget content")
+			}
+			if strings.Count(layout, "data-page-widget-slot=") != len(topLevel) {
+				t.Fatalf("unexpected layout slots: %s", layout)
+			}
+			last := -1
+			for _, candidate := range topLevel {
+				slot := fmt.Sprintf(`<div data-page-widget-slot="%d"></div>`, candidate.GetID())
+				pos := strings.Index(layout, slot)
+				if pos <= last {
+					t.Fatalf("missing or out-of-order slot %s", slot)
+				}
+				last = pos
+			}
+			assembled := layout
+			for _, candidate := range topLevel {
+				slot := fmt.Sprintf(`<div data-page-widget-slot="%d"></div>`, candidate.GetID())
+				fragment := request(t, fragmentURL("home", candidate.GetID()), identity, http.StatusOK)
+				if fragment.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+					t.Fatal("fragment returned unexpected content type")
+				}
+				assembled = strings.Replace(assembled, slot, fragment.Body.String(), 1)
+			}
+			legacy := request(t, "/api/pages/home/content/", identity, http.StatusOK).Body.String()
+			if assembled != legacy {
+				t.Fatalf("reassembled page differs from legacy delivery\nassembled: %s\nlegacy: %s", assembled, legacy)
+			}
+
+			request(t, fragmentURL("home", group.Widgets[0].GetID()), identity, http.StatusNotFound)
+			request(t, fragmentURL("home", privateID), identity, http.StatusNotFound)
+			request(t, "/api/pages/home/widgets/invalid/content/", identity, http.StatusNotFound)
+			request(t, "/api/pages/missing/layout/", identity, http.StatusNotFound)
+		})
+	}
+	request(t, layoutURL, "", http.StatusUnauthorized)
+	request(t, fragmentURL("home", topLevel[0].GetID()), "", http.StatusUnauthorized)
+	request(t, "/api/pages/private/layout/", "guest", http.StatusNotFound)
+	request(t, fragmentURL("private", privateID), "guest", http.StatusNotFound)
+	request(t, "/api/pages/private/layout/", "mark", http.StatusOK)
+	request(t, fragmentURL("private", privateID), "mark", http.StatusOK)
+}
+
+func TestProgressivePageLayoutDoesNotRenderOrRefreshWidgets(t *testing.T) {
+	candidate := newRefreshTestWidget()
+	candidate.ID = 42
+	testPage := &page{Slug: "home", HeadWidgets: widgets{candidate}}
+	app := &application{slugToPage: map[string]*page{"home": testPage}}
+	req := httptest.NewRequest(http.MethodGet, "/api/pages/home/layout/", nil)
+	req.SetPathValue("page", "home")
+	rec := httptest.NewRecorder()
+
+	app.handlePageLayoutRequest(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-page-widget-slot="42"`) {
+		t.Fatalf("layout status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if candidate.updateCount.Load() != 0 || candidate.renderSnapshotReady {
+		t.Fatal("layout caused widget refresh or rendering")
+	}
+}

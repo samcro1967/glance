@@ -16,13 +16,14 @@ async function runPageContentNetworkChecks(browser, baseURL) {
     const base = new URL(baseURL);
     assert.equal(base.protocol, 'http:', 'Network test requires the canonical local HTTP test runtime');
     assert.ok(['127.0.0.1', 'localhost'].includes(base.hostname), 'Network test must not target production');
-    let mode = 'slow', attempts = 0, cancelled = false, expectedBytes = 0;
+    let mode = 'slow', attempts = 0, cancelled = false, expectedBytes = 0, fragmentTarget = '';
 
     const proxy = http.createServer((req, res) => {
         const target = new URL(req.url, base);
         if (target.origin !== base.origin) { res.writeHead(400); res.end(); return; }
-        const selected = target.pathname === TARGET;
         const scenario = mode;
+        const selected = target.pathname === TARGET ||
+            (scenario === 'fragments' && target.pathname === fragmentTarget);
         const attempt = selected ? ++attempts : 0;
         let timer;
         const upstream = http.request(target, {
@@ -69,7 +70,7 @@ async function runPageContentNetworkChecks(browser, baseURL) {
                         res.write(compressed.subarray(0, 1));
                     } else res.end(compressed);
                 };
-                if (scenario === 'headers') timer = setTimeout(sendHeaders, 6000);
+                if (scenario === 'headers' || scenario === 'fragments') timer = setTimeout(sendHeaders, 6000);
                 else sendHeaders();
             });
         });
@@ -139,6 +140,56 @@ async function runPageContentNetworkChecks(browser, baseURL) {
         assert.equal(attempts, 1);
         assert.deepEqual(errors, []);
         console.log('PASS page-content cancellation on navigation');
+
+        // Qualification of the page-scoped delivery protocol, before the
+        // production page loader consumes it. The first fragment is delayed
+        // independently of its siblings and the page layout.
+        mode = 'normal';
+        await start('normal');
+        await ready();
+        const layoutPath = '/api/pages/layout-composition/layout/';
+        const inventory = await page.evaluate(async path => {
+            const started = performance.now();
+            const response = await fetch(path);
+            if (!response.ok) throw new Error(`Layout HTTP ${response.status}`);
+            const html = await response.text();
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const ids = [...template.content.querySelectorAll('[data-page-widget-slot]')]
+                .map(slot => slot.dataset.pageWidgetSlot);
+            return { ids, layoutMS: performance.now() - started,
+                layoutBytes: new TextEncoder().encode(html).length };
+        }, layoutPath);
+        assert.ok(inventory.ids.length > 1);
+        assert.equal(new Set(inventory.ids).size, inventory.ids.length);
+        const paths = inventory.ids.map(id => `/api/pages/layout-composition/widgets/${id}/content/`);
+        fragmentTarget = paths[0];
+        mode = 'fragments';
+        const fragments = await page.evaluate(async urls => {
+            const started = performance.now();
+            return Promise.all(urls.map(async url => {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error(`Fragment HTTP ${response.status}`);
+                const html = await response.text();
+                const timing = performance.getEntriesByName(location.origin + url).at(-1);
+                return { url, completeMS: performance.now() - started,
+                    decodedBytes: new TextEncoder().encode(html).length,
+                    encodedBytes: timing?.encodedBodySize ?? 0 };
+            }));
+        }, paths);
+        const firstSibling = Math.min(...fragments.slice(1).map(item => item.completeMS));
+        assert.ok(fragments[0].completeMS >= 5000, 'Selected fragment was not delayed');
+        assert.ok(firstSibling < fragments[0].completeMS, 'An unrelated fragment did not complete independently');
+        console.log(`PASS independent page-fragment protocol ${JSON.stringify({
+            slots: inventory.ids.length,
+            layoutMS: inventory.layoutMS,
+            layoutBytes: inventory.layoutBytes,
+            firstSiblingMS: firstSibling,
+            delayedFragmentMS: fragments[0].completeMS,
+            totalDecodedBytes: inventory.layoutBytes + fragments.reduce((total, item) => total + item.decodedBytes, 0),
+            largestFragments: [...fragments].sort((a, b) => b.decodedBytes - a.decodedBytes).slice(0, 5),
+        })}`);
+
     } finally {
         await context.close();
         proxy.closeAllConnections();

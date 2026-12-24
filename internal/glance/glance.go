@@ -752,6 +752,7 @@ type templateRequestData struct {
 type templateData struct {
 	App                      *application
 	Page                     *page
+	PageLayoutOnly           bool
 	NavigationPages          []*page
 	PageDegraded             map[string]bool
 	Dashboards               []*dashboard
@@ -1066,26 +1067,37 @@ func pagePointers(pages []page) []*page {
 	return result
 }
 
-func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Request) {
+// authorizePageContent applies the same session and page access boundary to
+// both full-page and progressive content requests.
+func (a *application) authorizePageContent(w http.ResponseWriter, r *http.Request) *page {
 	session, authenticated := a.authorizeSession(w, r)
 	if !authenticated {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error": "Unauthorized"}`))
-		return
+		return nil
 	}
 
 	page, exists := a.slugToPage[r.PathValue("page")]
 	if !exists {
 		w.WriteHeader(http.StatusNotFound)
-		return
+		return nil
 	}
 
 	if !a.authorization.canAccessPage(session.AuthorizationIdentity, page) {
 		w.WriteHeader(http.StatusNotFound)
-		return
+		return nil
 	}
 
 	a.setAuthenticatedDynamicResponseHeaders(w)
+	return page
+}
+
+func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Request) {
+	page := a.authorizePageContent(w, r)
+	if page == nil {
+		return
+	}
+
 	pageData := templateData{
 		Page: page,
 	}
@@ -1410,6 +1422,8 @@ func (a *application) router() http.Handler {
 	}
 
 	mux.HandleFunc("GET /api/pages/{page}/content/{$}", a.handlePageContentRequest)
+	mux.HandleFunc("GET /api/pages/{page}/layout/{$}", a.handlePageLayoutRequest)
+	mux.HandleFunc("GET /api/pages/{page}/widgets/{widget}/content/{$}", a.handlePageWidgetContentRequest)
 
 	if !a.Config.Theme.DisablePicker {
 		mux.HandleFunc("POST /api/set-theme/{key}", a.handleThemeChangeRequest)
