@@ -270,6 +270,7 @@ help:
 	@echo "  make test-focused TEST_RUN=pattern [TEST_PACKAGE=package]"
 	@echo "                                Run focused Go tests; TEST_PACKAGE defaults to ./..."
 	@echo "  make test-race                Go tests with race detector"
+	@echo "  make race-evidence-status     Verify existing local race evidence without running tests"
 	@echo "  make test-count COUNT=10      Repeated Go tests"
 	@echo "  make test-race-count COUNT=10 Repeated race tests"
 	@echo "  make fuzz FUZZ=FuzzName [FUZZTIME=30s] [FUZZ_PACKAGE=package]"
@@ -409,6 +410,10 @@ config-editor-coverage:
 
 test-race:
 	python3 scripts/local_race_validation.py run
+
+.PHONY: race-evidence-status
+race-evidence-status:
+	python3 scripts/local_race_validation.py verify
 
 benchmark:
 	go test ./... -run=^\$$ -bench=. -benchmem

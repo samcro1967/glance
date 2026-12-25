@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -58,6 +60,34 @@ class LocalRaceTests(unittest.TestCase):
             run.assert_called_once()
         self.assertFalse(self.path.exists())
 
+    def test_go_environment_normalizes_only_generated_build_suffix(self):
+        flags = "-fPIC -ffile-prefix-map=/tmp/go-build111=/tmp/go-build -gno-record-gcc-switches"
+        original = {"GOGCCFLAGS": flags, "CGO_CFLAGS": "-O2"}
+        changed_suffix = dict(original, GOGCCFLAGS=flags.replace("go-build111", "go-build222"))
+        normalized = policy.normalize_go_environment(original)
+        self.assertEqual(normalized, policy.normalize_go_environment(changed_suffix))
+        self.assertEqual(original["GOGCCFLAGS"], flags)
+        for changed in (
+            dict(original, GOGCCFLAGS=flags.replace("/tmp/go-build111", "/var/tmp/go-build111")),
+            dict(original, GOGCCFLAGS=flags.replace("=/tmp/go-build ", "=/custom/build ")),
+            dict(original, GOGCCFLAGS=flags.replace("-fPIC", "-fPIE")),
+            dict(original, GOGCCFLAGS=flags.replace("go-build111", "go-build-custom")),
+            dict(original, CGO_CFLAGS="-O3"),
+        ):
+            self.assertNotEqual(normalized, policy.normalize_go_environment(changed))
+
+    def test_snapshot_diagnostics_do_not_expose_exception_details(self):
+        for failure, expected in (
+            (policy.EvidenceUnavailable("ignored source inputs"), "ignored source inputs"),
+            (ValueError("private sentinel"), "input inspection failed (ValueError)"),
+            (subprocess.TimeoutExpired(["private sentinel"], 30), "input inspection failed (TimeoutExpired)"),
+        ):
+            with self.subTest(expected=expected), patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}), \
+                 patch.object(policy, "capture", side_effect=failure), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertIsNone(policy.snapshot("before race tests"))
+                self.assertIn(expected, output.getvalue())
+                self.assertNotIn("private sentinel", output.getvalue())
+
     def test_verification_fails_closed_and_uses_private_receipt(self):
         with patch.object(policy, "receipt_path", return_value=self.path), \
              patch.object(policy, "snapshot", return_value=self.promoted), \
@@ -84,7 +114,8 @@ class LocalRaceTests(unittest.TestCase):
         policy.git("commit", "-qm", "fixture")
         actual_command = policy.command
         go_state = {"GOFLAGS": "", "GOWORK": "", "GOMOD": str(self.directory / "go.mod"),
-                    "CC": "cc", "GOVERSION": "go-fixture"}
+                    "CC": "cc", "GOVERSION": "go-fixture",
+                    "GOGCCFLAGS": "-fPIC -ffile-prefix-map=/tmp/go-build123=/tmp/go-build"}
         modules = {"Path": "example.test/fixture", "Main": True}
 
         def command(*args):
@@ -99,6 +130,11 @@ class LocalRaceTests(unittest.TestCase):
         with patch.object(policy, "command", side_effect=command), \
              patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}):
             original = policy.capture()
+            go_state["GOGCCFLAGS"] = go_state["GOGCCFLAGS"].replace("go-build123", "go-build456")
+            self.assertEqual(original, policy.capture())
+            go_state["GOGCCFLAGS"] += " -g"
+            self.assertNotEqual(original["fingerprint"], policy.capture()["fingerprint"])
+            go_state["GOGCCFLAGS"] = go_state["GOGCCFLAGS"].removesuffix(" -g")
             policy.git("commit", "--allow-empty", "-qm", "identical tree")
             promoted = policy.capture()
             self.assertNotEqual(original["revision"], promoted["revision"])

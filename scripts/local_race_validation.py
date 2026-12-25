@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import stat
 import subprocess
 import sys
@@ -19,6 +20,22 @@ WORKFLOW_ENV = {
     "BASE_REF", "BRANCH", "NEW_BRANCH", "PR", "PR_BASE", "TITLE", "BODY_FILE",
     "RELEASE_NOTES_FILE", "RELEASE_NOTES_TAG",
 }
+
+
+class EvidenceUnavailable(ValueError):
+    """A controlled, non-sensitive reason for refusing local evidence."""
+
+
+def normalize_go_environment(state):
+    normalized = dict(state)
+    if "GOGCCFLAGS" in normalized:
+        # Go generates a new build directory for every invocation of go env.
+        # Preserve the parent directory, mapping destination and all other flags.
+        normalized["GOGCCFLAGS"] = re.sub(
+            r"(?<!\S)(-ffile-prefix-map=/[^\s=]*/go-build)[0-9]+(?==/tmp/go-build(?:\s|$))",
+            r"\g<1><temporary>", normalized["GOGCCFLAGS"],
+        )
+    return normalized
 
 
 def command(*args):
@@ -40,23 +57,23 @@ def receipt_path():
 
 def capture():
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        raise ValueError("local evidence is not recorded in GitHub Actions")
+        raise EvidenceUnavailable("local evidence is not recorded in GitHub Actions")
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     if root != Path.cwd().resolve() or git("status", "--porcelain", "--untracked-files=all"):
-        raise ValueError("working tree is not clean")
+        raise EvidenceUnavailable("working tree is not clean")
     # Reject hidden index modifications, submodules, symlinks and ignored Go sources.
     if any(not line.startswith("H ") for line in git("ls-files", "-v").splitlines()):
-        raise ValueError("nonstandard index flags")
+        raise EvidenceUnavailable("nonstandard index flags")
     if any(line.startswith(("120000 ", "160000 ")) for line in git("ls-files", "--stage").splitlines()):
-        raise ValueError("indirect source content")
+        raise EvidenceUnavailable("indirect source content")
     if git("ls-files", "--others", "--ignored", "--exclude-standard", "--",
            "*.go", "go.mod", "go.sum", "go.work", "internal/glance", "pkg", "third_party"):
-        raise ValueError("ignored source inputs")
+        raise EvidenceUnavailable("ignored source inputs")
     state = json.loads(command("go", "env", "-json"))
     if state["GOFLAGS"] or state["GOWORK"] not in ("", "off"):
-        raise ValueError("nonstandard Go test selection or workspace")
+        raise EvidenceUnavailable("nonstandard Go test selection or workspace")
     if Path(state["GOMOD"]).resolve() != root / "go.mod":
-        raise ValueError("unexpected Go module")
+        raise EvidenceUnavailable("unexpected Go module")
     # Every local replacement must be contained in the clean tracked source tree.
     modules = command("go", "list", "-m", "-json", "all")
     decoder = json.JSONDecoder()
@@ -67,29 +84,35 @@ def capture():
         if replacement and not replacement.get("Version"):
             directory = Path(replacement["Dir"]).resolve()
             if not directory.is_relative_to(root):
-                raise ValueError("external module replacement")
+                raise EvidenceUnavailable("external module replacement")
             if not git("ls-files", "--", str(directory.relative_to(root))):
-                raise ValueError("untracked module replacement")
+                raise EvidenceUnavailable("untracked module replacement")
     command("go", "mod", "verify")
     identity = {
         "tree": git("rev-parse", "HEAD^{tree}"),
         "root": str(root),
         "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
         "platform": list(platform.uname()),
-        "go": state,
+        "go": normalize_go_environment(state),
         "compiler": command(state["CC"], "--version"),
         "environment": {k: v for k, v in os.environ.items() if k not in WORKFLOW_ENV},
     }
     if git("status", "--porcelain", "--untracked-files=all"):
-        raise ValueError("the Go input inspection changed the working tree")
+        raise EvidenceUnavailable("the Go input inspection changed the working tree")
     return {"revision": git("rev-parse", "HEAD"), "fingerprint": digest(identity)}
 
 
-def snapshot():
+def snapshot(stage=None):
     try:
         return capture()
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
-        return None
+    except EvidenceUnavailable as exc:
+        reason = str(exc)
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
+        # Never print raw commands, environments, file contents or exception details.
+        reason = f"input inspection failed ({type(exc).__name__})"
+    if stage and os.environ.get("GITHUB_ACTIONS") != "true":
+        print(f"Local race-test evidence unavailable {stage}: {reason}.")
+    return None
 
 
 def write_receipt(path, state):
@@ -117,15 +140,18 @@ def run():
         except OSError:
             print("Cannot invalidate old race-test evidence; refusing a stale receipt.", file=sys.stderr)
             return 1
-        before = snapshot()
+        before = snapshot("before race tests")
     result = subprocess.run(["go", "test", "-race", "./..."]).returncode
-    if result == 0 and before is not None and before == snapshot():
+    after = snapshot("after race tests") if result == 0 and before is not None else None
+    if result == 0 and before is not None and before == after:
         try:
             write_receipt(path, before)
             print("Recorded local race-test evidence for clean source tree.")
         except OSError:
             print("Local race-test evidence could not be saved; release will validate normally.")
     elif result == 0 and os.environ.get("GITHUB_ACTIONS") != "true":
+        if before is not None and after is not None:
+            print("Local race-test source or environment fingerprint changed during testing.")
         print("Local race-test evidence not recorded; release will validate normally.")
     return result if result >= 0 else 128 - result
 
@@ -151,7 +177,7 @@ def verify():
                 or metadata.st_mode & 0o077 or metadata.st_size > 4096):
             raise ValueError("unsafe local evidence")
         receipt = json.loads(path.read_text())
-        candidate = snapshot()
+        candidate = snapshot("during release verification")
         if reusable(receipt, candidate, time.time()):
             print(f"Reusing local Go race-test evidence from {receipt['revision'][:12]}.")
             return 0
