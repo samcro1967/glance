@@ -756,12 +756,14 @@ func fetchPiholeStats(
 		}
 	}()
 
+	type historyEntry struct {
+		Timestamp int64 `json:"timestamp"`
+		Total     int   `json:"total"`
+		Blocked   int   `json:"blocked"`
+	}
+
 	type seriesResponseJson struct {
-		History []struct {
-			Timestamp int64 `json:"timestamp"`
-			Total     int   `json:"total"`
-			Blocked   int   `json:"blocked"`
-		} `json:"history"`
+		History []historyEntry `json:"history"`
 	}
 
 	var seriesResponse seriesResponseJson
@@ -847,23 +849,26 @@ func fetchPiholeStats(
 	}
 
 	if includeGraph && seriesErr == nil {
-		if len(seriesResponse.History) != 145 {
+		if seriesResponse.History == nil {
 			partialFailures++
 
 			if firstPartialFailure == nil {
-				firstPartialFailure = fmt.Errorf(
-					"graph data has unexpected length %d, expected 145",
-					len(seriesResponse.History),
-				)
+				firstPartialFailure = errors.New("graph data missing history array")
 			}
 		} else {
-			// Pi-hole v5 returned 144 data points while v6 returns 145.
-			// The widget displays the latest 24 hours at 10-minute intervals, so discard
-			// the oldest sample when v6 supplies the additional data point.
-			history := seriesResponse.History[1:]
-
 			const interval = 10
 			const dataPointsPerBar = dnsStatsHoursPerBar * (60 / interval)
+			const historyPoints = dnsStatsBars * dataPointsPerBar
+
+			// Preserve the latest 24 hours of ten-minute samples.
+			// Short histories are left-padded so recent activity remains
+			// aligned to the right. Longer histories discard oldest samples.
+			history := seriesResponse.History
+			if len(history) > historyPoints {
+				history = history[len(history)-historyPoints:]
+			} else if len(history) < historyPoints {
+				history = append(make([]historyEntry, historyPoints-len(history)), history...)
+			}
 
 			maxQueriesInSeries := 0
 

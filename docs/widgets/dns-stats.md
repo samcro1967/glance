@@ -79,6 +79,8 @@ Whether to hide the graph showing the number of queries over time.
 
 The graph displays the last 24 hours. AdGuard Home can return daily statistics when retention exceeds seven days. When daily data is returned, Glance automatically suppresses the hourly graph and displays an explanation while preserving summary metrics and top blocked domains. The graph returns automatically when hourly data becomes available again. The configured `hide-graph` setting is not changed.
 
+Pi-hole v6 may return fewer than 24 hours of history after a new installation or restart. Glance displays the available history, padding earlier missing intervals with zeros and retaining the latest 144 ten-minute samples. Valid empty history does not generate a partial-content warning. Failed or malformed history responses still retain the existing error handling.
+
 ### `hide-top-domains`
 Whether to hide the list of top blocked domains.
 

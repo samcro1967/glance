@@ -1223,3 +1223,134 @@ func TestFetchPiholeSessionIDPasswordJSONEncoding(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchPiholeStatsHistoryLength(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		points int
+		want   [dnsStatsBars]int
+	}{
+		{"empty", 0, [dnsStatsBars]int{}},
+		{"single", 1, [dnsStatsBars]int{0, 0, 0, 0, 0, 0, 0, 10}},
+		{"short", 24, [dnsStatsBars]int{0, 0, 0, 0, 0, 0, 60, 180}},
+		{"complete", 144, [dnsStatsBars]int{180, 180, 180, 180, 180, 180, 180, 180}},
+		{"normal-v6", 145, [dnsStatsBars]int{180, 180, 180, 180, 180, 180, 180, 180}},
+		{"oversized", 150, [dnsStatsBars]int{180, 180, 180, 180, 180, 180, 180, 180}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+
+				switch r.URL.Path {
+				case "/api/stats/summary":
+					_, _ = io.WriteString(w, `{"queries":{"total":100,"blocked":20,"percent_blocked":20},"gravity":{"domains_being_blocked":1000}}`)
+
+				case "/api/history":
+					type entry struct {
+						Timestamp int64 `json:"timestamp"`
+						Total     int   `json:"total"`
+						Blocked   int   `json:"blocked"`
+					}
+
+					history := make([]entry, tc.points)
+					for i := range history {
+						history[i] = entry{
+							Timestamp: 1700000000 + int64(i)*600,
+							Total:     10,
+							Blocked:   2,
+						}
+
+						// Old samples must not influence the displayed graph.
+						if i < tc.points-144 {
+							history[i].Total = 1000000
+							history[i].Blocked = 1000000
+						}
+					}
+
+					if err := json.NewEncoder(w).Encode(map[string]any{"history": history}); err != nil {
+						t.Errorf("encoding history: %v", err)
+					}
+
+				default:
+					t.Errorf("unexpected request path: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			stats, _, err := fetchPiholeStats(
+				context.Background(), server.URL, false, 0,
+				"", "", true, false,
+			)
+			if err != nil {
+				t.Fatalf("fetchPiholeStats: %v", err)
+			}
+
+			if stats.TotalQueries != 100 || stats.BlockedQueries != 20 {
+				t.Fatal("summary metrics changed")
+			}
+
+			maximum := 0
+			for _, queries := range tc.want {
+				maximum = max(maximum, queries)
+			}
+
+			for i, queries := range tc.want {
+				want := dnsStatsSeries{
+					Queries: queries,
+					Blocked: queries / 5,
+				}
+				if queries > 0 {
+					want.PercentBlocked = 20
+				}
+				if maximum > 0 {
+					want.PercentTotal = queries * 100 / maximum
+				}
+
+				if got := stats.Series[i]; got != want {
+					t.Errorf("bar %d = %+v, want %+v", i, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestFetchPiholeStatsHistoryFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"missing", http.StatusOK, `{}`},
+		{"null", http.StatusOK, `{"history":null}`},
+		{"invalid-json", http.StatusOK, `{`},
+		{"http-failure", http.StatusServiceUnavailable, `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/stats/summary":
+					_, _ = io.WriteString(w, `{"queries":{"total":100},"gravity":{"domains_being_blocked":1000}}`)
+				case "/api/history":
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			stats, _, err := fetchPiholeStats(
+				context.Background(), server.URL, false, 0,
+				"", "", true, false,
+			)
+			if !errors.Is(err, errPartialContent) {
+				t.Fatalf("expected partial-content error, got %v", err)
+			}
+			if stats == nil || stats.TotalQueries != 100 {
+				t.Fatal("valid summary metrics were lost")
+			}
+		})
+	}
+}
