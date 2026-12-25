@@ -300,6 +300,7 @@ help:
 	@echo "  check-pr-common is CI-internal; local check/validate always run the race suite."
 	@echo "  make lint                     Run correctness-oriented Go static analysis"
 	@echo "  make validate                 Full release gate including four-language local CodeQL"
+	@echo "  Formal release validation may reuse recent exact-tree local race evidence; all other checks still run."
 	@echo "  make codeql-install           Install the pinned official CodeQL bundle"
 	@echo "  make codeql-status            Show the bundle, query packs, prerequisites and analysis settings"
 	@echo "  make codeql [LANGUAGE=go]     Analyze all languages or one of go, javascript-typescript, python, actions"
@@ -395,7 +396,7 @@ config-editor-coverage:
 	@GLANCE_EDITOR_COVERAGE_PATH="$(abspath $(or $(COVERAGE_FILE),config-editor-coverage.json))" $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditorCoverageInventory$$'
 
 test-race:
-	go test -race ./...
+	python3 scripts/local_race_validation.py run
 
 benchmark:
 	go test ./... -run=^\$$ -bench=. -benchmem
@@ -475,12 +476,25 @@ lint:
 		echo "Unsupported GOLANGCI_LINT_MODE: $(GOLANGCI_LINT_MODE)"; exit 2; \
 	fi
 
-validate: check frontend-check visual-check vuln
+.PHONY: validate-common validate-release
+validate: check validate-common
+
+validate-common: check-pr-common frontend-check visual-check vuln
 	@python3 scripts/local_codeql.py analyze --full
 	@$(MAKE) --no-print-directory config-editor-check
 	@$(MAKE) --no-print-directory config-editor-ux-check
 	@$(MAKE) --no-print-directory release-announcement-check
 	@$(MAKE) --no-print-directory project-announcement-check
+
+# Only the guarded release-check target uses this decision; ordinary validation
+# always performs race testing and can record fresh local evidence.
+validate-release:
+	@set -euo pipefail; \
+	if timeout 90s python3 scripts/local_race_validation.py verify; then \
+		$(MAKE) validate-common; \
+	else \
+		$(MAKE) validate; \
+	fi
 
 .PHONY: release-engineering-check release-announcement-check project-announcement-check
 .PHONY: announcement-new announcement-publish announcement-list announcement-withdraw project-announcement-tooling-check
@@ -512,6 +526,7 @@ release-engineering-check:
 	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
 	@python3 -m unittest discover -s scripts -p test_dev_image_policy.py -v
 	@python3 -m unittest discover -s scripts -p test_pr_race_reuse.py -v
+	@python3 -m unittest discover -s scripts -p test_local_race_validation.py -v
 
 release-announcement-check:
 	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
@@ -1683,7 +1698,7 @@ release-check:
 	echo "Next fork release: $$next_release"; \
 	echo; \
 	echo "Running standard validation..."; \
-	stage_time "local-release-validation" $(MAKE) validate BASE_REF=origin/$(STABLE_BRANCH); \
+	stage_time "local-release-validation" $(MAKE) validate-release BASE_REF=origin/$(STABLE_BRANCH); \
 	echo; \
 	echo "Validating GoReleaser configuration..."; \
 	stage_time "goreleaser-config-check" $(MAKE) goreleaser-check; \
