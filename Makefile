@@ -6,7 +6,7 @@ export GH_PAGER := cat
 export GIT_EDITOR := true
 export GIT_MERGE_AUTOEDIT := no
 
-.PHONY: parked export export-dirty help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-notes-preview release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
+.PHONY: parked export export-dirty help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-notes-preview release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
 
 export RELEASE_NOTES_TAG ?=
 export RELEASE_NOTES_FILE ?=
@@ -71,11 +71,6 @@ EXPORT_FILE ?=
 DEV_BRANCH ?= dev
 STABLE_BRANCH ?= main
 PR_BASE ?= $(DEV_BRANCH)
-
-# Internal lifecycle control. Normal workflows verify development images.
-# ship-nonruntime suppresses only the wait/verification step after its scope guard
-# proves the feature contains approved non-runtime changes.
-SKIP_IMAGE_WATCH ?= 0
 
 FORK_RELEASE_ID ?= samcro1967
 FORK_RELEASE_WIDTH ?= 3
@@ -143,11 +138,11 @@ help:
 	@echo
 	@echo "RECOVERY / RESUME STAGES -- USE WHEN A HIGH-LEVEL WORKFLOW STOPS:"
 	@echo "  Run make workflow-status first, then resume at the failed/incomplete stage."
-	@echo "  make pr-finish [PR=55]        feature -> dev: auto-resolve PR, CI, merge, cleanup, dev image"
+	@echo "  make pr-finish [PR=55]        feature -> dev: auto-resolve PR, CI, merge, cleanup, conditional dev image"
 	@echo "  make promote-finish [PR=56]   dev -> main: auto-resolve PR, CI, merge, update/verify main"
 	@echo "  make release-finish           main: create or recover, then verify formal release; no deploy"
 	@echo "  make deploy-finish            released main: deploy -> sync main back to dev -> verify"
-	@echo "  make sync-finish [PR=57]      main -> dev: auto-resolve PR, CI, merge, update dev, dev image"
+	@echo "  make sync-finish [PR=57]      main -> dev: auto-resolve PR, CI, merge, update dev, conditional dev image"
 	@echo "  make workflow-status          Inspect state before choosing a recovery stage"
 	@echo
 	@echo "LIFECYCLE:"
@@ -161,7 +156,8 @@ help:
 	@echo "  ship-nonruntime refuses changes that can affect the runtime artifact."
 	@echo "  PR finish targets verify feature/dev/main direction before merging."
 	@echo "  PR CI watches match the exact PR head SHA, not merely the branch name."
-	@echo "  Dev image watches match the exact current dev SHA."
+	@echo "  Dev image verification is skipped only for a proven workflow-excluded merge diff."
+	@echo "  Required dev image watches match the exact current dev SHA."
 	@echo "  Feature push refuses dev/main and requires a clean worktree."
 	@echo "  Branch creation permits parked local dev commits only when origin/dev is an ancestor."
 	@echo "  Feature post-merge reconciles parked dev history only after verifying it reached origin/dev."
@@ -342,7 +338,7 @@ help:
 	@echo "  make release-check RELEASE_NOTES_FILE=file   Full guarded formal-release validation"
 	@echo "  make release RELEASE_NOTES_FILE=file         Validate, tag, push next formal release"
 	@echo "  make release-finish [RELEASE_NOTES_FILE=file] Create or recover and verify; no deploy"
-	@echo "  make release-engineering-check Test note transport and guarded release workflows"
+	@echo "  make release-engineering-check Test note transport, image-trigger policy and guarded release workflows"
 	@echo "  make release-announcement-check Test announcement behavior in Chromium"
 	@echo "  make project-announcement-check Test Wiki announcement behavior in Chromium"
 	@echo "  make announcement-new TITLE=... Create public Wiki draft"
@@ -489,6 +485,7 @@ pr-security-check:
 
 release-engineering-check:
 	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
+	@python3 -m unittest discover -s scripts -p test_dev_image_policy.py -v
 
 release-announcement-check:
 	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
@@ -1204,12 +1201,7 @@ pr-finish:
 	$(MAKE) pr-watch PR="$$pr"; \
 	$(MAKE) pr-merge PR="$$pr"; \
 	$(MAKE) post-merge PR="$$pr"; \
-	if [ "$(SKIP_IMAGE_WATCH)" = "1" ]; then \
-		echo "Skipping development image verification for guarded non-runtime workflow."; \
-	else \
-		$(MAKE) image-watch; \
-		$(MAKE) image-vuln IMAGE="$(DEPLOY_DEV_IMAGE)"; \
-	fi; \
+	$(MAKE) image-post-merge PR="$$pr" IMAGE_SCAN=1; \
 	$(MAKE) status
 
 promote-finish:
@@ -1261,7 +1253,6 @@ sync-finish:
 		echo "Origin: $$origin_revision"; \
 		exit 1; \
 	fi; \
-	pre_merge_tree="$$(git rev-parse $(DEV_BRANCH)^{tree})"; \
 	pr="$(PR)"; \
 	if [ -z "$$pr" ]; then \
 		pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)")"; \
@@ -1277,16 +1268,25 @@ sync-finish:
 	$(MAKE) pr-watch PR="$$pr"; \
 	$(MAKE) pr-merge PR="$$pr"; \
 	$(MAKE) post-merge PR="$$pr"; \
-	post_merge_tree="$$(git rev-parse $(DEV_BRANCH)^{tree})"; \
-	if [ "$(SKIP_IMAGE_WATCH)" = "1" ]; then \
-		echo "Skipping development image verification for guarded non-runtime workflow."; \
-	elif [ "$$pre_merge_tree" = "$$post_merge_tree" ]; then \
-		echo "Synchronization changed history only; development tree is unchanged."; \
-		echo "Skipping development image verification because no new image is required."; \
-	else \
-		$(MAKE) image-watch; \
-	fi; \
+	$(MAKE) image-post-merge PR="$$pr"; \
 	$(MAKE) status
+
+# Shared post-merge image decision for feature and synchronization PRs.
+image-post-merge:
+	@set -euo pipefail; \
+	if [ -z "$(PR)" ] || [ "$$(git branch --show-current)" != "$(DEV_BRANCH)" ]; then \
+		echo "Image policy requires a merged PR and the $(DEV_BRANCH) checkout."; \
+		exit 1; \
+	fi; \
+	revision="$$(gh pr view "$(PR)" --repo "$(REPO)" --json mergeCommit --jq '.mergeCommit.oid')"; \
+	decision="$$(python3 scripts/dev_image_policy.py "$$revision" "$(DEV_BRANCH)" "$(IMAGE_WORKFLOW)")"; \
+	case "$$decision" in \
+		skip) echo "Skipping development image verification: merged changes are excluded by the image workflow." ;; \
+		watch) \
+			$(MAKE) image-watch; \
+			if [ "$(IMAGE_SCAN)" = "1" ]; then $(MAKE) image-vuln IMAGE="$(DEPLOY_DEV_IMAGE)"; fi ;; \
+		*) echo "Unexpected image policy decision: $$decision"; exit 1 ;; \
+	esac
 
 image-runs:
 	@gh run list \
@@ -1897,7 +1897,7 @@ ship-nonruntime:
 	else \
 		echo "Reusing existing feature PR #$$feature_pr."; \
 	fi; \
-	$(MAKE) pr-finish PR="$$feature_pr" SKIP_IMAGE_WATCH=1; \
+	$(MAKE) pr-finish PR="$$feature_pr"; \
 	echo; \
 	echo "=== $(DEV_BRANCH) -> $(STABLE_BRANCH) ==="; \
 	printf '%s\n\n%s\n' '## Summary' 'Promote validated non-runtime changes to the stable branch.' > "$$promotion_body"; \
@@ -1921,7 +1921,7 @@ ship-nonruntime:
 	else \
 		echo "Reusing existing synchronization PR #$$sync_pr."; \
 	fi; \
-	$(MAKE) sync-finish PR="$$sync_pr" SKIP_IMAGE_WATCH=1; \
+	$(MAKE) sync-finish PR="$$sync_pr"; \
 	echo; \
 	echo "=== FINAL NON-RUNTIME WORKFLOW VERIFICATION ==="; \
 	git fetch origin --prune; \
