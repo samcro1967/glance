@@ -295,7 +295,7 @@ help:
 	@echo "  make config-editor-ux-check   Qualify nested layout, draft history and contextual editing"
 	@echo "  make config-editor-coverage   Generate the configuration editor property inventory as JSON"
 	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
-	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
+	@echo "  make frontend-coverage        Run frontend regression with JavaScript execution coverage"
 	@echo "  make check                    Tests + race + build + format + whitespace + docs + lint + frontend audit"
 	@echo "  check-pr-common is CI-internal; local check/validate always run the race suite."
 	@echo "  make lint                     Run correctness-oriented Go static analysis"
@@ -306,7 +306,7 @@ help:
 	@echo "  make codeql [LANGUAGE=go]     Analyze all languages or one of go, javascript-typescript, python, actions"
 	@echo "  make codeql-check             Run local CodeQL tooling tests without the scanner"
 	@echo "  make codeql-clean             Remove this worktree's local analysis artifacts"
-	@echo "  make validate-all             Full validation plus coverage, benchmarks, Lighthouse, and observability checks"
+	@echo "  make validate-all             Full validation with frontend coverage in the same browser pass, plus Go coverage, benchmarks, Lighthouse, and observability checks"
 	@echo "  make goreleaser-check         Validate formal-release configuration"
 	@echo
 	@echo "REPOSITORY:"
@@ -527,6 +527,7 @@ release-engineering-check:
 	@python3 -m unittest discover -s scripts -p test_dev_image_policy.py -v
 	@python3 -m unittest discover -s scripts -p test_pr_race_reuse.py -v
 	@python3 -m unittest discover -s scripts -p test_local_race_validation.py -v
+	@python3 -m unittest discover -s scripts -p test_frontend_validation.py -v
 
 release-announcement-check:
 	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
@@ -534,7 +535,10 @@ release-announcement-check:
 project-announcement-check:
 	@GLANCE_PROJECT_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestProjectAnnouncementBrowser$$'
 
-validate-all: validate coverage frontend-coverage benchmark lighthouse performance-check
+# Make-only switch; do not change Go race-test environment identity.
+unexport FRONTEND_COVERAGE
+validate-all: override FRONTEND_COVERAGE := 1
+validate-all: validate coverage benchmark lighthouse performance-check
 
 performance-check:
 	python3 scripts/check_performance_observability.py
@@ -3330,7 +3334,7 @@ frontend-unit:
 
 frontend-check:
 	@echo "=== FRONTEND REGRESSION CHECK ==="
-	@bash testdata/visual/run.sh frontend
+	@bash testdata/visual/run.sh $(if $(filter 1,$(FRONTEND_COVERAGE)),frontend-coverage,frontend)
 	@$(MAKE) login-return-check
 	@$(MAKE) todo-navigation-check
 
