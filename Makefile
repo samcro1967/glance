@@ -94,14 +94,18 @@ DEPLOY_RETRY_DELAY ?= 2
 
 
 # Timing emits fixed labels and status only; never prints command arguments.
-define shipping_timing
+define stage_timing
 stage_time() { \
 	local label="$$1" started="$$SECONDS" rc=0; shift; \
-	printf '[ship-timing] start stage=%s\n' "$$label" >&2; \
+	printf '[$(1)] start stage=%s\n' "$$label" >&2; \
 	"$$@" || rc=$$?; \
-	printf '[ship-timing] end stage=%s elapsed=%ss exit=%s\n' "$$label" "$$((SECONDS-started))" "$$rc" >&2; \
+	printf '[$(1)] end stage=%s elapsed=%ss exit=%s\n' "$$label" "$$((SECONDS-started))" "$$rc" >&2; \
 	return "$$rc"; \
-}; \
+}
+endef
+
+define shipping_timing
+$(call stage_timing,ship-timing); \
 ship_finish() { \
 	local rc="$$1" label="$$2" cleanup_rc=0; shift 2; \
 	rm -f -- "$$@" || cleanup_rc=$$?; \
@@ -110,6 +114,12 @@ ship_finish() { \
 	exit "$$rc"; \
 }
 endef
+
+# Timing is Make-only; never export timing helpers into the test environment.
+define validation_stage
+$(if $(filter 1,$(VALIDATION_TIMING)),$(call stage_timing,validate-timing); stage_time "$(1)",)
+endef
+unexport VALIDATION_TIMING stage_timing shipping_timing validation_stage go_coverage
 
 define deploy_http_ready
 echo "=== HTTP CHECK ==="; \
@@ -307,7 +317,7 @@ help:
 	@echo "  make codeql [LANGUAGE=go]     Analyze all languages or one of go, javascript-typescript, python, actions"
 	@echo "  make codeql-check             Run local CodeQL tooling tests without the scanner"
 	@echo "  make codeql-clean             Remove this worktree's local analysis artifacts"
-	@echo "  make validate-all             Full validation with Go and frontend coverage in their existing test passes, plus benchmarks, Lighthouse, and observability checks"
+	@echo "  make validate-all             Full validation with per-stage timings, Go/frontend coverage, benchmarks, Lighthouse, and observability checks"
 	@echo "  make goreleaser-check         Validate formal-release configuration"
 	@echo
 	@echo "REPOSITORY:"
@@ -392,8 +402,8 @@ if [ -e "$$profile" ] || [ -L "$$profile" ]; then \
 fi; \
 set -o noclobber; : > "$$profile"; set +o noclobber; \
 trap 'rm -f -- "$$profile"' EXIT; \
-go test ./... -coverprofile="$$profile"; \
-go tool cover -func="$$profile"
+$(call validation_stage,go-test-coverage) go test ./... -coverprofile="$$profile"; \
+$(call validation_stage,go-coverage-report) go tool cover -func="$$profile"
 endef
 
 test:
@@ -401,7 +411,7 @@ test:
 
 .PHONY: test-yaml-parser
 test-yaml-parser:
-	go test -count=1 gopkg.in/yaml.v3
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,yaml-parser) go test -count=1 gopkg.in/yaml.v3
 
 # The inventory test also runs through test and test-race for every validation.
 .PHONY: config-editor-coverage
@@ -409,14 +419,14 @@ config-editor-coverage:
 	@GLANCE_EDITOR_COVERAGE_PATH="$(abspath $(or $(COVERAGE_FILE),config-editor-coverage.json))" $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditorCoverageInventory$$'
 
 test-race:
-	python3 scripts/local_race_validation.py run
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,go-race) python3 scripts/local_race_validation.py run
 
 .PHONY: race-evidence-status
 race-evidence-status:
 	python3 scripts/local_race_validation.py verify
 
 benchmark:
-	go test ./... -run=^\$$ -bench=. -benchmem
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,go-benchmarks) go test ./... -run=^\$$ -bench=. -benchmem
 
 test-count:
 	go test ./... -count=$(COUNT)
@@ -448,7 +458,7 @@ fuzz-all:
 	$(MAKE) fuzz FUZZ=FuzzFindYAMLCommentStart FUZZTIME='$(FUZZTIME)'
 
 build:
-	go build ./...
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,go-build) go build ./...
 
 fmt-check:
 	@files="$$(git diff --name-only --diff-filter=ACMR $(BASE_REF)...HEAD -- '*.go'; \
@@ -471,10 +481,10 @@ staged-check:
 	git diff --cached --check
 
 docs-check: .glance-test-prod-config-tool
-	python3 scripts/check_docs.py
-	python3 -m unittest discover -s scripts -p test_check_docs.py -v
-	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
-	@$(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigReference'
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,documentation) python3 scripts/check_docs.py
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,documentation-tool-tests) python3 -m unittest discover -s scripts -p test_check_docs.py -v
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,production-config-tool-tests) python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
+	@$(call validation_stage,configuration-reference) $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigReference'
 
 # Only the PR workflow may select the common checks after verifying race evidence.
 .PHONY: check-pr-common
@@ -486,9 +496,9 @@ lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
 		command -v golangci-lint >/dev/null 2>&1 || { echo "golangci-lint executable not found"; exit 1; }; \
 		golangci-lint version | grep -Eq "version $$(printf %s $(GOLANGCI_LINT_VERSION) | sed s/^v//)([[:space:]]|$$)" || { echo "golangci-lint version does not match $(GOLANGCI_LINT_VERSION)"; exit 1; }; \
-		golangci-lint run ./...; \
+		$(call validation_stage,go-lint) golangci-lint run ./...; \
 	elif [ "$(GOLANGCI_LINT_MODE)" = "docker" ]; then \
-		docker run --rm -v "$(CURDIR):/app" -w /app golangci/golangci-lint:$(GOLANGCI_LINT_VERSION) golangci-lint run ./...; \
+		$(call validation_stage,go-lint) docker run --rm -v "$(CURDIR):/app" -w /app golangci/golangci-lint:$(GOLANGCI_LINT_VERSION) golangci-lint run ./...; \
 	else \
 		echo "Unsupported GOLANGCI_LINT_MODE: $(GOLANGCI_LINT_MODE)"; exit 2; \
 	fi
@@ -497,11 +507,11 @@ lint:
 validate: check validate-common
 
 validate-common: check-pr-common frontend-check visual-check vuln
-	@python3 scripts/local_codeql.py analyze --full
-	@$(MAKE) --no-print-directory config-editor-check
-	@$(MAKE) --no-print-directory config-editor-ux-check
-	@$(MAKE) --no-print-directory release-announcement-check
-	@$(MAKE) --no-print-directory project-announcement-check
+	@$(call validation_stage,codeql-full) python3 scripts/local_codeql.py analyze --full
+	@$(call validation_stage,config-editor-browser) $(MAKE) --no-print-directory config-editor-check
+	@$(call validation_stage,config-editor-ux) $(MAKE) --no-print-directory config-editor-ux-check
+	@$(call validation_stage,release-announcement-browser) $(MAKE) --no-print-directory release-announcement-check
+	@$(call validation_stage,project-announcement-browser) $(MAKE) --no-print-directory project-announcement-check
 
 # Only the guarded release-check target uses this decision; ordinary validation
 # always performs race testing and can record fresh local evidence.
@@ -522,7 +532,7 @@ announcement-new announcement-publish announcement-list announcement-withdraw:
 	@python3 scripts/project_announcements.py $(@:announcement-%=%)
 
 project-announcement-tooling-check:
-	@python3 -m unittest discover -s scripts -p test_project_announcements.py -v
+	@$(call validation_stage,project-announcement-tooling) python3 -m unittest discover -s scripts -p test_project_announcements.py -v
 
 .PHONY: codeql-install codeql-status codeql codeql-check codeql-clean
 codeql-install codeql-status codeql-clean:
@@ -533,19 +543,19 @@ codeql:
 	@python3 scripts/local_codeql.py analyze
 
 codeql-check:
-	@python3 -m unittest discover -s scripts -p test_local_codeql.py -v
+	@$(call validation_stage,codeql-tooling-tests) python3 -m unittest discover -s scripts -p test_local_codeql.py -v
 
 .PHONY: pr-security-check
 pr-security-check:
-	@python3 -m unittest discover -s scripts -p test_pr_security.py -v
+	@$(call validation_stage,pr-security-tests) python3 -m unittest discover -s scripts -p test_pr_security.py -v
 
 release-engineering-check:
-	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
-	@python3 -m unittest discover -s scripts -p test_dev_image_policy.py -v
-	@python3 -m unittest discover -s scripts -p test_pr_race_reuse.py -v
-	@python3 -m unittest discover -s scripts -p test_local_race_validation.py -v
-	@python3 -m unittest discover -s scripts -p test_frontend_validation.py -v
-	@python3 -m unittest discover -s scripts -p test_go_validation.py -v
+	@$(call validation_stage,release-workflow-tests) python3 -m unittest discover -s scripts -p test_release_notes.py -v
+	@$(call validation_stage,dev-image-policy-tests) python3 -m unittest discover -s scripts -p test_dev_image_policy.py -v
+	@$(call validation_stage,pr-race-reuse-tests) python3 -m unittest discover -s scripts -p test_pr_race_reuse.py -v
+	@$(call validation_stage,local-race-evidence-tests) python3 -m unittest discover -s scripts -p test_local_race_validation.py -v
+	@$(call validation_stage,frontend-validation-tests) python3 -m unittest discover -s scripts -p test_frontend_validation.py -v
+	@$(call validation_stage,go-validation-tests) python3 -m unittest discover -s scripts -p test_go_validation.py -v
 
 release-announcement-check:
 	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
@@ -557,10 +567,11 @@ project-announcement-check:
 unexport FRONTEND_COVERAGE GO_COVERAGE
 validate-all: override FRONTEND_COVERAGE := 1
 validate-all: override GO_COVERAGE := 1
+validate-all: override VALIDATION_TIMING := 1
 validate-all: validate benchmark lighthouse performance-check
 
 performance-check:
-	python3 scripts/check_performance_observability.py
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,performance-observability) python3 scripts/check_performance_observability.py
 
 performance: performance-check benchmark lighthouse performance-runtime
 	@echo
@@ -590,20 +601,20 @@ lighthouse:
 	if [ -z "$$url" ]; then \
 		$(MAKE) --no-print-directory test-instance-stop >/dev/null; \
 		managed=1; \
-		$(MAKE) --no-print-directory test-instance-start; \
+		$(call validation_stage,lighthouse-runtime-start) $(MAKE) --no-print-directory test-instance-start; \
 		url="$(TEST_URL)"; \
 	fi; \
 	echo "=== LIGHTHOUSE TARGET ==="; \
 	echo "$$url"; \
-	CHROME_PATH="$${GLANCE_VISUAL_CHROME:-/usr/bin/google-chrome}" npx --yes lighthouse@$(LIGHTHOUSE_VERSION) "$$url" --chrome-flags="--headless --no-sandbox" --output=json --output-path="$$report" --quiet; \
-	node scripts/report_lighthouse.js "$$report"; \
+	$(call validation_stage,lighthouse-scan) env CHROME_PATH="$${GLANCE_VISUAL_CHROME:-/usr/bin/google-chrome}" npx --yes lighthouse@$(LIGHTHOUSE_VERSION) "$$url" --chrome-flags="--headless --no-sandbox" --output=json --output-path="$$report" --quiet; \
+	$(call validation_stage,lighthouse-report) node scripts/report_lighthouse.js "$$report"; \
 	if [ "$$temporary" -eq 0 ]; then echo "Lighthouse JSON: $$report"; fi
 
 coverage:
 	@$(go_coverage)
 
 vuln:
-	govulncheck ./...
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,go-vulnerability-scan) govulncheck ./...
 
 image-vuln:
 	@image="$(or $(IMAGE),$(DEPLOY_IMAGE))"; grype="$(GRYPE)"; if [ -z "$$image" ]; then echo "IMAGE is required. Example: make image-vuln IMAGE=$(DEPLOY_DEV_IMAGE)"; exit 2; fi; if ! command -v "$$grype" >/dev/null 2>&1; then if [ -x "$(GRYPE_FALLBACK)" ]; then grype="$(GRYPE_FALLBACK)"; else echo "WARNING: CONTAINER VULNERABILITY SCAN UNAVAILABLE"; echo "Image: $$image"; echo "Grype executable was not found. Pipeline will continue without container vulnerability visibility."; exit 0; fi; fi; echo "=== CONTAINER VULNERABILITY SCAN ==="; echo "Image: $$image"; case "$$image" in *@sha256:*) echo "Immutable image digest supplied; skipping tag refresh." ;; */*:*) echo "=== REFRESH PUBLISHED IMAGE ==="; if ! docker pull "$$image"; then echo "WARNING: CONTAINER IMAGE REFRESH FAILED"; echo "Image: $$image"; echo "Refusing to scan a potentially stale local image."; echo "Pipeline will continue without container vulnerability visibility."; exit 0; fi ;; *) echo "Local image reference; skipping registry refresh." ;; esac; "$$grype" version || true; echo; if ! "$$grype" "$$image" --only-fixed; then echo; echo "WARNING: CONTAINER VULNERABILITY SCAN FAILED"; echo "Image: $$image"; echo "Security visibility is unavailable for this artifact. Pipeline will continue."; fi; echo; echo "Container vulnerability findings are informational. Pipeline will continue."
@@ -2650,7 +2661,7 @@ test-instance-restart:
 	@set -euo pipefail; \
 	temporary="$$(mktemp "$@.XXXXXX")"; \
 	trap 'rm -f "$$temporary"' EXIT; \
-	go build -o "$$temporary" ./scripts/testprodconfig; \
+	$(call validation_stage,production-config-tool-build) go build -o "$$temporary" ./scripts/testprodconfig; \
 	mv -f -- "$$temporary" "$@"
 
 test-prod-config-refresh: .glance-test-prod-config-tool
@@ -3341,21 +3352,21 @@ config-editor-docker-check:
 
 frontend-audit:
 	@echo "=== FRONTEND ARCHITECTURE AUDIT ==="
-	@python3 scripts/audit_frontend.py
+	@$(call validation_stage,frontend-audit) python3 scripts/audit_frontend.py
 
 frontend-unit:
-	@node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs testdata/visual/config-editor-gallery.test.cjs
+	@$(call validation_stage,frontend-unit-editor) node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs testdata/visual/config-editor-gallery.test.cjs
 	@echo "=== FRONTEND UNIT TESTS ==="
-	@node --test testdata/visual/search.test.mjs
-	@node --test testdata/visual/release-announcement-state.test.mjs
-	@node --test testdata/visual/project-announcement-state.test.mjs
-	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/content-fetch.test.mjs testdata/visual/progressive-content.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/todo-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
+	@$(call validation_stage,frontend-unit-search) node --test testdata/visual/search.test.mjs
+	@$(call validation_stage,frontend-unit-release-announcement) node --test testdata/visual/release-announcement-state.test.mjs
+	@$(call validation_stage,frontend-unit-project-announcement) node --test testdata/visual/project-announcement-state.test.mjs
+	@$(call validation_stage,frontend-unit-main) node --test testdata/visual/page-readiness.test.mjs testdata/visual/content-fetch.test.mjs testdata/visual/progressive-content.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/todo-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
 
 frontend-check:
 	@echo "=== FRONTEND REGRESSION CHECK ==="
-	@bash testdata/visual/run.sh $(if $(filter 1,$(FRONTEND_COVERAGE)),frontend-coverage,frontend)
-	@$(MAKE) login-return-check
-	@$(MAKE) todo-navigation-check
+	@$(call validation_stage,frontend-regression) bash testdata/visual/run.sh $(if $(filter 1,$(FRONTEND_COVERAGE)),frontend-coverage,frontend)
+	@$(call validation_stage,login-return-browser) $(MAKE) login-return-check
+	@$(call validation_stage,todo-navigation-browser) $(MAKE) todo-navigation-check
 
 .PHONY: todo-navigation-check
 todo-navigation-check:
@@ -3372,7 +3383,7 @@ frontend-coverage:
 
 visual-check:
 	@echo "=== VISUAL QA CONTRACT ==="
-	@python3 testdata/visual/check-gallery.py
+	@$(call validation_stage,visual-contracts) python3 testdata/visual/check-gallery.py
 
 visual-screenshots: visual-check
 	@echo "=== VISUAL QA SCREENSHOTS ==="

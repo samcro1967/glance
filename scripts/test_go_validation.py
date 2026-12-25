@@ -24,6 +24,7 @@ with open(os.environ["GLANCE_TRACE"], "a") as out:
     print("race", file=out)
 assert "GO_COVERAGE" not in os.environ
 assert "FRONTEND_COVERAGE" not in os.environ
+assert not any(key in os.environ for key in ("VALIDATION_TIMING", "stage_timing", "shipping_timing", "validation_stage", "go_coverage"))
 """)
         binary = self.directory / "bin"
         binary.mkdir()
@@ -34,6 +35,7 @@ import sys
 from pathlib import Path
 assert "GO_COVERAGE" not in os.environ
 assert "FRONTEND_COVERAGE" not in os.environ
+assert not any(key in os.environ for key in ("VALIDATION_TIMING", "stage_timing", "shipping_timing", "validation_stage", "go_coverage"))
 args = sys.argv[1:]
 with open(os.environ["GLANCE_TRACE"], "a") as out:
     print(" ".join(args), file=out)
@@ -85,6 +87,15 @@ if args[:2] == ["tool", "cover"]:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.trace.read_text().splitlines(), expected)
                 self.assertFalse((self.directory / "coverage.out").exists())
+                stages = ('yaml-parser', 'go-test-coverage', 'go-coverage-report', 'go-race', 'go-benchmarks')
+                lines = [line for line in result.stderr.splitlines() if line.startswith("[validate-timing]")]
+                if target == "validate-all":
+                    self.assertEqual(len(lines), 2 * len(stages), lines)
+                    for index, stage in enumerate(stages):
+                        self.assertEqual(lines[2 * index], f"[validate-timing] start stage={stage}")
+                        self.assertRegex(lines[2 * index + 1], rf"^\[validate-timing\] end stage={stage} elapsed=\d+s exit=0$")
+                else:
+                    self.assertEqual(lines, [])
 
     def test_coverage_failure_propagates_and_cleans_profile(self):
         for failure in ("test", "report"):
@@ -97,6 +108,13 @@ if args[:2] == ["tool", "cover"]:
                     self.assertEqual("tool cover -func=profile with spaces.out" in lines,
                                      failure == "report")
                     self.assertNotIn("race", lines)
+                    if target == "validate-all":
+                        stage, status = ("go-test-coverage", 19) if failure == "test" else ("go-coverage-report", 23)
+                        self.assertRegex(result.stderr, rf"\[validate-timing\] end stage={stage} elapsed=\d+s exit={status}")
+                        self.assertNotIn("start stage=go-race", result.stderr)
+                        self.assertNotIn("start stage=go-benchmarks", result.stderr)
+                    else:
+                        self.assertNotIn("[validate-timing]", result.stderr)
                     self.assertFalse((self.directory / "profile with spaces.out").exists())
 
     def test_existing_coverage_profile_is_never_overwritten_or_removed(self):

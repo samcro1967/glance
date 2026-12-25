@@ -52,6 +52,15 @@ class FrontendValidationTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.trace.read_text().splitlines(),
                                  [f"testdata/visual/run.sh {mode}" for mode in expected])
+                stages = ('frontend-regression', 'login-return-browser', 'todo-navigation-browser')
+                lines = [line for line in result.stderr.splitlines() if line.startswith("[validate-timing]")]
+                if target == "validate-all":
+                    self.assertEqual(len(lines), 2 * len(stages), lines)
+                    for index, stage in enumerate(stages):
+                        self.assertEqual(lines[2 * index], f"[validate-timing] start stage={stage}")
+                        self.assertRegex(lines[2 * index + 1], rf"^\[validate-timing\] end stage={stage} elapsed=\d+s exit=0$")
+                else:
+                    self.assertEqual(lines, [])
 
     def run_browser_fixture(self, mode, failure=""):
         visual = self.directory / "testdata/visual"
