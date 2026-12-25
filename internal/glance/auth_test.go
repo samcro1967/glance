@@ -10,11 +10,44 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
+
+// Cache synthetic fixture hashes without reducing the production bcrypt cost.
+// Authentication tests that exercise plaintext initialization remain separate.
+func newTestFixturePasswordHash(password string) func(testing.TB) string {
+	load := sync.OnceValues(func() (string, error) {
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		return string(hash), err
+	})
+	return func(t testing.TB) string {
+		t.Helper()
+		hash, err := load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+}
+
+func TestFixturePasswordHash(t *testing.T) {
+	fixture := newTestFixturePasswordHash("synthetic-test-password")
+	first := fixture(t)
+	if first != fixture(t) {
+		t.Fatal("fixture hash was not reused")
+	}
+	cost, err := bcrypt.Cost([]byte(first))
+	if err != nil || cost != bcrypt.DefaultCost {
+		t.Fatal("fixture hash did not retain the default bcrypt cost")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(first), []byte("synthetic-test-password")); err != nil {
+		t.Fatal("fixture hash does not authenticate its synthetic password")
+	}
+}
 
 func newAuthTestApplication(t *testing.T) *application {
 	t.Helper()

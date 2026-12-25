@@ -526,10 +526,14 @@ pages:
         widgets: []
 `)
 
-	server := httptest.NewServer(app.router())
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/live-updates", func(w http.ResponseWriter, r *http.Request) {
+		app.handleLiveUpdatesWithHeartbeat(w, r, 50*time.Millisecond)
+	})
+	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	request, err := http.NewRequestWithContext(
@@ -582,7 +586,7 @@ pages:
 		if event != ": keepalive\n\n" {
 			t.Fatalf("SSE heartbeat = %q, want %q", event, ": keepalive\n\n")
 		}
-	case <-time.After(liveUpdateHeartbeatInterval + time.Second):
+	case <-ctx.Done():
 		t.Fatal("timed out waiting for SSE heartbeat")
 	}
 }

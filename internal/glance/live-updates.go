@@ -370,6 +370,10 @@ func (b *liveUpdateBroker) close() {
 }
 
 func (a *application) handleLiveUpdatesRequest(w http.ResponseWriter, r *http.Request) {
+	a.handleLiveUpdatesWithHeartbeat(w, r, liveUpdateHeartbeatInterval)
+}
+
+func (a *application) handleLiveUpdatesWithHeartbeat(w http.ResponseWriter, r *http.Request, heartbeatInterval time.Duration) {
 	session, authenticated := a.authorizeSession(w, r)
 	if !authenticated {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -530,7 +534,7 @@ func (a *application) handleLiveUpdatesRequest(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	heartbeat := time.NewTicker(liveUpdateHeartbeatInterval)
+	heartbeat := time.NewTicker(heartbeatInterval)
 	defer heartbeat.Stop()
 
 	if a.Config.Server.FrontendDiagnostics {

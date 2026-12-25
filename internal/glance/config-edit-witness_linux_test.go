@@ -28,7 +28,15 @@ func TestConfigEditorDockerRecoveryFixture(t *testing.T) {
 func TestConfigEditWitnessRejectsLostOrUnverifiableEvidence(t *testing.T) {
 	for _, loss := range []string{"replacement", "missing", "corrupt-journal", "mismatched", "corrupt-witness", "disabled", "removed-policy"} {
 		t.Run(loss, func(t *testing.T) {
-			_, root, original := configEditorHTTPFixtureWithContent(t, batchRootImage, map[string]string{"clock.yml": batchClockImage})
+			passwordHash := editorHTTPFixturePasswordHash(t)
+			// Retain a plaintext sentinel alongside prehashed credentials to
+			// exercise both forms of private authentication configuration.
+			_, root, original := configEditorHTTPFixtureWithSourceTransform(t, batchRootImage, false, func(source string) string {
+				return strings.Replace(source, "writer: {password-hash: \""+passwordHash+"\"}", "writer: {password: synthetic-password}", 1)
+			}, map[string]string{"clock.yml": batchClockImage})
+			if !strings.Contains(original, "password: synthetic-password") || !strings.Contains(original, passwordHash) {
+				t.Fatal("witness fixture requires both credential forms")
+			}
 			dir := filepath.Dir(root)
 			journal := filepath.Join(filepath.Dir(dir), "recovery")
 			pending, witness := filepath.Join(journal, configEditPending), configEditWitnessPath(root)
@@ -38,7 +46,7 @@ func TestConfigEditWitnessRejectsLostOrUnverifiableEvidence(t *testing.T) {
 				t.Fatalf("fixture did not persist a partial exchange: %v", err)
 			}
 			before, err := os.ReadFile(witness)
-			if err != nil || len(before) == 0 || strings.Contains(string(before), journal) || strings.Contains(string(before), "synthetic-password") {
+			if err != nil || len(before) == 0 || strings.Contains(string(before), journal) || strings.Contains(string(before), "synthetic-password") || strings.Contains(string(before), passwordHash) {
 				t.Fatalf("witness was not private transaction metadata: %v", err)
 			}
 			var disruption error

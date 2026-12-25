@@ -16,6 +16,7 @@ import (
 )
 
 func TestPriorityCustomAPIOptionsTypedDefaultsAndJSON(t *testing.T) {
+	t.Parallel()
 	options := customAPIOptions{
 		"string": "value",
 		"int":    7,
@@ -45,6 +46,7 @@ func TestPriorityCustomAPIOptionsTypedDefaultsAndJSON(t *testing.T) {
 }
 
 func TestPriorityCustomAPIOptionsJSONMissingKeyPanics(t *testing.T) {
+	t.Parallel()
 	options := customAPIOptions{}
 	defer func() {
 		if recovered := recover(); recovered == nil {
@@ -92,6 +94,7 @@ func TestPriorityCustomAPIRequestInitializeBodyModes(t *testing.T) {
 }
 
 func TestPriorityDecoratedGJSONResultAccessors(t *testing.T) {
+	t.Parallel()
 	result := decoratedGJSONResult{gjson.Parse(`{"name":"glance","count":3,"ratio":1.5,"ok":true,"items":[{"id":1},{"id":2}]}`)}
 
 	if !result.Exists("name") {
