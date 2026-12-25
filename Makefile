@@ -275,7 +275,7 @@ help:
 	@echo "  make fuzz FUZZ=FuzzName [FUZZTIME=30s] [FUZZ_PACKAGE=package]"
 	@echo "                                Run one Go fuzz target; package defaults to ./internal/glance"
 	@echo "  make fuzz-all [FUZZTIME=30s] Run all maintained Go fuzz targets sequentially"
-	@echo "  make coverage                 Generate test coverage"
+	@echo "  make coverage                 Run ordinary Go tests with coverage and report results"
 	@echo "  make vuln                     Scan Go source/dependencies and standard library with govulncheck"
 	@echo "  make image-vuln [IMAGE=image] Grype fixable container findings; production default; informational only"
 	@echo "  make fmt-check                Verify changed Go files are formatted"
@@ -306,7 +306,7 @@ help:
 	@echo "  make codeql [LANGUAGE=go]     Analyze all languages or one of go, javascript-typescript, python, actions"
 	@echo "  make codeql-check             Run local CodeQL tooling tests without the scanner"
 	@echo "  make codeql-clean             Remove this worktree's local analysis artifacts"
-	@echo "  make validate-all             Full validation with frontend coverage in the same browser pass, plus Go coverage, benchmarks, Lighthouse, and observability checks"
+	@echo "  make validate-all             Full validation with Go and frontend coverage in their existing test passes, plus benchmarks, Lighthouse, and observability checks"
 	@echo "  make goreleaser-check         Validate formal-release configuration"
 	@echo
 	@echo "REPOSITORY:"
@@ -383,8 +383,20 @@ goreleaser-check:
 		-w /go/src/github.com/samcro1967/glance \
 		goreleaser/goreleaser:$(GORELEASER_VERSION) check
 
+define go_coverage
+set -euo pipefail; \
+profile="$(COVERAGE_FILE)"; \
+if [ -e "$$profile" ] || [ -L "$$profile" ]; then \
+	echo "Refusing to overwrite existing Go coverage profile: $$profile" >&2; exit 1; \
+fi; \
+set -o noclobber; : > "$$profile"; set +o noclobber; \
+trap 'rm -f -- "$$profile"' EXIT; \
+go test ./... -coverprofile="$$profile"; \
+go tool cover -func="$$profile"
+endef
+
 test:
-	go test ./...
+	@$(if $(filter 1,$(GO_COVERAGE)),$(go_coverage),echo "go test ./..."; go test ./...)
 
 .PHONY: test-yaml-parser
 test-yaml-parser:
@@ -528,6 +540,7 @@ release-engineering-check:
 	@python3 -m unittest discover -s scripts -p test_pr_race_reuse.py -v
 	@python3 -m unittest discover -s scripts -p test_local_race_validation.py -v
 	@python3 -m unittest discover -s scripts -p test_frontend_validation.py -v
+	@python3 -m unittest discover -s scripts -p test_go_validation.py -v
 
 release-announcement-check:
 	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
@@ -536,9 +549,10 @@ project-announcement-check:
 	@GLANCE_PROJECT_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestProjectAnnouncementBrowser$$'
 
 # Make-only switch; do not change Go race-test environment identity.
-unexport FRONTEND_COVERAGE
+unexport FRONTEND_COVERAGE GO_COVERAGE
 validate-all: override FRONTEND_COVERAGE := 1
-validate-all: validate coverage benchmark lighthouse performance-check
+validate-all: override GO_COVERAGE := 1
+validate-all: validate benchmark lighthouse performance-check
 
 performance-check:
 	python3 scripts/check_performance_observability.py
@@ -581,7 +595,7 @@ lighthouse:
 	if [ "$$temporary" -eq 0 ]; then echo "Lighthouse JSON: $$report"; fi
 
 coverage:
-	@trap 'rm -f "$(COVERAGE_FILE)"' EXIT; go test ./... -coverprofile="$(COVERAGE_FILE)"; go tool cover -func="$(COVERAGE_FILE)"
+	@$(go_coverage)
 
 vuln:
 	govulncheck ./...

@@ -556,7 +556,7 @@ with that target to measure scoped transitions and disclosure on the synthetic
 800-clock fixture. Set `GLANCE_EDITOR_RECORDINGS` to an output directory to
 record the editor, Hearth or refinement browser checks with Playwright.
 
-`make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, Lighthouse analysis and the runtime performance check for deeper engineering analysis. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
+`make validate-all` extends that release gate with informational Go coverage, frontend execution coverage, benchmarks, Lighthouse analysis and the runtime performance check for deeper engineering analysis. The ordinary Go test suite runs once with coverage instrumentation and reports its profile; the independent Go race suite, YAML parser tests and focused browser checks still run. Standalone `make test`, `make check`, `make validate` and formal release validation retain their ordinary uninstrumented Go test pass. Standalone `make coverage` remains available, stops on test or report failure, refuses to overwrite existing profiles and removes only the temporary profile it created. Those measurements and Lighthouse scores do not become release thresholds merely by participating in the aggregate target.
 
 `make lighthouse` can also be run independently against the deterministic test instance. It reports Lighthouse category scores and accessibility findings for engineering visibility, uses the maintained Chrome/test-instance infrastructure, and cleans up its temporary report and test runtime when complete.
 
