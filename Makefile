@@ -92,6 +92,25 @@ DEPLOY_URL ?= http://127.0.0.1:8092/api/healthz
 DEPLOY_RETRIES ?= 6
 DEPLOY_RETRY_DELAY ?= 2
 
+
+# Timing emits fixed labels and status only; never prints command arguments.
+define shipping_timing
+stage_time() { \
+	local label="$$1" started="$$SECONDS" rc=0; shift; \
+	printf '[ship-timing] start stage=%s\n' "$$label" >&2; \
+	"$$@" || rc=$$?; \
+	printf '[ship-timing] end stage=%s elapsed=%ss exit=%s\n' "$$label" "$$((SECONDS-started))" "$$rc" >&2; \
+	return "$$rc"; \
+}; \
+ship_finish() { \
+	local rc="$$1" label="$$2" cleanup_rc=0; shift 2; \
+	rm -f -- "$$@" || cleanup_rc=$$?; \
+	if [ "$$rc" -eq 0 ]; then rc="$$cleanup_rc"; fi; \
+	printf '[ship-timing] total workflow=%s elapsed=%ss exit=%s\n' "$$label" "$$((SECONDS-ship_started))" "$$rc" >&2; \
+	exit "$$rc"; \
+}
+endef
+
 define deploy_http_ready
 echo "=== HTTP CHECK ==="; \
 http_ok=0; \
@@ -153,6 +172,7 @@ help:
 	@echo
 	@echo "SAFEGUARDS:"
 	@echo "  Composite stages fail immediately when any required command fails."
+	@echo "  [ship-timing] reports stage start/end, elapsed seconds and exit status; ship prints a total."
 	@echo "  ship-nonruntime refuses changes that can affect the runtime artifact."
 	@echo "  PR finish targets verify feature/dev/main direction before merging."
 	@echo "  PR CI watches match the exact PR head SHA, not merely the branch name."
@@ -338,7 +358,7 @@ help:
 	@echo "  make release-check RELEASE_NOTES_FILE=file   Full guarded formal-release validation"
 	@echo "  make release RELEASE_NOTES_FILE=file         Validate, tag, push next formal release"
 	@echo "  make release-finish [RELEASE_NOTES_FILE=file] Create or recover and verify; no deploy"
-	@echo "  make release-engineering-check Test note transport, image-trigger policy and guarded release workflows"
+	@echo "  make release-engineering-check Test note transport, image-trigger policy, stage timing and guarded release workflows"
 	@echo "  make release-announcement-check Test announcement behavior in Chromium"
 	@echo "  make project-announcement-check Test Wiki announcement behavior in Chromium"
 	@echo "  make announcement-new TITLE=... Create public Wiki draft"
@@ -783,6 +803,7 @@ park:
 
 push:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	branch="$$(git branch --show-current)"; \
 	if [ -z "$$branch" ]; then \
 		echo "Unable to determine current branch."; \
@@ -798,7 +819,7 @@ push:
 		exit 1; \
 	fi; \
 	revision="$$(git rev-parse HEAD)"; \
-	python3 scripts/local_codeql.py analyze --revision "$$revision"; \
+	stage_time "push-local-codeql" python3 scripts/local_codeql.py analyze --revision "$$revision"; \
 	if [ "$$(git branch --show-current)" != "$$branch" ] || [ "$$(git rev-parse HEAD)" != "$$revision" ] || [ -n "$$(git status --porcelain)" ]; then \
 		echo "Push candidate changed during local CodeQL analysis."; \
 		exit 1; \
@@ -809,6 +830,7 @@ push:
 
 pr-create:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	if [ -z "$(TITLE)" ]; then \
 		echo "TITLE is required. Example: make pr-create TITLE='Add feature' BODY_FILE=/tmp/pr-body.md"; \
 		exit 2; \
@@ -858,7 +880,7 @@ pr-create:
 		echo "Run make push first."; \
 		exit 1; \
 	fi; \
-	python3 scripts/local_codeql.py analyze --revision "$$local_revision"; \
+	stage_time "pr-create-local-codeql" python3 scripts/local_codeql.py analyze --revision "$$local_revision"; \
 	if [ "$$(git branch --show-current)" != "$$branch" ] || [ "$$(git rev-parse HEAD)" != "$$local_revision" ] || [ -n "$$(git status --porcelain)" ] || \
 		[ "$$(git ls-remote --exit-code origin "refs/heads/$$branch" | cut -f1)" != "$$local_revision" ]; then \
 		echo "PR candidate changed during local CodeQL analysis."; \
@@ -1006,6 +1028,7 @@ pr-runs:
 
 pr-watch:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	pr="$(PR)"; \
 	if [ -z "$$pr" ]; then \
 		head="$$(git branch --show-current)"; \
@@ -1055,7 +1078,7 @@ pr-watch:
 	echo "Run=$$run_id"; \
 	echo; \
 	echo "=== WATCH PR VALIDATION ==="; \
-	gh run watch "$$run_id" \
+	stage_time "pr-validation-watch" gh run watch "$$run_id" \
 		--repo "$(REPO)" \
 		--exit-status; \
 	echo; \
@@ -1064,17 +1087,18 @@ pr-watch:
 		--repo "$(REPO)" \
 		--json status,conclusion,headSha,url; \
 	echo "=== VERIFY CODEQL ANALYSIS ==="; \
-	python3 scripts/pr_security.py --repo "$(REPO)" --pr "$$pr" --head "$$revision" --timeout "$(CODEQL_WAIT_TIMEOUT)"
+	stage_time "pr-codeql-wait" python3 scripts/pr_security.py --repo "$(REPO)" --pr "$$pr" --head "$$revision" --timeout "$(CODEQL_WAIT_TIMEOUT)"
 
 
 pr-merge:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	if [ -z "$(PR)" ]; then \
 		echo "PR is required. Example: make pr-merge PR=55"; \
 		exit 2; \
 	fi; \
 	revision="$$(gh pr view "$(PR)" --repo "$(REPO)" --json headRefOid --jq '.headRefOid')"; \
-	python3 scripts/pr_security.py --repo "$(REPO)" --pr "$(PR)" --head "$$revision" --timeout 0; \
+	stage_time "pr-codeql-recheck" python3 scripts/pr_security.py --repo "$(REPO)" --pr "$(PR)" --head "$$revision" --timeout 0; \
 	head_branch="$$(gh pr view "$(PR)" --repo "$(REPO)" --json headRefName --jq '.headRefName')"; \
 	if [ "$$head_branch" = "$(DEV_BRANCH)" ] || [ "$$head_branch" = "$(STABLE_BRANCH)" ]; then \
 		echo "Preserving long-lived branch $$head_branch."; \
@@ -1177,6 +1201,7 @@ post-merge:
 
 pr-finish:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	head="$$(git branch --show-current)"; \
 	if [ "$$head" = "$(DEV_BRANCH)" ] || [ "$$head" = "$(STABLE_BRANCH)" ]; then \
 		echo "Refusing pr-finish: current branch must be a feature branch; found $$head."; \
@@ -1198,14 +1223,15 @@ pr-finish:
 		exit 1; \
 	fi; \
 	echo "=== FEATURE PR #$$pr ==="; \
-	$(MAKE) pr-watch PR="$$pr"; \
-	$(MAKE) pr-merge PR="$$pr"; \
-	$(MAKE) post-merge PR="$$pr"; \
-	$(MAKE) image-post-merge PR="$$pr" IMAGE_SCAN=1; \
+	stage_time "feature-pr-validation" $(MAKE) pr-watch PR="$$pr"; \
+	stage_time "feature-pr-merge" $(MAKE) pr-merge PR="$$pr"; \
+	stage_time "feature-post-merge" $(MAKE) post-merge PR="$$pr"; \
+	stage_time "feature-image-verification" $(MAKE) image-post-merge PR="$$pr" IMAGE_SCAN=1; \
 	$(MAKE) status
 
 promote-finish:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	branch="$$(git branch --show-current)"; \
 	if [ "$$branch" != "$(DEV_BRANCH)" ]; then \
 		echo "Promotion finish requires branch $(DEV_BRANCH); current branch is $$branch."; \
@@ -1232,13 +1258,14 @@ promote-finish:
 		exit 1; \
 	fi; \
 	echo "=== PROMOTION PR #$$pr ==="; \
-	$(MAKE) pr-watch PR="$$pr"; \
-	$(MAKE) pr-merge PR="$$pr"; \
-	$(MAKE) post-merge PR="$$pr"; \
+	stage_time "promotion-pr-validation" $(MAKE) pr-watch PR="$$pr"; \
+	stage_time "promotion-pr-merge" $(MAKE) pr-merge PR="$$pr"; \
+	stage_time "promotion-post-merge" $(MAKE) post-merge PR="$$pr"; \
 	$(MAKE) verify-main
 
 sync-finish:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	branch="$$(git branch --show-current)"; \
 	if [ "$$branch" != "$(DEV_BRANCH)" ]; then \
 		echo "Synchronization finish requires branch $(DEV_BRANCH); current branch is $$branch."; \
@@ -1265,15 +1292,16 @@ sync-finish:
 		exit 1; \
 	fi; \
 	echo "=== SYNC PR #$$pr ==="; \
-	$(MAKE) pr-watch PR="$$pr"; \
-	$(MAKE) pr-merge PR="$$pr"; \
-	$(MAKE) post-merge PR="$$pr"; \
-	$(MAKE) image-post-merge PR="$$pr"; \
+	stage_time "synchronization-pr-validation" $(MAKE) pr-watch PR="$$pr"; \
+	stage_time "synchronization-pr-merge" $(MAKE) pr-merge PR="$$pr"; \
+	stage_time "synchronization-post-merge" $(MAKE) post-merge PR="$$pr"; \
+	stage_time "synchronization-image-verification" $(MAKE) image-post-merge PR="$$pr"; \
 	$(MAKE) status
 
 # Shared post-merge image decision for feature and synchronization PRs.
 image-post-merge:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	if [ -z "$(PR)" ] || [ "$$(git branch --show-current)" != "$(DEV_BRANCH)" ]; then \
 		echo "Image policy requires a merged PR and the $(DEV_BRANCH) checkout."; \
 		exit 1; \
@@ -1283,8 +1311,8 @@ image-post-merge:
 	case "$$decision" in \
 		skip) echo "Skipping development image verification: merged changes are excluded by the image workflow." ;; \
 		watch) \
-			$(MAKE) image-watch; \
-			if [ "$(IMAGE_SCAN)" = "1" ]; then $(MAKE) image-vuln IMAGE="$(DEPLOY_DEV_IMAGE)"; fi ;; \
+			stage_time "development-image-watch" $(MAKE) image-watch; \
+			if [ "$(IMAGE_SCAN)" = "1" ]; then stage_time "development-image-scan" $(MAKE) image-vuln IMAGE="$(DEPLOY_DEV_IMAGE)"; fi ;; \
 		*) echo "Unexpected image policy decision: $$decision"; exit 1 ;; \
 	esac
 
@@ -1571,6 +1599,7 @@ release-status:
 
 release-check:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	if [ -z "$$RELEASE_NOTES_FILE" ]; then \
 		echo "RELEASE_NOTES_FILE is required for a new formal release." >&2; exit 1; \
 	fi; \
@@ -1648,10 +1677,10 @@ release-check:
 	echo "Next fork release: $$next_release"; \
 	echo; \
 	echo "Running standard validation..."; \
-	$(MAKE) validate BASE_REF=origin/$(STABLE_BRANCH); \
+	stage_time "local-release-validation" $(MAKE) validate BASE_REF=origin/$(STABLE_BRANCH); \
 	echo; \
 	echo "Validating GoReleaser configuration..."; \
-	$(MAKE) goreleaser-check; \
+	stage_time "goreleaser-config-check" $(MAKE) goreleaser-check; \
 	echo; \
 	echo "Release validation passed."
 
@@ -1699,6 +1728,8 @@ release:
 
 ship:
 	@set -euo pipefail; \
+	$(shipping_timing); \
+	notes=""; generated_feature_body=""; promotion_body=""; ship_started="$$SECONDS"; trap 'ship_finish "$$?" "ship" "$${notes:-}" "$${generated_feature_body:-}" "$${promotion_body:-}"' EXIT; \
 	if [ -z "$(TITLE)" ]; then \
 		echo "TITLE is required. Example: make ship TITLE='Add feature'"; \
 		exit 2; \
@@ -1711,7 +1742,6 @@ ship:
 		echo "BODY_FILE and RELEASE_NOTES_FILE must identify separate files." >&2; exit 1; \
 	fi; \
 	notes="$$(python3 scripts/release_notes.py stage "$$RELEASE_NOTES_FILE")"; \
-	trap 'rm -f -- "$$notes"' EXIT; \
 	$(MAKE) --no-print-directory release-notes-preview RELEASE_NOTES_FILE="$$notes" >/dev/null; \
 	current="$$(git branch --show-current)"; \
 	if [ "$$current" != "$(DEV_BRANCH)" ]; then \
@@ -1753,13 +1783,12 @@ ship:
 	echo "Title=$(TITLE)"; \
 	echo; \
 	echo "=== PRE-SHIP DEVELOPMENT RUNTIME CLEANUP ==="; \
-	$(MAKE) --no-print-directory test-all-stop; \
+	stage_time "pre-ship-runtime-cleanup" $(MAKE) --no-print-directory test-all-stop; \
 	echo; \
 	echo "=== PUSH SHIP BRANCH ==="; \
-	$(MAKE) push; \
+	stage_time "push-ship-branch" $(MAKE) push; \
 	generated_feature_body="$$(mktemp)"; \
 	promotion_body="$$(mktemp)"; \
-	trap 'rm -f -- "$$notes" "$$generated_feature_body" "$$promotion_body"' EXIT; \
 	if [ -n "$(BODY_FILE)" ]; then \
 		feature_body="$(BODY_FILE)"; \
 		echo "Feature PR body: $(BODY_FILE)"; \
@@ -1774,12 +1803,12 @@ ship:
 	echo "=== SHIP BRANCH -> $(DEV_BRANCH) ==="; \
 	feature_pr="$$(gh pr list --repo "$(REPO)" --head "$$feature" --base "$(DEV_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$feature_pr" ]; then \
-		$(MAKE) pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"; \
+		stage_time "feature-pr-create" $(MAKE) pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"; \
 		feature_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$$feature" --base "$(DEV_BRANCH)")"; \
 	else \
 		echo "Reusing existing feature PR #$$feature_pr."; \
 	fi; \
-	$(MAKE) pr-finish PR="$$feature_pr"; \
+	stage_time "feature-finish" $(MAKE) pr-finish PR="$$feature_pr"; \
 	echo; \
 	echo "=== $(DEV_BRANCH) -> $(STABLE_BRANCH) ==="; \
 	printf '%s\n\n%s\n' \
@@ -1787,21 +1816,21 @@ ship:
 		'Promote validated development changes to the stable branch for formal release.' > "$$promotion_body"; \
 	promotion_pr="$$(gh pr list --repo "$(REPO)" --head "$(DEV_BRANCH)" --base "$(STABLE_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$promotion_pr" ]; then \
-		$(MAKE) promote-create TITLE="Promote dev to main" BODY_FILE="$$promotion_body"; \
+		stage_time "promotion-pr-create" $(MAKE) promote-create TITLE="Promote dev to main" BODY_FILE="$$promotion_body"; \
 		promotion_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(DEV_BRANCH)" --base "$(STABLE_BRANCH)")"; \
 	else \
 		echo "Reusing existing promotion PR #$$promotion_pr."; \
 	fi; \
-	$(MAKE) promote-finish PR="$$promotion_pr"; \
+	stage_time "promotion-finish" $(MAKE) promote-finish PR="$$promotion_pr"; \
 	echo; \
 	echo "=== FORMAL RELEASE ==="; \
-	$(MAKE) release-finish RELEASE_NOTES_FILE="$$notes"; \
+	stage_time "formal-release-finish" $(MAKE) release-finish RELEASE_NOTES_FILE="$$notes"; \
 	echo; \
 	echo "=== PRODUCTION DEPLOYMENT + DEVELOPMENT SYNCHRONIZATION ==="; \
-	$(MAKE) deploy-finish; \
+	stage_time "deployment-and-synchronization" $(MAKE) deploy-finish; \
 	echo; \
 	echo "=== POST-SHIP DEVELOPMENT RUNTIME CLEANUP ==="; \
-	$(MAKE) --no-print-directory test-all-stop; \
+	stage_time "post-ship-runtime-cleanup" $(MAKE) --no-print-directory test-all-stop; \
 	if [ -n "$(BODY_FILE)" ]; then \
 		rm -f -- "$(BODY_FILE)"; \
 		echo "Removed consumed feature PR body: $(BODY_FILE)"; \
@@ -1814,6 +1843,8 @@ ship:
 
 ship-nonruntime:
 	@set -euo pipefail; \
+	$(shipping_timing); \
+	changed_paths=""; generated_feature_body=""; promotion_body=""; sync_body=""; ship_started="$$SECONDS"; trap 'ship_finish "$$?" "ship-nonruntime" "$${changed_paths:-}" "$${generated_feature_body:-}" "$${promotion_body:-}" "$${sync_body:-}"' EXIT; \
 	if [ -z "$(TITLE)" ]; then \
 		echo "TITLE is required. Example: make ship-nonruntime TITLE='Update documentation'"; \
 		exit 2; \
@@ -1849,7 +1880,6 @@ ship-nonruntime:
 	generated_feature_body="$$(mktemp)"; \
 	promotion_body="$$(mktemp)"; \
 	sync_body="$$(mktemp)"; \
-	trap 'rm -f "$$changed_paths" "$$generated_feature_body" "$$promotion_body" "$$sync_body"' EXIT; \
 	git diff --name-only "$$origin_revision...$$dev_revision" > "$$changed_paths"; \
 	if [ ! -s "$$changed_paths" ]; then \
 		echo "Refusing ship-nonruntime: $(DEV_BRANCH) contains no parked changes relative to origin/$(DEV_BRANCH)."; \
@@ -1879,7 +1909,7 @@ ship-nonruntime:
 	echo "Title=$(TITLE)"; \
 	echo; \
 	echo "=== PUSH SHIP BRANCH ==="; \
-	$(MAKE) push; \
+	stage_time "push-ship-branch" $(MAKE) push; \
 	if [ -n "$(BODY_FILE)" ]; then \
 		feature_body="$(BODY_FILE)"; \
 		echo "Feature PR body: $(BODY_FILE)"; \
@@ -1892,23 +1922,23 @@ ship-nonruntime:
 	echo "=== SHIP BRANCH -> $(DEV_BRANCH) ==="; \
 	feature_pr="$$(gh pr list --repo "$(REPO)" --head "$$feature" --base "$(DEV_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$feature_pr" ]; then \
-		$(MAKE) pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"; \
+		stage_time "feature-pr-create" $(MAKE) pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"; \
 		feature_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$$feature" --base "$(DEV_BRANCH)")"; \
 	else \
 		echo "Reusing existing feature PR #$$feature_pr."; \
 	fi; \
-	$(MAKE) pr-finish PR="$$feature_pr"; \
+	stage_time "feature-finish" $(MAKE) pr-finish PR="$$feature_pr"; \
 	echo; \
 	echo "=== $(DEV_BRANCH) -> $(STABLE_BRANCH) ==="; \
 	printf '%s\n\n%s\n' '## Summary' 'Promote validated non-runtime changes to the stable branch.' > "$$promotion_body"; \
 	promotion_pr="$$(gh pr list --repo "$(REPO)" --head "$(DEV_BRANCH)" --base "$(STABLE_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$promotion_pr" ]; then \
-		$(MAKE) promote-create TITLE="Promote non-runtime changes to main" BODY_FILE="$$promotion_body"; \
+		stage_time "promotion-pr-create" $(MAKE) promote-create TITLE="Promote non-runtime changes to main" BODY_FILE="$$promotion_body"; \
 		promotion_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(DEV_BRANCH)" --base "$(STABLE_BRANCH)")"; \
 	else \
 		echo "Reusing existing promotion PR #$$promotion_pr."; \
 	fi; \
-	$(MAKE) promote-finish PR="$$promotion_pr"; \
+	stage_time "promotion-finish" $(MAKE) promote-finish PR="$$promotion_pr"; \
 	echo; \
 	echo "=== PREPARE $(STABLE_BRANCH) -> $(DEV_BRANCH) SYNCHRONIZATION ==="; \
 	git switch "$(DEV_BRANCH)"; \
@@ -1916,12 +1946,12 @@ ship-nonruntime:
 	printf '%s\n\n%s\n' '## Summary' 'Synchronize stable documentation history back into development.' > "$$sync_body"; \
 	sync_pr="$$(gh pr list --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$sync_pr" ]; then \
-		$(MAKE) sync-dev-create TITLE="Sync documentation main back to dev" BODY_FILE="$$sync_body"; \
+		stage_time "synchronization-pr-create" $(MAKE) sync-dev-create TITLE="Sync documentation main back to dev" BODY_FILE="$$sync_body"; \
 		sync_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)")"; \
 	else \
 		echo "Reusing existing synchronization PR #$$sync_pr."; \
 	fi; \
-	$(MAKE) sync-finish PR="$$sync_pr"; \
+	stage_time "synchronization-finish" $(MAKE) sync-finish PR="$$sync_pr"; \
 	echo; \
 	echo "=== FINAL NON-RUNTIME WORKFLOW VERIFICATION ==="; \
 	git fetch origin --prune; \
@@ -1965,19 +1995,19 @@ release-finish:
 		exit 1; \
 	fi
 	@echo "=== FORMAL RELEASE PIPELINE ==="
-	@release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; \
+	@$(shipping_timing); release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; \
 	if [ -z "$$release_tag" ]; then \
-		$(MAKE) release; \
+		stage_time "release-validation-and-tag" $(MAKE) release; \
 	else \
 		echo "Current $(STABLE_BRANCH) revision is already tagged as $$release_tag; recovering existing formal release."; \
-		$(MAKE) release-retry; \
+		stage_time "release-recovery" $(MAKE) release-retry; \
 	fi
-	@$(MAKE) release-watch
+	@$(shipping_timing); stage_time "formal-release-watch" $(MAKE) release-watch
 	@set -euo pipefail; \
 	release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; \
 	python3 scripts/release_notes.py verify "$$release_tag" "$$(git rev-parse HEAD)" "$(FORK_RELEASE_ID)" "$(REPO)" \
 		--require-workflow "$(RELEASE_WORKFLOW)"
-	@release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; $(MAKE) image-vuln IMAGE="ghcr.io/$(REPO):$$release_tag"
+	@$(shipping_timing); release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; stage_time "formal-image-scan" $(MAKE) image-vuln IMAGE="ghcr.io/$(REPO):$$release_tag"
 	@$(MAKE) release-status
 	@$(MAKE) deploy-status
 	@echo
@@ -2303,6 +2333,7 @@ deploy:
 
 deploy-finish:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	branch="$$(git branch --show-current)"; \
 	if [ "$$branch" != "$(STABLE_BRANCH)" ]; then \
 		echo "deploy-finish requires $(STABLE_BRANCH); current branch is $$branch."; \
@@ -2322,7 +2353,7 @@ deploy-finish:
 	echo "Release=$$release_tag"; \
 	echo; \
 	echo "=== EXPLICIT PRODUCTION DEPLOYMENT ==="; \
-	$(MAKE) deploy; \
+	stage_time "production-deploy-and-health" $(MAKE) deploy; \
 	echo; \
 	echo "=== PREPARE $(DEV_BRANCH) SYNCHRONIZATION ==="; \
 	git fetch origin --prune; \
@@ -2337,12 +2368,12 @@ deploy-finish:
 	echo "=== $(STABLE_BRANCH) -> $(DEV_BRANCH) ==="; \
 	sync_pr="$$(gh pr list --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$sync_pr" ]; then \
-		$(MAKE) sync-dev-create TITLE="Sync main back to dev after $$release_tag" BODY_FILE="$$sync_body"; \
+		stage_time "synchronization-pr-create" $(MAKE) sync-dev-create TITLE="Sync main back to dev after $$release_tag" BODY_FILE="$$sync_body"; \
 		sync_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)")"; \
 	else \
 		echo "Reusing existing synchronization PR #$$sync_pr."; \
 	fi; \
-	$(MAKE) sync-finish PR="$$sync_pr"; \
+	stage_time "synchronization-finish" $(MAKE) sync-finish PR="$$sync_pr"; \
 	echo; \
 	echo "=== FINAL WORKFLOW VERIFICATION ==="; \
 	git fetch origin --prune; \
@@ -2382,7 +2413,7 @@ deploy-finish:
 	echo "Production release:    $$container_version"; \
 	echo "Production verified:   yes"; \
 	echo; \
-	$(MAKE) workflow-status; \
+	stage_time "final-workflow-status" $(MAKE) workflow-status; \
 	echo; \
 	echo "=== WORKFLOW COMPLETE ==="
 
