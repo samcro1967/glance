@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 concurrency:
   group: pr-validation-${{ github.event.pull_request.number }}
@@ -60,5 +62,39 @@ jobs:
           rm -f /tmp/golangci-lint.tar.gz /tmp/golangci-lint-checksums.txt /tmp/golangci-lint
           golangci-lint version
 
+      - name: Look for exact-tree race-test evidence
+        id: race
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if timeout 60s python3 scripts/pr_race_reuse.py reuse; then
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "reused=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run repository validation
+        if: steps.race.outputs.reused != 'true'
         run: make check BASE_REF="${{ github.event.pull_request.base.sha }}" GOLANGCI_LINT_MODE=native
+
+      - name: Run repository validation with verified race-test reuse
+        if: steps.race.outputs.reused == 'true'
+        run: make check-pr-common BASE_REF="${{ github.event.pull_request.base.sha }}" GOLANGCI_LINT_MODE=native
+
+      - name: Record complete race-test evidence
+        if: steps.race.outputs.reused != 'true'
+        id: race-proof
+        run: |
+          if python3 scripts/pr_race_reuse.py record --output "$RUNNER_TEMP/glance-race-proof/race-proof.json"; then
+            echo "recorded=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish race-test evidence
+        if: steps.race-proof.outputs.recorded == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: race-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/glance-race-proof/race-proof.json
+          retention-days: 1
+          if-no-files-found: error

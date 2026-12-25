@@ -297,6 +297,7 @@ help:
 	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
 	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
 	@echo "  make check                    Tests + race + build + format + whitespace + docs + lint + frontend audit"
+	@echo "  check-pr-common is CI-internal; local check/validate always run the race suite."
 	@echo "  make lint                     Run correctness-oriented Go static analysis"
 	@echo "  make validate                 Full release gate including four-language local CodeQL"
 	@echo "  make codeql-install           Install the pinned official CodeQL bundle"
@@ -358,7 +359,7 @@ help:
 	@echo "  make release-check RELEASE_NOTES_FILE=file   Full guarded formal-release validation"
 	@echo "  make release RELEASE_NOTES_FILE=file         Validate, tag, push next formal release"
 	@echo "  make release-finish [RELEASE_NOTES_FILE=file] Create or recover and verify; no deploy"
-	@echo "  make release-engineering-check Test note transport, image-trigger policy, stage timing and guarded release workflows"
+	@echo "  make release-engineering-check Test note transport, image-trigger policy, stage timing, race evidence and guarded release workflows"
 	@echo "  make release-announcement-check Test announcement behavior in Chromium"
 	@echo "  make project-announcement-check Test Wiki announcement behavior in Chromium"
 	@echo "  make announcement-new TITLE=... Create public Wiki draft"
@@ -457,7 +458,11 @@ docs-check: .glance-test-prod-config-tool
 	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
 	@$(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigReference'
 
-check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check pr-security-check codeql-check
+# Only the PR workflow may select the common checks after verifying race evidence.
+.PHONY: check-pr-common
+check: test-yaml-parser test test-race check-pr-common
+
+check-pr-common: test-yaml-parser test build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check pr-security-check codeql-check
 
 lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
@@ -506,6 +511,7 @@ pr-security-check:
 release-engineering-check:
 	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
 	@python3 -m unittest discover -s scripts -p test_dev_image_policy.py -v
+	@python3 -m unittest discover -s scripts -p test_pr_race_reuse.py -v
 
 release-announcement-check:
 	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
