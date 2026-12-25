@@ -1150,7 +1150,9 @@ async function navigationAndContainerSettings(browser, directory) {
         const searchDashboard = await context.newPage();
         try {
             assert.equal((await searchDashboard.goto(base + '/second-fixture')).status(), 200);
-            assert.ok(await searchDashboard.locator('.search[data-default-search-url="https://example.org/search?q=!QUERY!"]').count());
+            const search = searchDashboard.locator('.search[data-default-search-url="https://example.org/search?q=!QUERY!"]');
+            await search.first().waitFor({ state: 'attached', timeout: 10000 });
+            assert.ok(await search.count());
         } finally {
             await searchDashboard.close();
         }
