@@ -69,8 +69,6 @@ type config struct {
 		ConfigEditorRouteWriters   configInspectorGrants      `yaml:"config-editor-route-writers"`
 	} `yaml:"auth"`
 
-	Playwright redditBrowserConfig `yaml:"playwright"`
-
 	Analytics   analyticsConfig   `yaml:"analytics"`
 	Decorations decorationsConfig `yaml:"decorations"`
 
@@ -137,6 +135,7 @@ type authAccessConfig struct {
 // authGuestConfig is an explicit, opt-in grant set for anonymous guest sessions.
 // An omitted pages list grants every page in the named dashboard.
 type authGuestConfig struct {
+	HideFooter bool                `yaml:"hide-footer"`
 	Enabled    bool                `yaml:"enabled"`
 	Dashboards map[string][]string `yaml:"dashboards"`
 }
@@ -166,18 +165,19 @@ func (c oidcConfig) providerDisplayName() string {
 }
 
 type page struct {
-	Title                  string          `yaml:"name"`
-	Icon                   customIconField `yaml:"icon"`
-	Slug                   string          `yaml:"slug"`
-	Width                  string          `yaml:"width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Layout"`
-	DesktopNavigationWidth string          `yaml:"desktop-navigation-width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Navigation"`
-	ShowMobileHeader       bool            `yaml:"show-mobile-header" editor-group:"Navigation"`
-	HideDesktopNavigation  bool            `yaml:"hide-desktop-navigation" editor-group:"Navigation"`
-	CenterVertically       bool            `yaml:"center-vertically" editor-group:"Layout" editor-help:"Center content within the page."`
-	Theme                  themeProperties `yaml:"theme"`
-	HeadWidgets            widgets         `yaml:"head-widgets"`
-	BottomWidgets          widgets         `yaml:"bottom-widgets"`
-	Columns                []struct {
+	Title                   string          `yaml:"name"`
+	Icon                    customIconField `yaml:"icon"`
+	Slug                    string          `yaml:"slug"`
+	Width                   string          `yaml:"width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Layout"`
+	DesktopNavigationWidth  string          `yaml:"desktop-navigation-width" config-choices:"default,slim,wide" config-choice-default:"default" editor-group:"Navigation"`
+	ShowMobileHeader        bool            `yaml:"show-mobile-header" editor-group:"Navigation"`
+	HideDesktopNavigation   bool            `yaml:"hide-desktop-navigation" editor-group:"Navigation"`
+	PropagateDegradedStatus bool            `yaml:"propagate-degraded-status" editor-group:"Navigation"`
+	CenterVertically        bool            `yaml:"center-vertically" editor-group:"Layout" editor-help:"Center content within the page."`
+	Theme                   themeProperties `yaml:"theme"`
+	HeadWidgets             widgets         `yaml:"head-widgets"`
+	BottomWidgets           widgets         `yaml:"bottom-widgets"`
+	Columns                 []struct {
 		Size    string  `yaml:"size"`
 		Widgets widgets `yaml:"widgets"`
 	} `yaml:"columns"`
@@ -635,14 +635,14 @@ func compileExpandedConfig(parsed *parsedYAMLConfig, logDefaults bool) (*config,
 
 	for p := range config.Pages {
 		for w := range config.Pages[p].HeadWidgets {
-			candidate := configureRedditBrowser(config.Pages[p].HeadWidgets[w], config.Playwright)
+			candidate := config.Pages[p].HeadWidgets[w]
 			defaultsSummary, initialized := initializeConfiguredWidget(candidate, config.WidgetDefaults)
 			config.Pages[p].HeadWidgets[w] = initialized
 			defaultsLogSummary.add(defaultsSummary)
 		}
 
 		for w := range config.Pages[p].BottomWidgets {
-			candidate := configureRedditBrowser(config.Pages[p].BottomWidgets[w], config.Playwright)
+			candidate := config.Pages[p].BottomWidgets[w]
 			defaultsSummary, initialized := initializeConfiguredWidget(candidate, config.WidgetDefaults)
 			config.Pages[p].BottomWidgets[w] = initialized
 			defaultsLogSummary.add(defaultsSummary)
@@ -650,7 +650,7 @@ func compileExpandedConfig(parsed *parsedYAMLConfig, logDefaults bool) (*config,
 
 		for c := range config.Pages[p].Columns {
 			for w := range config.Pages[p].Columns[c].Widgets {
-				candidate := configureRedditBrowser(config.Pages[p].Columns[c].Widgets[w], config.Playwright)
+				candidate := config.Pages[p].Columns[c].Widgets[w]
 				defaultsSummary, initialized := initializeConfiguredWidget(candidate, config.WidgetDefaults)
 				config.Pages[p].Columns[c].Widgets[w] = initialized
 				defaultsLogSummary.add(defaultsSummary)
@@ -902,18 +902,40 @@ func (reads configVariableReads) expand(contents []byte, parsed *parsedYAMLConfi
 	var scan yamlVariableScanState
 	lines := bytes.Split(contents, []byte("\n"))
 	var expandedSources []configSourceLocation
+	retiredSpans := retiredConfigVariableSpans(contents)
+	var skipped []retiredConfigSpan
+	sourceOffset, expandedOffset := 0, 0
 	for i, line := range lines {
 		generatedLine = i + 1
 		commentIdx := scan.commentStart(line)
+		part := line
 		if commentIdx >= 0 {
-			// Only apply variable substitution to the part before the comment
-			lines[i] = append(
-				configVariablePattern.ReplaceAllFunc(line[:commentIdx], replaceFunc),
-				line[commentIdx:]...,
-			)
-		} else {
-			lines[i] = configVariablePattern.ReplaceAllFunc(line, replaceFunc)
+			part = line[:commentIdx]
 		}
+		var expanded []byte
+		if len(retiredSpans) == 0 {
+			expanded = configVariablePattern.ReplaceAllFunc(part, replaceFunc)
+		} else {
+			cursor := 0
+			for _, match := range configVariablePattern.FindAllIndex(part, -1) {
+				expanded = append(expanded, part[cursor:match[0]]...)
+				if retiredConfigSpanContains(retiredSpans, sourceOffset+match[0], sourceOffset+match[1]) {
+					start := expandedOffset + len(expanded)
+					expanded = append(expanded, part[match[0]:match[1]]...)
+					skipped = append(skipped, retiredConfigSpan{start, expandedOffset + len(expanded)})
+				} else {
+					expanded = append(expanded, replaceFunc(part[match[0]:match[1]])...)
+				}
+				cursor = match[1]
+			}
+			expanded = append(expanded, part[cursor:]...)
+		}
+		if commentIdx >= 0 {
+			expanded = append(expanded, line[commentIdx:]...)
+		}
+		lines[i] = expanded
+		sourceOffset += len(line) + 1
+		expandedOffset += len(expanded) + 1
 		if parsed != nil && i < len(parsed.Sources) {
 			for range bytes.Count(lines[i], []byte("\n")) + 1 {
 				expandedSources = append(expandedSources, parsed.Sources[i])
@@ -928,7 +950,18 @@ func (reads configVariableReads) expand(contents []byte, parsed *parsedYAMLConfi
 		parsed.Sources = expandedSources
 	}
 
-	return bytes.Join(lines, []byte("\n")), nil
+	result := bytes.Join(lines, []byte("\n"))
+	if len(skipped) != 0 {
+		// A different variable can introduce YAML structure. Re-prove every
+		// skipped token against the final expanded tree before accepting it.
+		verified := retiredConfigVariableSpans(result)
+		for _, span := range skipped {
+			if !retiredConfigSpanContains(verified, span.start, span.end) {
+				return nil, errors.New("retired configuration variable context changed during expansion")
+			}
+		}
+	}
+	return result, nil
 }
 
 func parseConfigVariableOfType(variableType, variableName string) (string, bool, error) {
@@ -1336,7 +1369,9 @@ func resolveInvalidWidgetDiagnostics(
 
 			diagnostic := semanticConfigDiagnostic(parsed, generatedLine, invalid.configError)
 			invalid.Error = diagnostic
-			*issues = append(*issues, diagnostic)
+			if !errors.Is(invalid.configError, errRetiredRedditWidget) {
+				*issues = append(*issues, diagnostic)
+			}
 			continue
 		}
 

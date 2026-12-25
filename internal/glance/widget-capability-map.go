@@ -151,16 +151,6 @@ var widgetRegistry = map[string]widgetDescriptor{
 			{widgetCapabilityNewTab, widgetCapabilityScopeGlobal | widgetCapabilityScopeType | widgetCapabilityScopeInstance},
 		},
 	},
-	"reddit": {
-		constructor: func() widget { return &redditWidget{} },
-		capabilities: []widgetCapabilityDefinition{
-			{widgetCapabilityTimeout, widgetCapabilityScopeGlobal | widgetCapabilityScopeType | widgetCapabilityScopeInstance},
-			{widgetCapabilityNewTab, widgetCapabilityScopeGlobal | widgetCapabilityScopeType | widgetCapabilityScopeInstance},
-			{widgetCapabilityLimit, widgetCapabilityScopeType | widgetCapabilityScopeInstance},
-			{widgetCapabilityCollapseAfter, widgetCapabilityScopeType | widgetCapabilityScopeInstance},
-			{widgetCapabilityProxy, widgetCapabilityScopeType | widgetCapabilityScopeInstance},
-		},
-	},
 	"rss": {
 		constructor: func() widget { return &rssWidget{} },
 		capabilities: []widgetCapabilityDefinition{

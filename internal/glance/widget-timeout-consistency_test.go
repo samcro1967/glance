@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -24,7 +23,7 @@ func TestTimeoutConsistencyCapabilityHasSetter(t *testing.T) {
 		"custom-api", "dilbert", "dns-stats", "docker-containers", "environment",
 		"extension", "hacker-news", "horoscope", "ics-events", "latest-media",
 		"lobsters", "markets", "media-history", "monitor", "nasa-apod", "now-playing",
-		"on-this-day", "prometheus", "quote-of-the-day", "reddit", "releases",
+		"on-this-day", "prometheus", "quote-of-the-day", "releases",
 		"repository", "rss", "search", "seerr", "server-stats", "stocks", "torrenting",
 		"trivia", "twitch-channels", "twitch-top-games", "videos", "weather", "word-of-the-day",
 	} {
@@ -358,55 +357,6 @@ func TestTimeoutConsistencyDockerUnixCancellation(t *testing.T) {
 	_, err = fetchDockerContainersFromSource(ctx, listener.Addr().String(), true, nil, durationField(25*time.Millisecond))
 	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		t.Fatalf("expected configured socket deadline before parent deadline, got %v", err)
-	}
-}
-
-func TestTimeoutConsistencyRedditBrowserConfigPreserved(t *testing.T) {
-	w := &redditWidget{Subreddit: "docker", UsePlaywright: true, browserConfig: browserTestConfig()}
-	w.Type = "reddit"
-	w.configuredFields = make(yamlConfiguredFields)
-	before := w.browserConfig
-	value := durationField(17 * time.Second)
-	if err := applyWidgetCapabilityDefaults(w, widgetDefaultsConfig{Global: widgetDefaultValues{Timeout: &value}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.initialize(); err != nil {
-		t.Fatal(err)
-	}
-	if w.Timeout != value || !w.UsePlaywright || w.browserConfig != before || !strings.Contains(w.browserRequestURL(), "/r/docker/") {
-		t.Fatal("timeout inheritance changed authenticated browser configuration")
-	}
-}
-
-func TestTimeoutConsistencyRedditCDPDeadline(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-	}))
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, cleanup, err := redditBrowserConnect(ctx, server.URL, durationField(25*time.Millisecond))
-	if cleanup != nil {
-		cleanup()
-	}
-	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
-		t.Fatalf("expected configured CDP HTTP timeout, got %v", err)
-	}
-}
-
-func TestTimeoutConsistencyRedditProxyPrecedence(t *testing.T) {
-	w := &redditWidget{Timeout: durationField(17 * time.Second)}
-	w.Proxy.client = &http.Client{Timeout: defaultClientTimeout, Transport: http.DefaultTransport}
-	for _, child := range []durationField{0, durationField(23 * time.Second)} {
-		w.Proxy.Timeout = child
-		got := w.redditProxyHTTPClient()
-		want := 17 * time.Second
-		if child > 0 {
-			want = time.Duration(child)
-		}
-		if got.Timeout != want || got.Transport != w.Proxy.client.Transport || w.Proxy.client.Timeout != defaultClientTimeout {
-			t.Fatal("proxy timeout precedence or transport isolation changed")
-		}
 	}
 }
 

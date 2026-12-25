@@ -18,6 +18,7 @@ var globalTemplateFunctions = template.FuncMap{
 	"formatApproxNumber":    formatApproxNumber,
 	"formatNumber":          intl.Sprint,
 	"renderWidget":          renderWidget,
+	"pageWidgetRenderIDs":   pageWidgetRenderIDs,
 	"widgetIsLoading":       widgetPresentationLoading,
 	"renderWidgetNotice":    renderWidgetNotice,
 	"videoCardTemplateData": videoCardTemplateDataFor,

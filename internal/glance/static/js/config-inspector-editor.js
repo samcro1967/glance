@@ -6,7 +6,7 @@ const recentWidgetPreference = 'glance.config-editor.recent-widget-types';
 
 const widgetCategories = [
     ['Time and planning', /clock|calendar|ics-|timer|stopwatch|to-do|date|events/],
-    ['Feeds and reading', /news|reddit|rss|lobsters|releases|videos|markdown|on-this-day|quote|wikipedia/],
+    ['Feeds and reading', /news|rss|lobsters|releases|videos|markdown|on-this-day|quote|wikipedia/],
     ['Tools and links', /search|bookmarks|link|calculator|converter|sudoku|minesweeper|trivia/],
     ['Monitoring and services', /monitor|api|docker|server|extension|stats|torrent|prometheus|traffic/],
     ['Containers', /^(group|stack|split-column|status-bar)$/],
@@ -272,7 +272,7 @@ const validatedTextKinds = new Set([
     'display-title', 'duration', 'color', 'icon', 'timezone', 'cron',
     'decoration-icon', 'asset-image', 'search-shortcut-url', 'market-link-template',
     'search-bang-template', 'search-engine-template', 'hacker-news-comments-template',
-    'reddit-comments-template', 'video-link-template',
+    'video-link-template',
 ]);
 
 function fieldKind(field) {

@@ -222,6 +222,12 @@ async function openPage(page, route) {
     throw new Error(`HTTP ${response.status()} while loading ${url}`);
   }
 
+  if (await page.locator('#page').count()) {
+    await page.locator('#page[data-enhancements-ready="true"]').waitFor({ state: 'attached', timeout: 30000 });
+    if (await page.locator('#page-content [data-page-widget-slot]').count()) {
+      throw new Error(`Unfinished or failed page widgets for ${url}`);
+    }
+  }
   await settle(page);
 }
 

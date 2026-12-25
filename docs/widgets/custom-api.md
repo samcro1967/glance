@@ -1105,7 +1105,7 @@ The following functions are available on the `Options` object:
 
 - `StringOr(key string, default string) string`: Returns the value of the key as a string, or the default value if the key does not exist.
 - `IntOr(key string, default int) int`: Returns the value of the key as an integer, or the default value if the key does not exist.
-- `FloatOr(key string, default float) float`: Returns the value of the key as a float, or the default value if the key does not exist.
+- `FloatOr(key string, default float) float`: Returns a floating-point option or converts an integer option to a float. Both `5` and `5.0` are accepted. Missing keys, quoted numbers, and other incompatible value types return the default.
 - `BoolOr(key string, default bool) bool`: Returns the value of the key as a boolean, or the default value if the key does not exist.
 - `JSON(key string) string`: Returns the selected option encoded as JSON. A missing key or value that cannot be encoded fails the template.
 
@@ -1119,9 +1119,9 @@ The following helper functions provided by Glance are available:
 - `now() time.Time`: Returns the current time.
 - `offsetNow(offset string) time.Time`: Returns the current time with an offset such as `3h`, `-1h`, or `2h30m10s`.
 - `duration(str string) time.Duration`: Parses a duration such as `1h`, `24h`, or `5h30m`.
-- `parseTime(layout string, s string) time.Time`: Parses a string into a time. The layout may use Go's date format or `unix`, `RFC3339`, `RFC3339Nano`, `DateTime`, `DateOnly`, or `TimeOnly`. Named layouts are case-insensitive. For example, `TimeOnly` represents `15:04:05`.
+- `parseTime(layout string, s string) time.Time`: Parses a string into a time. The layout may use Go's date format or `unix`, `RFC3339`, `RFC3339Nano`, `DateTime`, `DateOnly`, or `TimeOnly`. Named layouts are case-insensitive. For example, `TimeOnly` represents `15:04:05`. Unix timestamps are interpreted as seconds since the Unix epoch and returned in UTC. Invalid Unix timestamps return the epoch in UTC.
 - `formatTime(layout string, t time.Time) string`: Formats a time using the same layout conventions as `parseTime`.
-- `parseLocalTime(layout string, s string) time.Time`: Parses a time without a timezone using the local timezone rather than UTC.
+- `parseLocalTime(layout string, s string) time.Time`: Parses a time without a timezone using the local timezone rather than UTC. For the `unix` layout, the timestamp is returned in the server local timezone without changing the represented instant. Invalid Unix timestamps return the epoch in that timezone.
 - `parseRelativeTime(layout string, s string) time.Time`: Shorthand for parsing a time for use with `toRelativeTime`.
 - `add(a, b float) float`: Adds two numbers.
 - `sub(a, b float) float`: Subtracts two numbers.

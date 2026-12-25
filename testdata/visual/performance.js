@@ -52,6 +52,15 @@ async function openPerformancePage(page) {
     timeout: 30000,
   });
 
+  await page.locator('#page[data-enhancements-ready="true"]').waitFor({
+    state: "attached",
+    timeout: 180000,
+  });
+
+  if (await page.locator('#page-content [data-page-widget-slot]').count()) {
+    throw new Error("Performance page contains unfinished or failed widgets");
+  }
+
   const content = page.locator("#page-content");
   await content.waitFor({ state: "attached", timeout: 10000 });
   if ((await content.innerHTML()).trim().length === 0) {

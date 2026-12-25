@@ -482,6 +482,9 @@ func (o *customAPIOptions) IntOr(key string, defaultValue int) int {
 }
 
 func (o *customAPIOptions) FloatOr(key string, defaultValue float64) float64 {
+	if value, ok := (*o)[key].(int); ok {
+		return float64(value)
+	}
 	return customAPIGetOptionOrDefault(*o, key, defaultValue)
 }
 
@@ -1336,10 +1339,10 @@ func customAPIFuncParseTimeInLocation(layout, value string, loc *time.Location) 
 	case "unix":
 		asInt, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {
-			return time.Unix(0, 0)
+			return time.Unix(0, 0).In(loc)
 		}
 
-		return time.Unix(asInt, 0)
+		return time.Unix(asInt, 0).In(loc)
 	case "rfc3339":
 		layout = time.RFC3339
 	case "rfc3339nano":

@@ -29,8 +29,6 @@ func TestDeclaredWidgetCapabilitiesHaveImplementations(t *testing.T) {
 				_, ok = w.(widgetHeadersSetter)
 			case widgetCapabilityBasicAuth:
 				_, ok = w.(widgetBasicAuthSetter)
-			case widgetCapabilityProxy:
-				_, ok = w.(widgetProxySetter)
 			case widgetCapabilityNewTab:
 				_, ok = w.(widgetNewTabSetter)
 			}

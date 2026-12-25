@@ -45,6 +45,8 @@ type liveUpdateSubscription struct {
 	diagnosticCommands   []frontendDiagnosticCommand
 	projectAnnouncements bool
 	projectChanged       bool
+	pageStatusChanged    bool
+	pageStatusWidgets    map[uint64]struct{}
 	ready                chan struct{}
 	closed               bool
 }
@@ -181,8 +183,17 @@ func (b *liveUpdateBroker) subscribe(widgetIDs map[uint64]struct{}) (*liveUpdate
 }
 
 func (b *liveUpdateBroker) subscribeWithProjectAnnouncements(widgetIDs map[uint64]struct{}, projectAnnouncements bool) (*liveUpdateSubscription, func()) {
+	return b.subscribeWithPageStatuses(widgetIDs, projectAnnouncements, nil)
+}
+
+func (b *liveUpdateBroker) subscribeWithPageStatuses(
+	widgetIDs map[uint64]struct{},
+	projectAnnouncements bool,
+	pageStatusWidgets map[uint64]struct{},
+) (*liveUpdateSubscription, func()) {
 	subscription := newLiveUpdateSubscription(widgetIDs)
 	subscription.projectAnnouncements = projectAnnouncements
+	subscription.pageStatusWidgets = pageStatusWidgets
 
 	b.mu.Lock()
 	if b.closed {
@@ -239,7 +250,39 @@ func (s *liveUpdateSubscription) takeProjectChange() bool {
 	return changed
 }
 
+func (s *liveUpdateSubscription) publishPageStatus(widgetID uint64) {
+	if _, interested := s.pageStatusWidgets[widgetID]; !interested {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		return
+	}
+
+	s.pageStatusChanged = true
+	select {
+	case s.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (s *liveUpdateSubscription) takePageStatusChange() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	changed := s.pageStatusChanged
+	s.pageStatusChanged = false
+	return changed
+}
+
 func (b *liveUpdateBroker) publish(widgetID uint64) {
+	b.publishWithPageStatus(widgetID, false)
+}
+
+func (b *liveUpdateBroker) publishWithPageStatus(widgetID uint64, pageStatusChanged bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -250,6 +293,9 @@ func (b *liveUpdateBroker) publish(widgetID uint64) {
 	b.widgetPublishes++
 	targets := append([]uint64{widgetID}, b.renderTargets[widgetID]...)
 	for subscriber := range b.subscribers {
+		if pageStatusChanged {
+			subscriber.publishPageStatus(widgetID)
+		}
 		for _, target := range targets {
 			accepted, coalesced := subscriber.publish(target)
 			if accepted {
@@ -414,7 +460,39 @@ func (a *application) handleLiveUpdatesRequest(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	subscription, unsubscribe := a.liveUpdates.subscribeWithProjectAnnouncements(widgetIDs, a.projectAnnouncementsAllowed(session))
+	dashboardSlugs := r.URL.Query()["page-status"]
+	pageStatusRequested := len(dashboardSlugs) == 1
+	var sources pageStatusSources
+	if pageStatusRequested {
+		sources = a.authorizedPageStatusSources(session, dashboardSlugs[0])
+	}
+
+	subscription, unsubscribe := a.liveUpdates.subscribeWithPageStatuses(
+		widgetIDs, a.projectAnnouncementsAllowed(session), sources.widgetIDs(),
+	)
+
+	lastPageStatus := ""
+	writePageStatuses := func() error {
+		if !pageStatusRequested {
+			return nil
+		}
+
+		payload, err := json.Marshal(sources.snapshot())
+		if err != nil {
+			return err
+		}
+
+		if string(payload) == lastPageStatus {
+			return nil
+		}
+
+		if _, err := fmt.Fprintf(w, "event: page-status\ndata: %s\n\n", payload); err != nil {
+			return err
+		}
+
+		lastPageStatus = string(payload)
+		return nil
+	}
 	defer unsubscribe()
 
 	if a.Config.Server.FrontendDiagnostics {
@@ -437,6 +515,10 @@ func (a *application) handleLiveUpdatesRequest(w http.ResponseWriter, r *http.Re
 	}
 	if _, err := io.WriteString(w, ": connected\n\n"); err != nil {
 		logFlushFailure("initial_body", err)
+		return
+	}
+	if err := writePageStatuses(); err != nil {
+		logFlushFailure("initial_page_status", err)
 		return
 	}
 	if err := responseController.Flush(); err != nil {
@@ -489,6 +571,10 @@ func (a *application) handleLiveUpdatesRequest(w http.ResponseWriter, r *http.Re
 						"error", err,
 					)
 				}
+				return
+			}
+			if err := writePageStatuses(); err != nil {
+				logFlushFailure("heartbeat_page_status", err)
 				return
 			}
 			if err := responseController.Flush(); err != nil {
@@ -565,6 +651,13 @@ func (a *application) handleLiveUpdatesRequest(w http.ResponseWriter, r *http.Re
 			if subscription.takeProjectChange() {
 				if _, err := io.WriteString(w, "event: project-announcements\ndata: {}\n\n"); err != nil {
 					logFlushFailure("project_announcements", err)
+					return
+				}
+			}
+
+			if subscription.takePageStatusChange() {
+				if err := writePageStatuses(); err != nil {
+					logFlushFailure("page_status", err)
 					return
 				}
 			}

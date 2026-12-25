@@ -34,16 +34,11 @@ micro-widgets.releases.repositories[].base-url	policy-restricted	An approved pro
 micro-widgets.releases.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 micro-widgets.repository.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 micro-widgets.rss.feeds[].url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
-micro-widgets.rss.feeds[].use-playwright	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
 micro-widgets.rss.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 micro-widgets.server-stats.servers[].type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 micro-widgets.server-stats.servers[].url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
 micro-widgets.server-stats.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 micro-widgets.weather.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
-playwright	policy-restricted	Browser infrastructure and Reddit account settings are managed by the operator. They can change browser connectivity and authenticated sessions.
-playwright.endpoint	policy-restricted	Browser infrastructure and Reddit account settings are managed by the operator. They can change browser connectivity and authenticated sessions.
-playwright.reddit	policy-restricted	Browser infrastructure and Reddit account settings are managed by the operator. They can change browser connectivity and authenticated sessions.
-playwright.reddit.username	policy-restricted	Browser infrastructure and Reddit account settings are managed by the operator. They can change browser connectivity and authenticated sessions.
 server	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
 server.assets-path	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
 server.base-url	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
@@ -65,9 +60,6 @@ server.port	policy-restricted	The runtime server owns listener, proxy, routing a
 server.proxied	policy-restricted	The runtime server owns listener, proxy, routing and filesystem configuration. A dashboard editor change must not alter that boundary.
 server.resource-proxy	policy-restricted	Resource proxy origins define which destinations the server may fetch. This is an operator-managed network boundary.
 server.resource-proxy.allowed-origins	policy-restricted	Resource proxy origins define which destinations the server may fetch. This is an operator-managed network boundary.
-widget-defaults.types.reddit.proxy	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
-widget-defaults.types.reddit.proxy.timeout	policy-restricted	The timeout does not change the proxy destination or account. A safe nested leaf editor must also preserve widget-default inheritance.
-widget-defaults.types.reddit.proxy.url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
 widgets.2048.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 widgets.analog-clock.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 widgets.animal-of-the-day.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
@@ -148,16 +140,10 @@ widgets.prometheus.query	policy-restricted	Select an approved Prometheus profile
 widgets.prometheus.server	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
 widgets.prometheus.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 widgets.quote-of-the-day.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
-widgets.reddit.proxy.url	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
-widgets.reddit.request-url-template	policy-restricted	Select an approved Reddit profile. Request templates can retarget the underlying server request.
-widgets.reddit.search	policy-restricted	Reddit search syntax can affect subreddit scope, and the effective request can use a proxy, request URL template, or authenticated browser. A profile administrator can select an operator-defined Reddit profile specifying the search and request settings together.
-widgets.reddit.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
-widgets.reddit.use-playwright	policy-restricted	Select an approved Reddit profile. The setting can change browser infrastructure and account use.
 widgets.releases.repositories[].base-url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
 widgets.releases.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 widgets.repository.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 widgets.rss.feeds[].url	policy-restricted	An approved provider profile binds the exact destination and the settings used to retrieve provider data.
-widgets.rss.feeds[].use-playwright	policy-restricted	This field can influence a server-side request, browser retrieval or service selection. Current writer privileges do not authorize changing provider connectivity.
 widgets.rss.type	policy-restricted	The canonical registry or provider selects the concrete type. Changing the discriminator in place can reinterpret the existing settings.
 widgets.search.history.id	policy-restricted	This identifies or selects persistent state. Changing it needs ownership checks and a deliberate migration policy.
 widgets.search.history.storage	policy-restricted	This identifies or selects persistent state. Changing it needs ownership checks and a deliberate migration policy.

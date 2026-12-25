@@ -111,19 +111,20 @@ func refreshDueWidgetIfAvailable(
 		return
 	}
 	refreshed := false
+	pageStatusChanged := false
 	func() {
 		defer widget.unlockRefresh()
 		if !widget.requiresUpdate(now) {
 			return
 		}
-		refreshWidget(ctx, widget, now)
+		pageStatusChanged = refreshWidget(ctx, widget, now)
 		refreshed = true
 	}()
 
 	// Publish only after releasing the fetch lock. Otherwise a fast content
 	// request can receive the old loading snapshot with no later completion event.
 	if refreshed && liveUpdates != nil {
-		liveUpdates.publish(widget.GetID())
+		liveUpdates.publishWithPageStatus(widget.GetID(), pageStatusChanged)
 	}
 }
 

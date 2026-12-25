@@ -119,10 +119,10 @@ Warnings identify the original file and line, configuration path, property name,
 
 Property checks cover application, page, column, widget, nested widget, micro-widget, and widget-default settings. Shared inline properties and custom mapping or scalar forms remain supported. User-defined names in maps such as headers, Custom API options, subrequests, theme presets, and dashboards are allowed; structured values inside those maps are still checked against their configuration type.
 
-The `config:validate` command returns a nonzero exit status for unknown properties as well as existing configuration errors. Supported deprecated properties produce a warning without failing validation. The legacy `stocks` property on Markets widgets remains supported as a compatibility fallback; use `markets` instead. Deprecation warnings are based on known compatibility settings rather than guesses about an unknown property's history. Existing handling of invalid values, unknown widget types, and unrecoverable configuration errors remains unchanged.
+The `config:validate` command returns a nonzero exit status for unknown properties as well as existing configuration errors. Supported deprecated properties produce a warning without failing validation. The legacy `stocks` property on Markets widgets remains supported as a compatibility fallback; use `markets` instead. Deprecation warnings are based on known compatibility settings rather than guesses about an unknown property's history. Explicitly recognized [retired integrations](#retired-integrations) also produce warning-only diagnostics. Other unknown properties, unknown widget types, invalid values, and unrecoverable configuration errors retain the existing strict behavior.
 
 ### Environment variables
-Use `${ENV_VAR}` or `${env:ENV_VAR}` to substitute an environment variable in configuration values. Glance resolves `$include` paths before substitution, so each directive needs a literal path. If a referenced variable is missing, startup enters configuration recovery and a reload keeps serving the last working configuration. For example:
+Use `${ENV_VAR}` or `${env:ENV_VAR}` to substitute an environment variable in configuration values. Glance resolves `$include` paths before substitution, so each directive needs a literal path. If a referenced variable in active configuration is missing, startup enters configuration recovery and a reload keeps serving the last working configuration. Source-proven variables used only in [retired integrations](#retired-integrations) are not expanded. For example:
 
 ```yaml
 server:
@@ -213,8 +213,7 @@ pages:
           - type: group
             widgets:
               - $include: rss.yml
-              - type: reddit
-                subreddit: news
+              - type: lobsters
 ```
 
 `rss.yml`
@@ -351,7 +350,6 @@ Some capabilities are meaningful only for particular widget types. They can be c
 | `allow-insecure` | boolean | Allow invalid/self-signed TLS certificates |
 | `headers` | map | HTTP request headers |
 | `basic-auth` | object | HTTP Basic Authentication credentials |
-| `proxy` | string or object | HTTP proxy configuration where supported |
 
 YAML aliases and merges preserve explicitly configured values, including `false` and `0s`, ahead of global and type defaults. Declared defaults have matching capability implementations; ARR, Seerr, Latest Media, Media History, Now Playing, and Torrenting inherit `allow-insecure`, and their supported type-level collapse settings apply consistently.
 
@@ -544,6 +542,7 @@ auth:
   secret-key: ${GLANCE_AUTH_SECRET_KEY}
   guest:
     enabled: true
+    hide-footer: true
     dashboards:
       Default:
         - sports  # only the Sports page is guest-accessible
@@ -554,6 +553,8 @@ The dashboard names must match `dashboards` keys; page entries must match pages 
 When HTTPS terminates at a reverse proxy, configure `server.proxied: true` so Glance recognizes the forwarded HTTPS request. Configure `server.trusted-proxies` for the direct proxy peers where possible. Otherwise, same-origin guest login requests can be rejected with HTTP 403 because the browser uses HTTPS while Glance sees an HTTP connection.
 
 Guest sessions use a distinct signed V4 identity and expire like other sessions. Removing guest access invalidates guest sessions on subsequent requests. Dashboard and page navigation, direct routes, page content, widget content, search, and live-update subscriptions are restricted to granted pages. Guest sessions cannot access operator diagnostics, personal-state storage, the resource proxy, or documentation routes. Do not place sensitive information in a guest-accessible widget or page; guest grants are not widget-level redaction rules.
+
+`auth.guest.hide-footer` optionally suppresses the entire footer for authenticated guest sessions, including custom footer content, decorations and footer micro-widgets. It defaults to `false` for backward compatibility. Named users and the login page retain their normal footer behavior. Guest restrictions on direct global widget requests remain in effect regardless of this setting.
 
 ### Dashboard authorization
 
@@ -745,7 +746,7 @@ Custom API templates opt individual resource URLs into this behavior with the `p
 <img src="{{ proxyURL $imageURL }}">
 ```
 
-When `$imageURL` belongs to an allowed HTTP origin, `proxyURL` returns a Glance-local `/api/resource-proxy/` URL containing an opaque identifier rather than the upstream URL. This is useful when an internal service requires credentials in an image URL: the credential-bearing upstream URL remains server-side instead of being rendered into browser HTML, browser history, or normal resource requests. Template-level `proxyURL` calls retain their existing passthrough behavior for URLs that are not eligible for the configured proxy. Browser-managed image surfaces apply a stricter policy: HTTPS and local relative images are rendered normally, allowlisted HTTP images are proxied, and non-allowlisted HTTP, protocol-relative, credential-bearing, or unsupported-scheme images are omitted rather than emitted as insecure browser requests. Configured branding images, icon fields, and provider images from RSS, Reddit, Twitch, and Videos use this browser-image policy automatically, alongside the existing page, widget, bookmark, monitor, footer micro-widget, Docker-label, Status Bar Custom API, and media image integrations.
+When `$imageURL` belongs to an allowed HTTP origin, `proxyURL` returns a Glance-local `/api/resource-proxy/` URL containing an opaque identifier rather than the upstream URL. This is useful when an internal service requires credentials in an image URL: the credential-bearing upstream URL remains server-side instead of being rendered into browser HTML, browser history, or normal resource requests. Template-level `proxyURL` calls retain their existing passthrough behavior for URLs that are not eligible for the configured proxy. Browser-managed image surfaces apply a stricter policy: HTTPS and local relative images are rendered normally, allowlisted HTTP images are proxied, and non-allowlisted HTTP, protocol-relative, credential-bearing, or unsupported-scheme images are omitted rather than emitted as insecure browser requests. Configured branding images, icon fields, and provider images from RSS, Twitch, and Videos use this browser-image policy automatically, alongside the existing page, widget, bookmark, monitor, footer micro-widget, Docker-label, Status Bar Custom API, and media image integrations.
 
 Static widget HTML is refreshed after image-provider binding. Existing opaque registrations survive reloads with the same normalized allowed-origin policy, preserving artwork in reused widget data. Policy changes and process restarts create a new registry; registry capacity remains bounded.
 
@@ -1083,6 +1084,7 @@ workspace explains that the draft needs to be staged again. Simultaneous
 workspaces for the same writer share the existing session context and may
 invalidate each other's draft handles; use one workspace for a staged edit.
 All available controls still use the same source and transaction safeguards.
+Refresh the workspace or reload the browser after correcting source filesystem permissions or metadata. Editing eligibility is checked again even when the accepted configuration contents are unchanged.
 
 The writable profile requires a local Linux ext filesystem with writable
 configuration directories. Individual-file mounts, symlinks, hardlinks and
@@ -1259,7 +1261,7 @@ The editor cannot change the configuration outside the approved source tree.
 #### Browser navigation
 
 The editor supports the documented browser targets for Bookmarks and Search.
-Search engines and bangs, Hacker News and Reddit discussion links, and video
+Search engines and bangs, Hacker News discussion links, and video
 links can use their documented placeholders in the path or as a complete
 query parameter value on a fixed HTTP(S) origin. Literal query values,
 credentials, and placeholders in the hostname remain outside the editor
@@ -1344,7 +1346,7 @@ the approved source settings into the widget without writing resolved secrets.
 New copies carry `editor-provider-policy: isolated-v1`. This policy is
 compiled from the copied definition. Ordinary presentation defaults can
 apply. Operator request defaults for headers, basic authentication, timeouts,
-TLS overrides, proxies, limits and refresh schedules are excluded, including
+TLS overrides, limits and refresh schedules are excluded, including
 for child requests.
 
 Copied providers use their configured HTTP(S) origins and the selected
@@ -1353,9 +1355,7 @@ must match. Fixed provider paths still come from the provider implementation.
 The HTTP transport stops redirects, ignores deployment proxy variables and
 rejects alternate HTTP authorities for these copies. Custom API and Extension
 also persist `follow-redirects: false`, including Custom API named requests.
-Profiled Reddit uses official app authentication. Browser-driven RSS and
-Reddit retrieval, Reddit forward proxies and Reddit request relays remain
-operator-managed YAML modes. A Docker recipe must name the socket or endpoint.
+A Docker recipe must name the socket or endpoint.
 Image requests through Glance's resource proxy continue under its separately
 configured origin allowlist.
 
@@ -1961,7 +1961,7 @@ Summary mode displays containers in the normal running state over the total numb
 
 ### Monitor
 
-Displays compact site status using the same site configuration and status behavior as the Monitor widget.
+Displays compact site status using the same site configuration and status behavior as the [Monitor widget](widgets/monitor.md), including `error-url` for failed sites, accepted alternate status codes, and automatic restoration of the normal link after recovery.
 
 ```yaml
 - type: monitor
@@ -2068,6 +2068,7 @@ When [named dashboards](#named-dashboards) are configured, pages are still defin
 | center-vertically | boolean | no | false |
 | hide-desktop-navigation | boolean | no | false |
 | show-mobile-header | boolean | no | false |
+| propagate-degraded-status | boolean | no | false |
 | head-widgets | array | no | |
 | bottom-widgets | array | no | |
 | theme | object | no | inherited |
@@ -2115,6 +2116,24 @@ Here are the pixel equivalents for each value:
 
 #### `center-vertically`
 When set to `true`, vertically centers the content on the page. Has no effect if the content is taller than the height of the viewport.
+
+#### `propagate-degraded-status`
+
+When enabled, the page navigation tab displays a negative-color warning indicator
+whenever any runtime widget on that page reports a critical or degraded refresh
+state. This includes nested groups, unselected group tabs, head widgets, columns,
+bottom widgets and status-bar children.
+
+The indicator updates even while viewing another page and automatically clears
+after all affected widgets recover. It works in desktop and mobile navigation,
+respects dashboard access permissions and uses the existing refresh scheduler
+without issuing additional provider requests.
+
+Widgets awaiting their first refresh do not trigger an indicator. Global footer
+widgets and invalid configuration placeholders are not included.
+
+Defaults to `false`. The setting is also available under Navigation in the
+visual configuration editor.
 
 #### `hide-desktop-navigation`
 Whether to show the navigation links at the top of the page on desktop.
@@ -2462,25 +2481,15 @@ columns:
 
 Widgets are the individual components used to build Glance pages. See the [widget catalog and reference](widgets.md) for available widgets, shared widget properties, examples, and configuration details.
 
-## Playwright
+## Retired integrations
 
-An optional top-level `playwright` section provides a shared Chromium CDP
-endpoint and Reddit credentials for widgets with `use-playwright: true`.
+The native Reddit widget and runtime Playwright/Chromium CDP integration have been removed following continued Reddit access failures. Upgrading with the known retired settings still present is supported: Glance logs source-aware, value-free retirement warnings without blocking `config:validate` or the configuration editor. The original YAML is not rewritten.
 
-```yaml
-playwright:
-  endpoint: http://playwright:9223
-  reddit:
-    username: ${REDDIT_USERNAME}
-    password: ${secret:reddit_password}
-```
-
-Use the existing Glance `${VAR}` and `${secret:name}` interpolation mechanisms;
-no additional credential store is required. Credentials support automated login
-and session recovery. Both credentials may be omitted when an existing authenticated Chromium profile is available. See the [Playwright setup guide](playwright.md) for Docker Compose, connectivity, troubleshooting, and security.
-Do not expose the CDP relay to the public Internet. Persist Chromium's user profile separately from Glance so an existing
-authenticated session survives container restarts. If Reddit requests fail,
-Glance reports widget errors and retains its normal last-good-content behavior.
+- The top-level `playwright` section, `widget-defaults.types.reddit`, the legacy Reddit-only `widget-defaults.global.proxy` setting, and named Reddit provider profiles are ignored. No retired provider or proxy is initialized or offered for creation in the editor.
+- Existing `type: reddit` widgets (including nested and included widgets) retain an informational error placeholder at the original layout position. They have no editable widget fields or active requests; edit the YAML to remove them. Valid siblings and unrelated editor operations remain available.
+- RSS ignores the retired `use-playwright` feed property and uses ordinary HTTP retrieval. Remove feeds that required browser-backed access rather than expecting Reddit scraping to resume.
+- Variable expressions in source-proven retired scalar values are left unexpanded, so credentials used only by those entries can be removed. Values shared through YAML aliases or otherwise not provably confined to retired entries still follow normal variable validation. Active configuration always requires its normal variables and secrets.
+- Remove the obsolete sections, widgets and profiles when convenient. Retain ordinary RSS feeds, bookmarks and search shortcuts, and run `glance config:validate` to confirm no unrelated configuration errors exist. Retire the external Chromium service and credentials only if no other applications need them. Playwright used for repository browser tests is not removed.
 
 ---
 

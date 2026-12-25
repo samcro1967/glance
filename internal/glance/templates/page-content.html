@@ -5,7 +5,11 @@
 {{ if .Page.HeadWidgets }}
 <div class="head-widgets">
     {{- range .Page.HeadWidgets }}
+    {{- if $.PageLayoutOnly -}}
+    <div data-page-widget-slot="{{ .GetID }}" data-page-widget-render-ids="{{ pageWidgetRenderIDs . }}"></div>
+    {{- else }}
     {{- renderWidget . }}
+    {{- end }}
     {{- end }}
 </div>
 {{ end }}
@@ -14,7 +18,11 @@
 {{- range .Page.Columns }}
     <div class="page-column page-column-{{ .Size }}">
         {{- range .Widgets }}
+        {{- if $.PageLayoutOnly -}}
+        <div data-page-widget-slot="{{ .GetID }}" data-page-widget-render-ids="{{ pageWidgetRenderIDs . }}"></div>
+        {{- else }}
         {{- renderWidget . }}
+        {{- end }}
         {{- end }}
     </div>
 {{- end }}
@@ -23,7 +31,11 @@
 {{ if .Page.BottomWidgets }}
 <div class="bottom-widgets">
     {{- range .Page.BottomWidgets }}
+    {{- if $.PageLayoutOnly -}}
+    <div data-page-widget-slot="{{ .GetID }}" data-page-widget-render-ids="{{ pageWidgetRenderIDs . }}"></div>
+    {{- else }}
     {{- renderWidget . }}
+    {{- end }}
     {{- end }}
 </div>
 {{ end }}

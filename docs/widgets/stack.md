@@ -24,11 +24,15 @@ Child widgets are configured with the `widgets` property.
     - type: stack
       title: Social
       widgets:
-        - type: reddit
-          subreddit: selfhosted
+        - type: rss
+          title: Self Hosted
+          feeds:
+            - url: https://selfh.st/rss/
 
-        - type: reddit
-          subreddit: homelab
+        - type: rss
+          title: Home Lab
+          feeds:
+            - url: https://www.jeffgeerling.com/blog.xml
 ```
 
 ## Configuration
@@ -47,7 +51,7 @@ A Stack cannot directly contain another `stack`, a `group`, or a `split-column`.
 
 ## How it works
 
-In this example, the group has two tabs: `News` and `Social`. Selecting `News` displays both the Hacker News and Lobsters widgets vertically, while selecting `Social` displays both Reddit widgets vertically.
+In this example, the group has two tabs: `News` and `Social`. Selecting `News` displays both the Hacker News and Lobsters widgets vertically, while selecting `Social` displays both RSS widgets vertically.
 
 ### Preview
 

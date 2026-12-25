@@ -1,6 +1,8 @@
 import { setupReleaseAnnouncement } from "./release-announcement.js";
 import { setupProjectAnnouncements } from "./project-announcements.js";
 import { createPageReadiness, runPageEnhancements } from "./page-readiness.js";
+import { fetchHTMLContent } from "./content-fetch.js";
+import { createContentQueue, createContentScopes, slotPriority } from "./progressive-content.js";
 import { reconcileLoadingWidgets } from "./widget-loading.js";
 import { setupPresentation } from './presentation.js';
 import { setupDecorations } from './decorations.js';
@@ -26,46 +28,13 @@ import {
     runFrontendDiagnosticStage
 } from "./diagnostics.js";
 
-const PAGE_CONTENT_FETCH_TIMEOUT_MS = 5000;
+const CONFIG_EDITOR_AVAILABILITY_TIMEOUT_MS = 5000;
 
-async function fetchPageContent(pageData) {
-    const fetchStarted = performance.now();
-    frontendDiagnostic("page_content_fetch_start");
-
-    const controller = new AbortController();
-    const timeout = setTimeout(
-        () => controller.abort(),
-        PAGE_CONTENT_FETCH_TIMEOUT_MS
-    );
-
-    try {
-        const response = await fetch(
-            `${pageData.baseURL}/api/pages/${pageData.slug}/content/`,
-            { signal: controller.signal }
-        );
-
-        frontendDiagnostic("page_content_fetch_response", {
-            status: response.status,
-            elapsedMS: performance.now() - fetchStarted,
-        });
-
-        if (!response.ok) {
-            throw new Error(
-                `Failed to load page content: ${response.status} ${response.statusText}`
-            );
-        }
-
-        const bodyStarted = performance.now();
-        const content = await response.text();
-        frontendDiagnostic("page_content_fetch_complete", {
-            length: content.length,
-            elapsedMS: performance.now() - bodyStarted,
-        });
-
-        return content;
-    } finally {
-        clearTimeout(timeout);
-    }
+function fetchPageContent(pageData, signal) {
+    return fetchHTMLContent(`${pageData.baseURL}/api/pages/${pageData.slug}/layout/`, {
+        signal,
+        report: (event, fields) => frontendDiagnostic(`page_content_fetch_${event}`, fields),
+    });
 }
 
 function setupWidgetExpanders(root = document) {
@@ -303,8 +272,8 @@ function syncGroupCriticalStates() {
     }
 }
 
-function setupGroups() {
-    const groups = document.getElementsByClassName("widget-type-group");
+function setupGroups(root = document) {
+    const groups = root.getElementsByClassName("widget-type-group");
 
     if (groups.length == 0) {
         return;
@@ -552,8 +521,8 @@ async function setupCalendars(root = document) {
     return cleanupCallbacks;
 }
 
-async function setupTimers() {
-    const elems = Array.from(document.getElementsByClassName("timer"));
+async function setupTimers(root = document) {
+    const elems = Array.from(root.getElementsByClassName("timer"));
     if (elems.length == 0) return;
 
     const timer = await import('./timer.js');
@@ -617,8 +586,8 @@ async function setup2048Games(root = document) {
     return cleanupCallbacks;
 }
 
-async function setupTodos() {
-    const elems = Array.from(document.getElementsByClassName("todo"));
+async function setupTodos(root = document) {
+    const elems = Array.from(root.getElementsByClassName("todo"));
     if (elems.length == 0) return;
 
     const todo = await import ('./todo.js');
@@ -628,9 +597,9 @@ async function setupTodos() {
     }
 }
 
-async function setupUnitConverters() {
+async function setupUnitConverters(root = document) {
     const elems = Array.from(
-        document.getElementsByClassName("unit-converter")
+        root.getElementsByClassName("unit-converter")
     );
     if (elems.length == 0) return;
 
@@ -641,9 +610,9 @@ async function setupUnitConverters() {
     }
 }
 
-async function setupCalculators() {
+async function setupCalculators(root = document) {
     const elems = Array.from(
-        document.getElementsByClassName("calculator")
+        root.getElementsByClassName("calculator")
     );
     if (elems.length == 0) return;
 
@@ -699,8 +668,12 @@ function cleanupLiveWidget(widgetElement) {
     liveWidgetCleanupCallbacks.delete(widgetElement);
 }
 
-async function initializeContentRoot(root, diagnostics = false) {
+async function initializeContentRoot(root, diagnostics = false, registerCleanup = null) {
     const cleanupCallbacks = [];
+    const collect = (...callbacks) => {
+        if (registerCleanup) callbacks.forEach(registerCleanup);
+        else cleanupCallbacks.push(...callbacks);
+    };
 
     const runStage = (name, callback) => {
         if (diagnostics) {
@@ -720,31 +693,31 @@ async function initializeContentRoot(root, diagnostics = false) {
 
     runStage("popovers", () => setupPopovers(root));
 
-    cleanupCallbacks.push(...runStage("search_boxes", () => setupSearchBoxes(root, registerLiveWidgetCleanup)));
+    collect(...runStage("search_boxes", () => setupSearchBoxes(root, registerCleanup ? null : registerLiveWidgetCleanup)));
 
-    cleanupCallbacks.push(
+    collect(
         ...runStage("carousels", () => setupCarousels(root))
     );
-    cleanupCallbacks.push(
+    collect(
         ...runStage("status_bar_tickers", () => setupStatusBarTickers(root))
     );
 
-    cleanupCallbacks.push(
+    collect(
         ...runStage("widget_expanders", () => setupWidgetExpanders(root))
     );
-    cleanupCallbacks.push(
+    collect(
         ...runStage("image_expanders", () => setupImageExpanders(root))
     );
-    cleanupCallbacks.push(
+    collect(
         ...runStage("trivia", () => setupTrivia(root))
     );
 
     runStage("collapsible_lists", () => setupCollapsibleLists(root));
 
-    cleanupCallbacks.push(
+    collect(
         ...runStage("collapsible_grids", () => setupCollapsibleGrids(root))
     );
-    cleanupCallbacks.push(
+    collect(
         ...runStage("masonries", () => setupMasonries(root))
     );
 
@@ -764,7 +737,7 @@ async function initializeContentRoot(root, diagnostics = false) {
         ["sudokus", () => runAsyncStage("sudokus", () => setupSudokus(root))],
         ["2048_games", () => runAsyncStage("2048_games", () => setup2048Games(root))],
     ], (name, error) => frontendDiagnosticError(`widget_initialize_${name}_error`, error));
-    for (const callbacks of enhancements) cleanupCallbacks.push(...callbacks);
+    for (const callbacks of enhancements) collect(...callbacks);
 
     return cleanupCallbacks;
 }
@@ -973,7 +946,7 @@ async function refreshLiveWidget(widgetID) {
     }
 }
 
-function setupLiveWidgetUpdates(reconcileProjectAnnouncements) {
+function setupLiveWidgetUpdates(reconcileProjectAnnouncements, initialWidgetIDs, requestRefresh = refreshLiveWidget, onOpen = () => {}) {
     if (typeof EventSource === "undefined") {
         frontendDiagnostic("live_updates_unsupported");
         return;
@@ -1045,7 +1018,7 @@ function setupLiveWidgetUpdates(reconcileProjectAnnouncements) {
             window.location.href
         );
 
-        const widgetIDs = new Set();
+        const widgetIDs = new Set(initialWidgetIDs);
         document.querySelectorAll("[data-widget-id]").forEach((widgetElement) => {
             const widgetID = widgetElement.dataset.widgetId;
             if (/^\d+$/.test(widgetID)) {
@@ -1057,8 +1030,43 @@ function setupLiveWidgetUpdates(reconcileProjectAnnouncements) {
             liveUpdateURL.searchParams.append("widget", widgetID);
         }
 
+        if (widgetIDs.size === 0) liveUpdateURL.searchParams.append("widget", "");
+
+        if (document.querySelector("[data-page-status]")) {
+            liveUpdateURL.searchParams.set("page-status", pageData.dashboard.slice(1));
+        }
+
         events = new EventSource(liveUpdateURL.toString());
         const currentEvents = events;
+
+        currentEvents.addEventListener("page-status", event => {
+            if (events !== currentEvents) return;
+
+            let statuses;
+            try {
+                statuses = JSON.parse(event.data);
+            } catch (error) {
+                frontendDiagnosticError("page_status_parse_error", error);
+                return;
+            }
+
+            if (!statuses || typeof statuses !== "object" || Array.isArray(statuses)) {
+                return;
+            }
+
+            for (const link of document.querySelectorAll("[data-page-status]")) {
+                const slug = link.dataset.pageStatus;
+                if (!Object.hasOwn(statuses, slug) || typeof statuses[slug] !== "boolean") {
+                    continue;
+                }
+
+                const degraded = statuses[slug];
+                link.classList.toggle("nav-item-degraded", degraded);
+
+                const indicator = link.querySelector(".nav-item-status");
+                if (indicator) indicator.hidden = !degraded;
+            }
+        });
         if (reconcileProjectAnnouncements) {
             currentEvents.addEventListener("project-announcements", reconcileProjectAnnouncements);
         }
@@ -1067,7 +1075,8 @@ function setupLiveWidgetUpdates(reconcileProjectAnnouncements) {
             reconcileProjectAnnouncements?.();
             cancelRecovery(currentEvents, "native_reopen");
 
-            reconcileLoadingWidgets(document, refreshLiveWidget);
+            onOpen();
+            reconcileLoadingWidgets(document, requestRefresh);
 
             frontendDiagnostic("live_updates_open", {
                 state: currentEvents.readyState,
@@ -1177,7 +1186,7 @@ function setupLiveWidgetUpdates(reconcileProjectAnnouncements) {
                 widget: event.data,
             });
 
-            refreshLiveWidget(event.data);
+            requestRefresh(event.data);
         });
     }
 
@@ -1242,7 +1251,7 @@ function setupConfigEditorLinks() {
                 mode: "same-origin",
                 credentials: "same-origin",
                 cache: "no-store",
-                signal: AbortSignal.timeout(PAGE_CONTENT_FETCH_TIMEOUT_MS),
+                signal: AbortSignal.timeout(CONFIG_EDITOR_AVAILABILITY_TIMEOUT_MS),
             });
             if (!response.ok) {
                 rename("Inspect config");
@@ -1290,17 +1299,30 @@ async function setupPage() {
     const pageContentElement = document.getElementById("page-content");
 
     let pageContent;
+    let queue;
+    let initialLoadPending = true;
+    let initializingFragments = 0;
+    const loadController = new AbortController();
+    const cancelLoad = event => {
+        if (!initialLoadPending && !queue?.busy && initializingFragments === 0) return;
+        if (event.persisted) {
+            window.addEventListener('pageshow', () => window.location.reload(), { once: true });
+        }
+        loadController.abort();
+    };
+    window.addEventListener('pagehide', cancelLoad);
 
     try {
-        pageContent = await fetchPageContent(pageData);
+        pageContent = await fetchPageContent(pageData, loadController.signal);
     } catch (error) {
+        initialLoadPending = false;
+        if (loadController.signal.aborted) return;
         frontendDiagnosticError("page_content_load_error", error);
-
         const pageLoadError = pageElement.querySelector(".page-load-error");
         if (pageLoadError) {
             pageLoadError.hidden = false;
+            pageLoadError.querySelector('[data-page-retry]')?.addEventListener('click', () => window.location.reload(), { once: true });
         }
-
         markPageContentReady();
         return;
     }
@@ -1312,52 +1334,149 @@ async function setupPage() {
         elapsedMS: performance.now() - parseStarted,
     });
 
+    const slots = [...pageContentElement.querySelectorAll('[data-page-widget-slot]')];
+    const slotIDs = slot => (slot.dataset.pageWidgetRenderIds ?? slot.dataset.pageWidgetSlot).split(' ').filter(id => /^\d+$/.test(id));
+    const initializingIDs = new Set(slots.flatMap(slotIDs));
+    const pendingUpdates = new Set();
+    const requestRefresh = id => {
+        if (initializingIDs.has(id)) pendingUpdates.add(id);
+        else refreshLiveWidget(id);
+    };
+
+    // The initial document contains the shell and footer, but no page widget
+    // content. Initialize it once, independently from the arriving fragments.
+    const shellInitialization = runPageEnhancements([
+        ["footer_micro_clocks", () => runFrontendDiagnosticStage("footer_micro_clocks", () => setupFooterMicroClocks())],
+        ["relative_time", () => runFrontendDiagnosticStage("relative_time", () => setupDynamicRelativeTime())],
+        ["shell", () => initializeContentRoot(document, true)],
+    ], (name, error) => frontendDiagnosticError(`page_initialize_${name}_error`, error));
+    for (const slot of slots) {
+        slot.className = 'page-widget-slot';
+        slot.setAttribute('role', 'status');
+        slot.setAttribute('aria-busy', 'true');
+        slot.textContent = 'Loading widget…';
+    }
+
+    markPageContentReady();
+    frontendDiagnostic("page_content_ready", {
+        elapsedMS: performance.now() - setupStarted,
+    }, true);
+    setTimeout(() => setupTruncatedElementTitles(), 50);
+    setTimeout(() => document.body.classList.add("page-columns-transitioned"), 300);
+
+    // Buffer notifications for widgets whose initial DOM isn't ready yet.
+    // Subscribe once to the known page IDs including nested render targets.
+    let liveUpdatesOpened = false;
     try {
-        runFrontendDiagnosticStage("clocks", () => setupClocks());
-        runFrontendDiagnosticStage("footer_micro_clocks", () => setupFooterMicroClocks());
-        runFrontendDiagnosticStage("analog_clocks", () => setupAnalogClocks());
-        runFrontendDiagnosticStage("groups", () => setupGroups());
-        runFrontendDiagnosticStage("relative_time", () => setupDynamicRelativeTime());
-
-        // This runs structural setup synchronously, then waits for independent
-        // optional modules. Attach failure handling before yielding to the browser.
-        const contentInitialization = initializeContentRoot(document, true).catch(error => {
-            frontendDiagnosticError("page_content_initialize_error", error);
+        setupLiveWidgetUpdates(reconcileProjectAnnouncements, initializingIDs, requestRefresh, () => {
+            liveUpdatesOpened = true;
         });
+    } catch (error) {
+        frontendDiagnosticError("page_initialize_live_updates_error", error);
+    }
 
-        markPageContentReady();
-        frontendDiagnostic("page_content_ready", {
-            elapsedMS: performance.now() - setupStarted,
-        }, true);
+    async function initializeFragment(nodes, ids) {
+        const started = performance.now();
+        const scopes = createContentScopes(nodes);
+        await Promise.all(scopes.map(async scope => {
+            const register = callback => {
+                if (typeof callback === 'function' && scope.owner) {
+                    registerLiveWidgetCleanup(scope.owner, callback);
+                }
+            };
+            await runPageEnhancements([
+                ["structure", async () => {
+                    register(setupClocks(scope));
+                    register(setupAnalogClocks(scope));
+                    setupGroups(scope);
+                    await initializeContentRoot(scope, false, register);
+                    setupTruncatedElementTitles(scope);
+                }],
+                ["timers", () => setupTimers(scope)],
+                ["todos", () => setupTodos(scope)],
+                ["unit_converters", () => setupUnitConverters(scope)],
+                ["calculators", () => setupCalculators(scope)],
+            ], (name, error) => frontendDiagnosticError(`page_initialize_${name}_error`, error));
+        }));
+        if (loadController.signal.aborted) return;
+        // Replay only the latest coalesced notification per target. Reconcile
+        // initially loading widgets even if their update preceded subscription.
+        const refreshIDs = new Set();
+        for (const id of ids) {
+            initializingIDs.delete(id);
+            if (pendingUpdates.delete(id)) refreshIDs.add(id);
+        }
+        if (liveUpdatesOpened) {
+            for (const scope of scopes) reconcileLoadingWidgets(scope, id => refreshIDs.add(id));
+        }
+        for (const id of refreshIDs) requestRefresh(id);
+        frontendDiagnostic("page_widget_initialize_complete", {
+            widget: ids[0],
+            elapsedMS: performance.now() - started,
+        });
+    }
 
-        setTimeout(() => setupTruncatedElementTitles(), 50);
-        setTimeout(() => document.body.classList.add("page-columns-transitioned"), 300);
+    async function loadSlot(slot) {
+        const id = slot.dataset.pageWidgetSlot;
+        const ids = slotIDs(slot);
+        slot.setAttribute('aria-busy', 'true');
+        slot.textContent = 'Loading widget…';
+        try {
+            const html = await fetchHTMLContent(
+                `${pageData.baseURL}/api/pages/${encodeURIComponent(pageData.slug)}/widgets/${id}/content/`,
+                { signal: loadController.signal,
+                    report: (event, fields) => frontendDiagnostic(`page_widget_fetch_${event}`, { widget: id, ...fields }) }
+            );
+            loadController.signal.throwIfAborted();
+            // As with the legacy page innerHTML assignment, scripts parsed by
+            // innerHTML remain inert. Preserve raw HTML with multiple roots.
+            const fragment = document.createElement('div');
+            fragment.innerHTML = html;
+            const nodes = [...fragment.childNodes];
+            slot.replaceWith(...nodes);
+            // Initialization is independent of the network queue. Handle any
+            // rejection immediately, even while other fragments are loading.
+            initializingFragments++;
+            const initialization = initializeFragment(nodes, ids).catch(error => {
+                frontendDiagnosticError('page_widget_initialize_error', error, { widget: id });
+            }).finally(() => { initializingFragments--; });
+            return { initialization };
+        } catch (error) {
+            if (loadController.signal.aborted) return;
+            frontendDiagnosticError('page_widget_load_error', error, { widget: id });
+            slot.setAttribute('aria-busy', 'false');
+            slot.textContent = 'Unable to load widget. ';
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'glance-button';
+            retry.textContent = 'Retry';
+            retry.addEventListener('click', () => {
+                if ([401, 403, 404].includes(error.status)) {
+                    window.location.reload();
+                    return;
+                }
+                retry.disabled = true;
+                queue.enqueue(slot).then(result => result?.initialization).catch(error => {
+                    frontendDiagnosticError('page_widget_initialize_error', error, { widget: id });
+                });
+            }, { once: true });
+            slot.append(retry);
+        }
+    }
 
-        // Give the browser a rendering opportunity before starting other widget
-        // families. This also works in background tabs where animation frames pause.
-        await new Promise(resolve => setTimeout(resolve, 0));
-
-        await runPageEnhancements([
-            ["live_updates", async () => {
-                // Preserve the DOM initialization/replacement boundary. Persistent
-                // controls below are static widgets and do not delay live updates.
-                await contentInitialization;
-                runFrontendDiagnosticStage("live_updates", () => setupLiveWidgetUpdates(reconcileProjectAnnouncements));
-            }],
-            ["timers", () => runFrontendDiagnosticAsyncStage("timers", () => setupTimers())],
-            ["todos", () => runFrontendDiagnosticAsyncStage("todos", () => setupTodos())],
-            ["unit_converters", () => runFrontendDiagnosticAsyncStage("unit_converters", () => setupUnitConverters())],
-            ["calculators", () => runFrontendDiagnosticAsyncStage("calculators", () => setupCalculators())],
-        ], (name, error) => frontendDiagnosticError(`page_initialize_${name}_error`, error));
+    queue = createContentQueue({ signal: loadController.signal, priority: slotPriority, load: loadSlot });
+    try {
+        const results = await Promise.all(slots.map(slot => queue.enqueue(slot)));
+        await Promise.all([shellInitialization, ...results.map(result => result?.initialization)]);
     } finally {
-        markPageContentReady();
-        pageElement.dataset.enhancementsReady = "true";
-
-        frontendDiagnostic("page_setup_complete", {
-            elapsedMS: performance.now() - setupStarted,
-        }, true);
-
-        captureFrontendPerformanceSnapshot("page_setup_complete");
+        initialLoadPending = false;
+        if (!loadController.signal.aborted) {
+            pageElement.dataset.enhancementsReady = "true";
+            frontendDiagnostic("page_setup_complete", {
+                elapsedMS: performance.now() - setupStarted,
+            }, true);
+            captureFrontendPerformanceSnapshot("page_setup_complete");
+        }
     }
 }
 

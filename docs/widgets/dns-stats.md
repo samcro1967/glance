@@ -65,6 +65,8 @@ Required when using AdGuard Home, where the password is the one used to log into
 
 For Pi-hole version 6+, this field is required if you have set a password to log into Pi-hole. You can either use the password you use to log into the admin dashboard or the application password, which can be found in `Settings -> Web Interface / API -> Configure app password`.
 
+Passwords containing quotes, backslashes, Unicode, or other special characters are supported. Supply the original password using valid YAML string syntax; Glance handles JSON encoding for the authentication request automatically.
+
 ### `token`
 Required when using Pi-hole major version 5 or earlier. The API token which can be found in `Settings -> API -> Show API token`.
 
@@ -76,6 +78,8 @@ Required when using Control D and sent as a bearer token to its reporting API.
 Whether to hide the graph showing the number of queries over time.
 
 The graph displays the last 24 hours. AdGuard Home can return daily statistics when retention exceeds seven days. When daily data is returned, Glance automatically suppresses the hourly graph and displays an explanation while preserving summary metrics and top blocked domains. The graph returns automatically when hourly data becomes available again. The configured `hide-graph` setting is not changed.
+
+Pi-hole v6 may return fewer than 24 hours of history after a new installation or restart. Glance displays the available history, padding earlier missing intervals with zeros and retaining the latest 144 ten-minute samples. Valid empty history does not generate a partial-content warning. Failed or malformed history responses still retain the existing error handling.
 
 ### `hide-top-domains`
 Whether to hide the list of top blocked domains.

@@ -98,12 +98,6 @@ func (widget *monitorWidget) update(ctx context.Context) {
 		status := &statuses[i]
 		site.Status = status
 
-		if status.Error != nil && site.ErrorURL != "" {
-			site.URL = site.ErrorURL
-		} else if site.SiteStatusRequest != nil {
-			site.URL = site.DefaultURL
-		}
-
 		if status.Error != nil {
 			site.StatusText = "Error"
 			site.StatusStyle = "error"
@@ -114,6 +108,12 @@ func (widget *monitorWidget) update(ctx context.Context) {
 
 		if site.StatusStyle == "error" {
 			widget.HasFailing = true
+		}
+
+		if site.StatusStyle == "error" && site.ErrorURL != "" {
+			site.URL = site.ErrorURL
+		} else if site.SiteStatusRequest != nil {
+			site.URL = site.DefaultURL
 		}
 	}
 

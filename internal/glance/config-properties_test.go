@@ -81,7 +81,7 @@ auth:
       password: secret
 widget-defaults:
   global:
-    proxy: http://proxy.invalid
+    cache: 5m
 decorations:
   enabled: false
   light-colors: ["#ffffff"]

@@ -58,12 +58,14 @@ pages:
 
           - type: group
             widgets:
-              - type: reddit
-                subreddit: technology
-                show-thumbnails: true
-              - type: reddit
-                subreddit: selfhosted
-                show-thumbnails: true
+              - type: rss
+                title: Technology
+                feeds:
+                  - url: https://www.theverge.com/rss/index.xml
+              - type: rss
+                title: Self Hosted
+                feeds:
+                  - url: https://selfh.st/rss/
 
       - size: small
         widgets:

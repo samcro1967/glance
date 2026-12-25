@@ -191,6 +191,45 @@ fi
         self.assertNotIn("dist/release-metadata.json", result.stdout)
         self.assertNotIn(".glance-editor-browser.interrupted", result.stdout)
 
+    def test_deployment_health_readiness(self):
+        self.shim("curl", """
+echo "${@: -1}" >> "$GLANCE_TRACE"
+cat "$(dirname "$0")/http-code"
+exit "$(cat "$(dirname "$0")/http-exit")"
+""")
+        recipe = (
+            "test-deploy-health:\n"
+            "\t@set -euo pipefail; $(deploy_http_ready); "
+            "test \"$$http_ok\" -eq 1\n"
+        )
+        for status, curl_exit, expected, attempts in (
+            ("200", 0, True, 1),
+            ("302", 0, False, 2),
+            ("303", 0, False, 2),
+            ("503", 0, False, 2),
+            ("000", 7, False, 2),
+            ("200", 18, False, 2),
+        ):
+            with self.subTest(status=status, curl_exit=curl_exit):
+                self.trace.unlink(missing_ok=True)
+                (self.boundaries / "http-code").write_text(status)
+                (self.boundaries / "http-exit").write_text(str(curl_exit))
+                result = self.make(
+                    "test-deploy-health",
+                    "DEPLOY_RETRIES=2",
+                    "DEPLOY_RETRY_DELAY=0",
+                    overrides=recipe,
+                )
+                self.assertEqual(
+                    result.returncode == 0,
+                    expected,
+                    result.stdout + result.stderr,
+                )
+                self.assertEqual(
+                    self.trace.read_text().splitlines(),
+                    ["http://127.0.0.1:8092/api/healthz"] * attempts,
+                )
+
     def test_invalid_inputs_are_rejected_before_fetch_or_branch_switch(self):
         self.git("switch", "-q", "dev")
         body = self.repo / ".git" / "PR description.md"

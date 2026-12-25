@@ -66,12 +66,6 @@ func editorProviderText(node *yaml.Node, key string) string {
 	return ""
 }
 
-func editorProviderFlag(node *yaml.Node, key string) bool {
-	var enabled bool
-	field := editorProviderField(node, key)
-	return field != nil && (field.Decode(&enabled) != nil || enabled)
-}
-
 // Each entry names the fields read by that provider's request construction.
 // Browser links, icons and presentation URLs never contribute network origins.
 func (base *widgetBase) configureEditorProviderPolicy(node *yaml.Node) error {
@@ -126,23 +120,7 @@ func (base *widgetBase) configureEditorProviderPolicy(node *yaml.Node) error {
 	case "server-stats":
 		addCollection("servers", func(server *yaml.Node) string { return editorProviderText(server, "url") })
 	case "rss":
-		valid := true
-		addCollection("feeds", func(feed *yaml.Node) string {
-			valid = valid && !editorProviderFlag(feed, "use-playwright")
-			return editorProviderText(feed, "url")
-		})
-		if !valid {
-			return errEditorProviderDestination
-		}
-	case "reddit":
-		// Official app authentication uses the two known service origins.
-		// A browser, remote relay or forward proxy has its own request policy.
-		auth := editorProviderField(node, "app-auth")
-		if editorProviderFlag(node, "use-playwright") || editorProviderField(node, "proxy") != nil ||
-			editorProviderText(node, "request-url-template") != "" || editorProviderText(auth, "id") == "" {
-			return errEditorProviderDestination
-		}
-		endpoints = append(endpoints, "https://www.reddit.com", "https://oauth.reddit.com")
+		addCollection("feeds", func(feed *yaml.Node) string { return editorProviderText(feed, "url") })
 	case "docker", "docker-containers":
 		source := editorProviderText(node, "sock-path")
 		if strings.Contains(source, "://") {

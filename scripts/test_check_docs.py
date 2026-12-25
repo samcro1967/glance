@@ -36,12 +36,12 @@ class DocumentationValidatorTests(unittest.TestCase):
     def test_html_link_parser(self):
         parser = docs.LinkParser()
         parser.feed(
-            "<a href=\"docs/playwright.md#verification\">Guide</a>"
+            "<a href=\"docs/configuration.md#retired-integrations\">Guide</a>"
             "<a name=\"legacy-anchor\"></a>"
         )
         self.assertEqual(
             parser.links,
-            ["docs/playwright.md#verification"],
+            ["docs/configuration.md#retired-integrations"],
         )
         self.assertIn("legacy-anchor", parser.ids)
 

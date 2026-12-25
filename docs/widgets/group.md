@@ -11,15 +11,19 @@ Groups can contain other groups for nested tab navigation. A `split-column` widg
 ```yaml
 - type: group
   widgets:
-    - type: reddit
-      subreddit: gamingnews
-      show-thumbnails: true
+    - type: rss
+      title: PC Gamer
       collapse-after: 6
-    - type: reddit
-      subreddit: games
-    - type: reddit
-      subreddit: pcgaming
-      show-thumbnails: true
+      feeds:
+        - url: https://www.pcgamer.com/rss/
+    - type: rss
+      title: Games
+      feeds:
+        - url: https://www.eurogamer.net/feed
+    - type: rss
+      title: Rock Paper Shotgun
+      feeds:
+        - url: https://www.rockpapershotgun.com/feed
 ```
 
 ### Preview
@@ -105,13 +109,18 @@ Use a [YAML anchor](https://support.atlassian.com/bitbucket-cloud/docs/yaml-anch
 - type: group
   widgets:
     - &shared-properties
-      type: reddit
-      subreddit: gamingnews
-      show-thumbnails: true
+      type: rss
       collapse-after: 6
-    - subreddit: games
+      title: PC Gamer
+      feeds:
+        - url: https://www.pcgamer.com/rss/
+    - title: Rock Paper Shotgun
+      feeds:
+        - url: https://www.rockpapershotgun.com/feed
       <<: *shared-properties
-    - subreddit: pcgaming
+    - title: Eurogamer
+      feeds:
+        - url: https://www.eurogamer.net/feed
       <<: *shared-properties
 ```
 

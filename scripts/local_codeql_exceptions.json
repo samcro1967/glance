@@ -20,7 +20,7 @@
     "rationale": "The session cookie follows effective HTTPS and trusts forwarded scheme only from a configured proxy.",
     "sources": {
       "internal/glance/auth.go": "74c8a18af376cf517d0b2b70f9d1249951b0a5c8415e87b51e76ef26b3b7522f",
-      "internal/glance/glance.go": "29f54bff5d446fe9bb263d51611ac4525a49d1b2791ac7f2aa4a1a68e0ac25c3",
+      "internal/glance/glance.go": "dd47ef4ad729cfb93a9ae55e6392d370f7cbc5e23081ee8a6ff0c9ebadd31a7a",
       "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
     },
     "flow": ""
@@ -33,7 +33,7 @@
     "fingerprint": "e379853315e3557c:1",
     "rationale": "The OIDC flow cookie follows effective HTTPS and trusts forwarded scheme only from a configured proxy.",
     "sources": {
-      "internal/glance/glance.go": "29f54bff5d446fe9bb263d51611ac4525a49d1b2791ac7f2aa4a1a68e0ac25c3",
+      "internal/glance/glance.go": "dd47ef4ad729cfb93a9ae55e6392d370f7cbc5e23081ee8a6ff0c9ebadd31a7a",
       "internal/glance/oidc-auth.go": "e030c65bdd83d48bc10b63b64c76a9bc7f3fa3c45c432b4c23e3c5edb3048a12",
       "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
     },
@@ -47,7 +47,7 @@
     "fingerprint": "be4856e1b65cbedf:1",
     "rationale": "OIDC flow cleanup uses the same effective HTTPS, cookie path and cookie identity as flow setup.",
     "sources": {
-      "internal/glance/glance.go": "29f54bff5d446fe9bb263d51611ac4525a49d1b2791ac7f2aa4a1a68e0ac25c3",
+      "internal/glance/glance.go": "dd47ef4ad729cfb93a9ae55e6392d370f7cbc5e23081ee8a6ff0c9ebadd31a7a",
       "internal/glance/oidc-auth.go": "e030c65bdd83d48bc10b63b64c76a9bc7f3fa3c45c432b4c23e3c5edb3048a12",
       "internal/glance/trusted-proxy.go": "5113bcea38cac76ffd9a117eb037f45224bf248624b086c7e5fc201bdb2842fb"
     },
@@ -75,9 +75,9 @@
     "sources": {
       "internal/glance/http-request-policy.go": "09817195355504849a4f1fdfd871c19d6218788c54b8a4fa954338547f2ae291",
       "internal/glance/monitor-resource.go": "b523e17d3d2f40e4e42e7015bc97af077e247eed6a14e0530ad11b8141a22296",
-      "internal/glance/widget-monitor.go": "e17fcd3be46e6b0387481a30ff07045b72a1895ed284bd89a46bdc8afc3954e8",
+      "internal/glance/widget-monitor.go": "0bb8ca3303101ff8b8e4a669b25fea8ee90a47ba02e557d73ddc6ab5a3c82230",
       "internal/glance/widget-utils.go": "3e6b603c9f0dd680bf176afbd9dfd6455117f7687555964d06cdc800dd2dea68",
-      "internal/glance/config-fields.go": "4bf5c8592daa113771d091dd2b00d876d66fc5378791e927743b229b9993a8fb"
+      "internal/glance/config-fields.go": "1d2fa242ffcde48a021de8afdaef47ccf98fd2e0d56c490bad79976ed174dcac"
     },
     "flow": ""
   },
@@ -101,12 +101,12 @@
     "fingerprint": "476cad14e71262b5:1",
     "rationale": "Server-validated artwork references are read from serialized JSON and assigned to an explicitly created image src property.",
     "sources": {
-      "internal/glance/config-fields.go": "4bf5c8592daa113771d091dd2b00d876d66fc5378791e927743b229b9993a8fb",
+      "internal/glance/config-fields.go": "1d2fa242ffcde48a021de8afdaef47ccf98fd2e0d56c490bad79976ed174dcac",
       "internal/glance/decorations.go": "9e5ac38d8a4ef26d3abe113872e644eada09c8ae9172e2b6b8d8195a620efd8b",
-      "internal/glance/glance.go": "29f54bff5d446fe9bb263d51611ac4525a49d1b2791ac7f2aa4a1a68e0ac25c3",
+      "internal/glance/glance.go": "dd47ef4ad729cfb93a9ae55e6392d370f7cbc5e23081ee8a6ff0c9ebadd31a7a",
       "internal/glance/resource-proxy.go": "e741a5c9815713679bea03b122b634ee52201851f77fd352ee6a45b7b9b25473",
       "internal/glance/static/js/decorations.js": "6ac78c5c3ad1f53edc50039db385398afc66591613d1bc0bdb45d5fcff1e371c",
-      "internal/glance/templates/page.html": "955364618aed1900a8d9e43f847904e60c3c173f7fdb0d1d48a6c8d705b57b17",
+      "internal/glance/templates/page.html": "69932453b798876d051a0ae6370a6f1948599d54e17378a5721daa909f58b3bd",
       "internal/glance/theme.go": "0d64b5235d9c85c8317f5e12018cd4c54c40a5a415ad5bea4742ac67fff2e959"
     },
     "flow": "a8e4028171f45305464ed0e03ee679bf87f8afca5c84f35f0a3fbf3f70d97792"
