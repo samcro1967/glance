@@ -167,6 +167,8 @@ The path to the Docker socket. This can also be a [remote socket](https://docs.d
 
 Values starting with `tcp://`, `http://`, or `https://` target a remote Docker endpoint. `tcp://` uses HTTP. The default ports are 80 for HTTP and 443 for HTTPS. Other values are Unix socket paths.
 
+Local Unix socket connections are closed after each Docker API request. Remote TCP, HTTP and HTTPS endpoints continue to use the shared HTTP connection pool. No additional configuration is required.
+
 ### `category`
 Filter to only the containers which have this category specified via the `glance.category` label. Useful if you want to have multiple containers widgets, each showing a different set of containers.
 

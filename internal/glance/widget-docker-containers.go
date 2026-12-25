@@ -426,6 +426,9 @@ func fetchDockerContainersFromSource(
 		requestBaseURL = "http://docker"
 		transport := defaultHTTPTransport.Clone()
 		transport.Proxy = nil
+		// This transport belongs to a single Docker socket request.
+		// Do not retain an idle connection that cannot be reused.
+		transport.DisableKeepAlives = true
 		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var dialer net.Dialer
 			return dialer.DialContext(ctx, "unix", source)
