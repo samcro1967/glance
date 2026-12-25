@@ -35,12 +35,6 @@ var diagnosticSteps = []diagnosticStep{
 		},
 	},
 	{
-		name: "resolve reddit.com",
-		fn: func() (string, error) {
-			return testDNSResolution("reddit.com")
-		},
-	},
-	{
 		name: "resolve twitch.tv",
 		fn: func() (string, error) {
 			return testDNSResolution("twitch.tv")

@@ -9,8 +9,8 @@ import (
 // preserve the distinction between an omitted value and an explicit zero,
 // false, or empty value.
 type widgetDefaultsConfig struct {
-	Global widgetDefaultValues            `yaml:"global"`
-	Types  map[string]widgetDefaultValues `yaml:"types"`
+	Global widgetDefaultValues `yaml:"global"`
+	Types  widgetDefaultTypes  `yaml:"types"`
 }
 
 type widgetDefaultValues struct {
@@ -29,7 +29,6 @@ type widgetDefaultValues struct {
 	AllowInsecure     *bool              `yaml:"allow-insecure"`
 	Headers           map[string]string  `yaml:"headers"`
 	BasicAuth         *basicAuthDefaults `yaml:"basic-auth"`
-	Proxy             *proxyOptionsField `yaml:"proxy"`
 }
 
 type basicAuthDefaults struct {
@@ -81,9 +80,6 @@ func (d widgetDefaultValues) configuredCapabilities() []widgetCapability {
 	}
 	if d.BasicAuth != nil {
 		capabilities = append(capabilities, widgetCapabilityBasicAuth)
-	}
-	if d.Proxy != nil {
-		capabilities = append(capabilities, widgetCapabilityProxy)
 	}
 
 	return capabilities
@@ -176,10 +172,6 @@ type widgetBasicAuthSetter interface {
 	setDefaultBasicAuth(basicAuthDefaults)
 }
 
-type widgetProxySetter interface {
-	setDefaultProxy(proxyOptionsField) error
-}
-
 type widgetNewTabSetter interface {
 	setDefaultNewTab(bool)
 }
@@ -203,7 +195,7 @@ func resolveWidgetInstanceDefaults(candidate widget, base *widgetBase, defaults 
 		// A presentation default can still apply to that widget.
 		builtin := builtinWidgetDefaults[kind]
 		resolved.Headers, resolved.BasicAuth = builtin.Headers, builtin.BasicAuth
-		resolved.AllowInsecure, resolved.Proxy = builtin.AllowInsecure, builtin.Proxy
+		resolved.AllowInsecure = builtin.AllowInsecure
 		resolved.Timeout, resolved.Limit = builtin.Timeout, builtin.Limit
 		resolved.Cache, resolved.CacheCron = builtin.Cache, builtin.CacheCron
 	}
@@ -257,9 +249,6 @@ func overlayWidgetDefaultValues(base, override widgetDefaultValues) widgetDefaul
 	}
 	if override.BasicAuth != nil {
 		base.BasicAuth = override.BasicAuth
-	}
-	if override.Proxy != nil {
-		base.Proxy = override.Proxy
 	}
 	return base
 }
@@ -379,16 +368,6 @@ func applyWidgetCapabilityDefaults(candidate widget, defaults widgetDefaultsConf
 		widgetSupportsCapability(widgetDefaultsType(candidate), widgetCapabilityBasicAuth, widgetCapabilityScopeType) {
 		if setter, ok := candidate.(widgetBasicAuthSetter); ok {
 			setter.setDefaultBasicAuth(*resolved.BasicAuth)
-		}
-	}
-
-	if resolved.Proxy != nil &&
-		widgetSupportsCapability(widgetDefaultsType(candidate), widgetCapabilityProxy, widgetCapabilityScopeType) &&
-		!base.configuredFields["proxy"] {
-		if setter, ok := candidate.(widgetProxySetter); ok {
-			if err := setter.setDefaultProxy(*resolved.Proxy); err != nil {
-				return err
-			}
 		}
 	}
 

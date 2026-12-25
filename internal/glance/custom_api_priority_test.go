@@ -2,6 +2,7 @@ package glance
 
 import (
 	"context"
+	"html"
 	"html/template"
 	"math"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"gopkg.in/yaml.v3"
 )
 
 func TestPriorityCustomAPIOptionsTypedDefaultsAndJSON(t *testing.T) {
@@ -252,5 +254,131 @@ func TestPriorityCustomAPITemplateSubrequestMissingReturnsExecutionError(t *test
 	_, err := fetchAndRenderCustomAPIRequest(context.Background(), nil, nil, nil, tmpl)
 	if err == nil || !strings.Contains(err.Error(), `subrequest with key "missing" has not been defined`) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestPriorityCustomAPIUnixTimezones(t *testing.T) {
+	locations := []*time.Location{
+		time.UTC,
+		time.FixedZone("UTC-6", -6*60*60),
+		time.FixedZone("UTC+5:30", 5*60*60+30*60),
+		time.FixedZone("UTC+9", 9*60*60),
+	}
+
+	cases := []struct {
+		value string
+		unix  int64
+	}{
+		{"1700000000", 1700000000},
+		{"-1", -1},
+		{"0", 0},
+		{"invalid", 0},
+		{"9223372036854775808", 0},
+	}
+
+	for _, loc := range locations {
+		t.Run(loc.String(), func(t *testing.T) {
+			for _, tc := range cases {
+				got := customAPIFuncParseTimeInLocation("UNIX", tc.value, loc)
+				want := time.Unix(tc.unix, 0).In(loc)
+				if !got.Equal(want) || got.Location() != loc {
+					t.Errorf("Unix input %q = %v (%v), want %v (%v)",
+						tc.value, got, got.Location(), want, loc)
+				}
+			}
+		})
+	}
+
+	const source = `{{ "1700000000" | parseTime "unix" | formatTime "2006-01-02 15:04:05 -0700" }}|{{ "1700000000" | parseLocalTime "unix" | formatTime "2006-01-02 15:04:05 -0700" }}|{{ "invalid" | parseTime "unix" | formatTime "2006-01-02 15:04:05 -0700" }}|{{ "invalid" | parseLocalTime "unix" | formatTime "2006-01-02 15:04:05 -0700" }}`
+
+	tmpl := template.Must(template.New("unix-timezones").Funcs(customAPITemplateFuncs).Parse(source))
+
+	var output strings.Builder
+	if err := tmpl.Execute(&output, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	const layout = "2006-01-02 15:04:05 -0700"
+	want := strings.Join([]string{
+		"2023-11-14 22:13:20 +0000",
+		time.Unix(1700000000, 0).In(time.Local).Format(layout),
+		"1970-01-01 00:00:00 +0000",
+		time.Unix(0, 0).In(time.Local).Format(layout),
+	}, "|")
+
+	if got := html.UnescapeString(output.String()); got != want {
+		t.Fatalf("Unix timezone pipeline = %q, want %q", got, want)
+	}
+}
+
+func TestPriorityCustomAPIFloatOrYAML(t *testing.T) {
+	const source = `
+options:
+  positive: 5
+  negative: -4
+  zero: 0
+  fraction: 2.5
+  quoted: "5"
+  boolean: true
+  null-value: null
+  sequence: [1, 2]
+  mapping: {value: 5}
+`
+
+	var config struct {
+		Options customAPIOptions `yaml:"options"`
+	}
+
+	if err := yaml.Unmarshal([]byte(source), &config); err != nil {
+		t.Fatal(err)
+	}
+
+	const fallback = 99.5
+
+	cases := []struct {
+		key  string
+		want float64
+	}{
+		{"positive", 5},
+		{"negative", -4},
+		{"zero", 0},
+		{"fraction", 2.5},
+		{"quoted", fallback},
+		{"boolean", fallback},
+		{"null-value", fallback},
+		{"sequence", fallback},
+		{"mapping", fallback},
+		{"missing", fallback},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.key, func(t *testing.T) {
+			if got := config.Options.FloatOr(tc.key, fallback); got != tc.want {
+				t.Errorf("FloatOr(%q) = %v, want %v", tc.key, got, tc.want)
+			}
+		})
+	}
+
+	if got := config.Options.IntOr("positive", 99); got != 5 {
+		t.Fatalf("IntOr after FloatOr = %d, want 5", got)
+	}
+	if got := config.Options.IntOr("fraction", 99); got != 99 {
+		t.Fatalf("IntOr float mismatch = %d, want 99", got)
+	}
+	if got := config.Options.StringOr("quoted", "fallback"); got != "5" {
+		t.Fatalf("StringOr quoted number = %q, want 5", got)
+	}
+
+	const templateSource = `{{ .Options.FloatOr "positive" 99.5 }}|{{ .Options.FloatOr "negative" 99.5 }}|{{ .Options.FloatOr "zero" 99.5 }}|{{ .Options.FloatOr "fraction" 99.5 }}|{{ .Options.FloatOr "quoted" 99.5 }}|{{ .Options.FloatOr "missing" 99.5 }}`
+
+	tmpl := template.Must(template.New("float-or-yaml").Funcs(customAPITemplateFuncs).Parse(templateSource))
+
+	var output strings.Builder
+	if err := tmpl.Execute(&output, &config); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := output.String(), "5|-4|0|2.5|99.5|99.5"; got != want {
+		t.Fatalf("FloatOr template = %q, want %q", got, want)
 	}
 }

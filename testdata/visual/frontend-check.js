@@ -309,6 +309,18 @@ async function main() {
         });
       };
 
+      window.__glanceTestPageStatus = statuses => {
+        const source = instances.at(-1);
+        if (!source || source.readyState !== ControlledEventSource.OPEN ||
+            !new URL(source.url).searchParams.has("page-status")) {
+          throw new Error("Page-status subscription missing");
+        }
+        source.dispatch("page-status", {
+          type: "page-status",
+          data: JSON.stringify(statuses)
+        });
+      };
+
       window.__glanceTestLiveUpdateError = () => {
         const source = instances.at(-1);
         if (!source) {
@@ -330,6 +342,67 @@ async function main() {
         });
       };
     });
+
+    await openPage(page, "/utilities", coveragePath);
+
+    const assertPageStatus = async degraded => {
+      await page.evaluate(value => {
+        window.__glanceTestPageStatus({ "layout-composition": value });
+      }, degraded);
+
+      await page.waitForFunction(value => {
+        const tabs = Array.from(document.querySelectorAll(
+          "[data-page-status=layout-composition]"
+        ));
+        return tabs.length === 2 &&
+          tabs.every(tab => {
+            const badge = tab.querySelector(".nav-item-status");
+            return !tab.classList.contains("nav-item-current") &&
+              tab.classList.contains("nav-item-degraded") === value &&
+              badge && badge.hidden === !value;
+          }) &&
+          !document.querySelector(".nav-item-degraded:not([data-page-status])");
+      }, degraded, { timeout: 10000 });
+    };
+
+    await assertPageStatus(true);
+
+    const desktopBadge = page.locator(
+      ".desktop-navigation [data-page-status=layout-composition] .nav-item-status"
+    );
+    await desktopBadge.waitFor({ state: "visible" });
+
+    await page.waitForFunction(() => {
+      const tab = document.querySelector(
+        ".desktop-navigation [data-page-status=layout-composition]"
+      );
+      const probe = document.createElement("span");
+      probe.style.color = "var(--color-negative)";
+      tab.append(probe);
+      const matches = getComputedStyle(tab).color === getComputedStyle(probe).color;
+      probe.remove();
+      return matches;
+    });
+
+    await assertPageStatus(false);
+    await desktopBadge.waitFor({ state: "hidden" });
+
+    await page.setViewportSize({ width: 430, height: 900 });
+    await page.locator(".mobile-navigation-page-links-input").locator("xpath=..").click();
+
+    const mobileBadge = page.locator(
+      ".mobile-navigation-page-links [data-page-status=layout-composition] .nav-item-status"
+    );
+
+    await assertPageStatus(true);
+    await mobileBadge.waitFor({ state: "visible" });
+    await assertPageStatus(false);
+    await mobileBadge.waitFor({ state: "hidden" });
+
+    await page.locator(".mobile-navigation-page-links-input").locator("xpath=..").click();
+    await page.setViewportSize(VIEWPORT);
+
+    console.log("PASS inactive page degraded status, desktop/mobile indicators and recovery");
 
     await openPage(page, '/layout-composition', coveragePath);
 
@@ -1031,7 +1104,8 @@ async function main() {
     if (!criticalChildID || !/^\d+$/.test(criticalChildID)) {
       throw new Error('Group critical-state fixture has no valid child widget ID');
     }
-    const groupPageURL = `${BASE_URL}/api/pages/layout-composition/content/`;
+    const initialGroupID = await page.locator('.visual-fixture-group').getAttribute('data-widget-id');
+    const groupPageURL = `${BASE_URL}/api/pages/layout-composition/widgets/${initialGroupID}/content/`;
     const criticalChildURL = `${BASE_URL}/api/widgets/${criticalChildID}/content/`;
     let childCritical = true;
     const groupStatusResponse = async route => {
@@ -1073,10 +1147,26 @@ async function main() {
       }, { critical, selected }, { timeout: 10000 });
       console.log(`PASS group critical tab ${stage}`);
     };
-    await page.route(groupPageURL, groupStatusResponse);
+    let releaseInitialGroup;
+    const initialGroupGate = new Promise(resolve => { releaseInitialGroup = resolve; });
+    const delayedGroupResponse = async route => {
+      await initialGroupGate;
+      await groupStatusResponse(route);
+    };
+    await page.route(groupPageURL, delayedGroupResponse);
     await page.route(criticalChildURL, groupStatusResponse);
     try {
-      await openPage(page, '/layout-composition', coveragePath);
+      const groupRequestStarted = page.waitForRequest(groupPageURL);
+      const opening = openPage(page, '/layout-composition', coveragePath);
+      await Promise.race([groupRequestStarted, opening.then(() => {
+        throw new Error('Page completed without requesting the controlled group fragment');
+      })]);
+      const deferredNotification = page.waitForResponse(criticalChildURL);
+      await page.evaluate(id => window.__glanceTestLiveUpdate(id), criticalChildID);
+      releaseInitialGroup();
+      await opening;
+      await deferredNotification;
+      console.log('PASS live update received before initial group content was replayed');
       await page.mouse.move(0, 0);
       await assertGroupStatus(true, false, 'initial hidden');
       await secondTab.hover();
@@ -1095,7 +1185,8 @@ async function main() {
       await assertGroupStatus(false, false, 'live hidden recovery');
       await secondTab.click();
     } finally {
-      await page.unroute(groupPageURL, groupStatusResponse);
+      releaseInitialGroup();
+      await page.unroute(groupPageURL, delayedGroupResponse);
       await page.unroute(criticalChildURL, groupStatusResponse);
     }
 
@@ -1350,6 +1441,104 @@ async function main() {
     console.log("PASS theme picker scrollbar cleanup");
     console.log("PASS theme picker accessibility state synchronization");
 
+    const specialTheme = "Ocean #1? / 50%";
+    const specialThemePath = `/api/set-theme/${encodeURIComponent(specialTheme)}`;
+
+    const selectThemePreset = async key => {
+      await themePicker.hover();
+      const preset = page.locator(
+        `.theme-choices .theme-preset[data-key="${key}"]:visible`
+      ).first();
+      await preset.waitFor({ state: "visible", timeout: 10000 });
+      await preset.click({ timeout: 10000 });
+    };
+
+    const assertFailedThemeChange = async failureType => {
+      const matcher = url => url.pathname.startsWith("/api/set-theme/");
+      let attemptedURL;
+
+      const failRequest = async route => {
+        attemptedURL = route.request().url();
+        if (failureType === "network") {
+          await route.abort("failed");
+        } else {
+          await route.fulfill({
+            status: 500,
+            body: "Simulated theme service failure"
+          });
+        }
+      };
+
+      await page.route(matcher, failRequest);
+      try {
+        await Promise.all([
+          page.waitForEvent("dialog", { timeout: 10000 }).then(async dialog => {
+            const message = dialog.message();
+            await dialog.dismiss();
+            if (!message.startsWith("Failed to set theme")) {
+              throw new Error(`Unexpected theme failure dialog: ${message}`);
+            }
+          }),
+          selectThemePreset(specialTheme)
+        ]);
+      } finally {
+        await page.unroute(matcher, failRequest);
+      }
+
+      if (!attemptedURL || new URL(attemptedURL).pathname !== specialThemePath) {
+        throw new Error(`Theme key was not correctly encoded: ${attemptedURL}`);
+      }
+
+      if (await page.locator("html").getAttribute("data-theme") !== targetTheme) {
+        throw new Error(`Theme changed despite ${failureType} failure`);
+      }
+
+      await assertThemePickerAccessibility(targetTheme);
+      console.log(`PASS theme picker preserves selected theme after ${failureType} failure`);
+    };
+
+    await assertFailedThemeChange("HTTP");
+    await assertFailedThemeChange("network");
+
+    const specialThemeResponsePromise = page.waitForResponse(response =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === specialThemePath,
+      { timeout: 10000 }
+    );
+
+    await selectThemePreset(specialTheme);
+
+    const specialThemeResponse = await specialThemeResponsePromise;
+    if (!specialThemeResponse.ok()) {
+      throw new Error(`Special-character theme failed: ${specialThemeResponse.status()}`);
+    }
+
+    await page.waitForFunction(
+      key => document.documentElement.dataset.theme === key,
+      specialTheme,
+      { timeout: 10000 }
+    );
+    await assertThemePickerAccessibility(specialTheme);
+
+    console.log("PASS theme picker recovers after HTTP and network failures");
+    console.log("PASS theme picker encodes special-character preset keys");
+
+    await openPage(page, "/themes/theme-components", coveragePath);
+    if (await page.locator("html").getAttribute("data-theme") !== specialTheme) {
+      throw new Error("Special-character theme did not persist across navigation");
+    }
+    await assertThemePickerAccessibility(specialTheme);
+    console.log("PASS special-character theme persistence");
+
+    await selectThemePreset(targetTheme);
+    await page.waitForFunction(
+      key => document.documentElement.dataset.theme === key,
+      targetTheme,
+      { timeout: 10000 }
+    );
+    await assertThemePickerAccessibility(targetTheme);
+
+
     await openPage(page, '/themes/theme-components', coveragePath);
     const themedWidget = page.locator('.widget').filter({
       has: page.getByRole('heading', { name: 'Typography', exact: true })
@@ -1580,7 +1769,7 @@ async function main() {
 
     console.log('PASS cross-scheme page theme semantics');
 
-    const utilitiesContentURL = `${BASE_URL}/api/pages/utilities/content/`;
+    const utilitiesContentURL = `${BASE_URL}/api/pages/utilities/widgets/*/content/`;
 
     await page.route(utilitiesContentURL, async route => {
       const response = await route.fetch();
@@ -1589,7 +1778,8 @@ async function main() {
       const matches = body.match(pattern);
 
       if (!matches) {
-        throw new Error('Unit converter catalog was not found in utilities page content');
+        await route.fulfill({ response, body });
+        return;
       }
 
       const corruptedBody = body.replace(pattern, `$1{invalid-json$2`);
@@ -2310,7 +2500,7 @@ async function main() {
 
     console.log('PASS contained frontend failure diagnostics');
 
-    const failedPageContentURL = `${BASE_URL}/api/pages/layout-composition/content/`;
+    const failedPageContentURL = `${BASE_URL}/api/pages/layout-composition/layout/`;
     const failedPageBodySentinel = 'PAGE_CONTENT_500_BODY_MUST_NOT_BE_RENDERED';
 
     await page.route(failedPageContentURL, async route => {
@@ -2401,11 +2591,22 @@ async function main() {
     }
     console.log('PASS page-content HTTP failure recovery');
 
-    const timedOutPageContentURL = `${BASE_URL}/api/pages/feeds-content/content/`;
+    await Promise.all([
+      page.waitForEvent('load'),
+      page.locator('[data-page-retry]').click(),
+    ]);
+    await page.locator('#page[data-enhancements-ready="true"]').waitFor({ timeout: 10000 });
+    if (await page.locator('.page-load-error').isVisible()) throw new Error('Manual page retry failed');
+    console.log('PASS manual page-content retry');
+
+    const timedOutPageContentURL = `${BASE_URL}/api/pages/feeds-content/layout/`;
     let timedOutPageContentDiagnostic;
 
-    await page.route(timedOutPageContentURL, async () => {
-      await new Promise(() => {});
+    let releaseTimedOutRoute;
+    const timedOutRouteReleased = new Promise(resolve => { releaseTimedOutRoute = resolve; });
+    await page.route(timedOutPageContentURL, async route => {
+      await timedOutRouteReleased;
+      await route.abort().catch(() => {});
     });
 
     const timedOutPageContentDiagnosticPromise = page.waitForResponse(response => {
@@ -2425,13 +2626,13 @@ async function main() {
         timedOutPageContentDiagnostic = batch.events?.find(
           event =>
             event.event === 'page_content_load_error' &&
-            event.detail?.includes('AbortError')
+            event.detail?.includes('TimeoutError') && event.detail?.includes('response headers')
         );
         return timedOutPageContentDiagnostic !== undefined;
       } catch {
         return false;
       }
-    });
+    }, { timeout: 45000 });
 
     const timedOutPageResponse = await page.goto(`${BASE_URL}/feeds-content`, {
       waitUntil: 'domcontentloaded',
@@ -2446,10 +2647,11 @@ async function main() {
 
     await page.locator('#page.content-ready[aria-busy="false"]').waitFor({
       state: 'attached',
-      timeout: 10000
+      timeout: 40000
     });
 
     await timedOutPageContentDiagnosticPromise;
+    releaseTimedOutRoute();
     await page.unroute(timedOutPageContentURL);
 
     const timedOutPageLoadError = page.locator('.page-load-error');
@@ -2513,6 +2715,20 @@ async function main() {
     mobilePage.on('pageerror', error => {
       mobileBrowserErrors.push(error.message);
     });
+
+    await openPage(mobilePage, "/utilities", coveragePath);
+
+    await mobilePage.waitForFunction(() => {
+      const tab = document.querySelector(
+        ".mobile-navigation-page-links [data-page-status=layout-composition]"
+      );
+      return tab &&
+        tab.classList.contains("nav-item-degraded") &&
+        !tab.classList.contains("nav-item-current") &&
+        !tab.querySelector(".nav-item-status").hidden;
+    }, null, { timeout: 30000 });
+
+    console.log("PASS native live-update connection reports inactive degraded page");
 
     await openPage(mobilePage, '/layout-composition', coveragePath);
 
@@ -2747,6 +2963,7 @@ async function main() {
     await mobileContext.close();
 
     await require('./decorations-browser').runDecorationChecks(browser, BASE_URL);
+    await require('./page-content-network').runPageContentNetworkChecks(browser, BASE_URL);
     writeCoverage(coveragePath);
   } finally {
     if (browser) await browser.close();

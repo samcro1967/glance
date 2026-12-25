@@ -107,7 +107,7 @@ func configEditorScalarField(owner reflect.Type, key string, field configPropert
 	case "navigation-url", "monitor-site-link":
 		return "url"
 	case "search-shortcut-url", "market-link-template", "search-bang-template", "search-engine-template",
-		"hacker-news-comments-template", "reddit-comments-template", "video-link-template", "docker-label-flag":
+		"hacker-news-comments-template", "video-link-template", "docker-label-flag":
 		return field.semantic
 	case "timezone":
 		return "timezone"
@@ -158,8 +158,6 @@ func configEditorFieldAllowed(key string, field configPropertyField) bool {
 			return key == "name" && typ == reflect.TypeFor[string]()
 		case "hide-default-mountpoints":
 			return key == "hide-mountpoints-by-default" && typ == reflect.TypeFor[bool]()
-		case "existing-reddit-proxy":
-			return key == "proxy" && typ == reflect.TypeFor[proxyOptionsField]()
 		case "navigation-url", "timezone":
 			return !configEditorHardProtectedKey(key) && typ == reflect.TypeFor[string]()
 		case "monitor-site-link":
@@ -174,7 +172,7 @@ func configEditorFieldAllowed(key string, field configPropertyField) bool {
 			return key == "url" && typ == reflect.TypeFor[string]()
 		case "search-engine-template":
 			return key == "search-engine" && typ == reflect.TypeFor[string]()
-		case "hacker-news-comments-template", "reddit-comments-template":
+		case "hacker-news-comments-template":
 			return key == "comments-url-template" && typ == reflect.TypeFor[string]()
 		case "video-link-template":
 			return key == "video-url-template" && typ == reflect.TypeFor[string]()
@@ -235,7 +233,7 @@ func configEditorLiteralNavigationField(key string, field configPropertyField, n
 		return configEditorSafeSearchShortcutURL(node.Value)
 	case "market-link-template":
 		return configEditorSafeMarketLinkTemplate(node.Value)
-	case "search-bang-template", "search-engine-template", "hacker-news-comments-template", "reddit-comments-template", "video-link-template":
+	case "search-bang-template", "search-engine-template", "hacker-news-comments-template", "video-link-template":
 		_, ok := configEditorText(field.semantic, node.Value)
 		return ok
 	}
@@ -267,7 +265,7 @@ func configEditorHardProtectedKey(key string) bool {
 	for _, part := range strings.Split(key, "-") {
 		switch part {
 		case "secret", "secrets", "token", "tokens", "password", "passwords", "key", "keys", "credential", "credentials", "auth", "proxy", "file",
-			"path", "host", "insecure", "command", "template", "html", "playwright",
+			"path", "host", "insecure", "command", "template", "html",
 			"validation", "browser", "cookie", "cookies", "location", "content", "script", "permissions",
 			"user", "id", "account", "tls", "cert", "certificate":
 			return true
@@ -563,7 +561,7 @@ func visitConfigEditorScalars(owner reflect.Value, path []configEditStep, visit 
 			}
 		}
 	case reflect.Map:
-		if owner.Type() == reflect.TypeFor[map[string]widgetDefaultValues]() {
+		if owner.Type() == reflect.TypeFor[widgetDefaultTypes]() {
 			// Registered defaults are optional named mappings. Reflect a zero
 			// owner for an absent key without materializing it in configuration.
 			for _, key := range slices.Sorted(maps.Keys(widgetRegistry)) {
@@ -614,7 +612,7 @@ func configEditorReflectOwner(owner reflect.Value, parts []configEditStep) refle
 			namedSettings = false
 			continue
 		}
-		if owner.Type() == reflect.TypeFor[map[string]widgetDefaultValues]() {
+		if owner.Type() == reflect.TypeFor[widgetDefaultTypes]() {
 			if _, supported := widgetRegistry[part.key]; !supported {
 				return reflect.Value{}
 			}
@@ -687,7 +685,7 @@ func readConfigEditorScalar(owner reflect.Value, key string) (configEditorScalar
 		scalar.value = value.String()
 		return scalar, configEditorSafeNavigationURL(value.String())
 	case "search-shortcut-url", "market-link-template", "search-bang-template", "search-engine-template",
-		"hacker-news-comments-template", "reddit-comments-template", "video-link-template":
+		"hacker-news-comments-template", "video-link-template":
 		text := value.String()
 		// Search initialize converts placeholders and named engines to
 		// browser-ready links. Source proof needs the original YAML spelling.
@@ -860,8 +858,6 @@ func configEditorText(kind, value string) (string, bool) {
 		return value, builtIn || configEditorSafeBrowserTemplate(value, "{QUERY}")
 	case "hacker-news-comments-template":
 		return value, configEditorSafeBrowserTemplate(value, "{POST-ID}")
-	case "reddit-comments-template":
-		return value, configEditorSafeBrowserTemplate(value, "{SUBREDDIT}", "{POST-ID}", "{POST-PATH}")
 	case "video-link-template":
 		return value, configEditorSafeBrowserTemplate(value, "{VIDEO-ID}")
 	case "docker-label-flag":

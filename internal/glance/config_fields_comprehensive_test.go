@@ -1,7 +1,6 @@
 package glance
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -111,96 +110,6 @@ func TestComprehensiveCustomIconField(t *testing.T) {
 	}
 	if !got.AutoInvert {
 		t.Fatal("yaml icon should auto invert")
-	}
-}
-
-func TestComprehensiveProxyOptionsField(t *testing.T) {
-	var empty proxyOptionsField
-	if err := yaml.Unmarshal([]byte("{}"), &empty); err != nil {
-		t.Fatal(err)
-	}
-	if empty.client != nil {
-		t.Fatal("empty proxy should not create client")
-	}
-
-	var scalar proxyOptionsField
-	if err := yaml.Unmarshal([]byte("http://proxy.example.invalid:8080"), &scalar); err != nil {
-		t.Fatal(err)
-	}
-	if scalar.client == nil || scalar.client.Timeout != defaultClientTimeout {
-		t.Fatal("scalar proxy client defaults not set")
-	}
-	observed, ok := scalar.client.Transport.(observedRoundTripper)
-	if !ok {
-		t.Fatalf("transport type = %T, want observedRoundTripper", scalar.client.Transport)
-	}
-	if observed.diagnostics != outboundHTTPDiagnostics {
-		t.Fatal("proxy client does not use process-wide outbound HTTP diagnostics")
-	}
-
-	tr, ok := observed.transport.(*http.Transport)
-	if !ok || tr.Proxy == nil {
-		t.Fatal("proxy transport not configured")
-	}
-	if tr == defaultHTTPTransport || tr == defaultInsecureHTTPTransport {
-		t.Fatal("proxy client must use an independent transport")
-	}
-	if tr.MaxIdleConnsPerHost != defaultHTTPTransport.MaxIdleConnsPerHost {
-		t.Fatalf(
-			"proxy MaxIdleConnsPerHost = %d, want %d",
-			tr.MaxIdleConnsPerHost,
-			defaultHTTPTransport.MaxIdleConnsPerHost,
-		)
-	}
-	if tr.IdleConnTimeout != defaultHTTPTransport.IdleConnTimeout {
-		t.Fatalf(
-			"proxy IdleConnTimeout = %s, want %s",
-			tr.IdleConnTimeout,
-			defaultHTTPTransport.IdleConnTimeout,
-		)
-	}
-	if tr.TLSClientConfig != nil && tr.TLSClientConfig.InsecureSkipVerify {
-		t.Fatal("scalar proxy unexpectedly allows insecure TLS")
-	}
-
-	var mapping proxyOptionsField
-	if err := yaml.Unmarshal([]byte("url: https://proxy.example.invalid\nallow-insecure: true\ntimeout: 9s\n"), &mapping); err != nil {
-		t.Fatal(err)
-	}
-	if mapping.client == nil || mapping.client.Timeout != 9*time.Second {
-		t.Fatalf("timeout=%v", mapping.client)
-	}
-	observed, ok = mapping.client.Transport.(observedRoundTripper)
-	if !ok {
-		t.Fatalf("transport type = %T, want observedRoundTripper", mapping.client.Transport)
-	}
-	if observed.diagnostics != outboundHTTPDiagnostics {
-		t.Fatal("insecure proxy client does not use process-wide outbound HTTP diagnostics")
-	}
-
-	tr, ok = observed.transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("underlying transport type = %T, want *http.Transport", observed.transport)
-	}
-	if tr == defaultHTTPTransport || tr == defaultInsecureHTTPTransport {
-		t.Fatal("insecure proxy client must use an independent transport")
-	}
-	if tr.TLSClientConfig == nil || !tr.TLSClientConfig.InsecureSkipVerify {
-		t.Fatal("allow-insecure not applied")
-	}
-	if tr.MaxIdleConnsPerHost != defaultInsecureHTTPTransport.MaxIdleConnsPerHost {
-		t.Fatalf(
-			"insecure proxy MaxIdleConnsPerHost = %d, want %d",
-			tr.MaxIdleConnsPerHost,
-			defaultInsecureHTTPTransport.MaxIdleConnsPerHost,
-		)
-	}
-	if tr.IdleConnTimeout != defaultInsecureHTTPTransport.IdleConnTimeout {
-		t.Fatalf(
-			"insecure proxy IdleConnTimeout = %s, want %s",
-			tr.IdleConnTimeout,
-			defaultInsecureHTTPTransport.IdleConnTimeout,
-		)
 	}
 }
 

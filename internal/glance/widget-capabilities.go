@@ -20,7 +20,6 @@ const (
 	widgetCapabilityAllowInsecure     widgetCapability = "allow-insecure"
 	widgetCapabilityHeaders           widgetCapability = "headers"
 	widgetCapabilityBasicAuth         widgetCapability = "basic-auth"
-	widgetCapabilityProxy             widgetCapability = "proxy"
 )
 
 type widgetCapabilityScope uint8

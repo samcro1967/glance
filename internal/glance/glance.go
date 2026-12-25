@@ -735,6 +735,7 @@ func (a *application) resolveUserDefinedAssetPath(path string) string {
 }
 
 type templateRequestData struct {
+	HideFooter                     bool
 	Theme                          *themeProperties
 	ThemeChoices                   []*themeProperties
 	GlobalCustomCSSFile            string
@@ -751,7 +752,9 @@ type templateRequestData struct {
 type templateData struct {
 	App                      *application
 	Page                     *page
+	PageLayoutOnly           bool
 	NavigationPages          []*page
+	PageDegraded             map[string]bool
 	Dashboards               []*dashboard
 	Dashboard                *dashboard
 	DashboardPath            string
@@ -843,6 +846,7 @@ func (a *application) renderPage(
 		App:             a,
 		Page:            page,
 		NavigationPages: navigationPages,
+		PageDegraded:    collectPageStatusSources(navigationPages).snapshot(),
 		Dashboards: a.authorization.authorizedDashboards(
 			session.AuthorizationIdentity,
 			a.dashboards,
@@ -851,6 +855,7 @@ func (a *application) renderPage(
 		DashboardPath: dashboardPath,
 	}
 	a.populateTemplateRequestData(&data.Request, r, page)
+	data.Request.HideFooter = session.Method == authMethodGuest && a.Config.Auth.Guest.HideFooter
 	if a.Config.Server.ConfigInspector.Enabled {
 		data.ShowConfigInspector = a.canInspectConfig(session)
 		data.CheckConfigEditor = data.ShowConfigInspector && a.canOfferConfigEditor(r, session)
@@ -1062,32 +1067,44 @@ func pagePointers(pages []page) []*page {
 	return result
 }
 
-func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Request) {
+// authorizePageContent applies the same session and page access boundary to
+// both full-page and progressive content requests.
+func (a *application) authorizePageContent(w http.ResponseWriter, r *http.Request) *page {
 	session, authenticated := a.authorizeSession(w, r)
 	if !authenticated {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error": "Unauthorized"}`))
-		return
+		return nil
 	}
 
 	page, exists := a.slugToPage[r.PathValue("page")]
 	if !exists {
 		w.WriteHeader(http.StatusNotFound)
-		return
+		return nil
 	}
 
 	if !a.authorization.canAccessPage(session.AuthorizationIdentity, page) {
 		w.WriteHeader(http.StatusNotFound)
-		return
+		return nil
 	}
 
 	a.setAuthenticatedDynamicResponseHeaders(w)
+	return page
+}
+
+func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Request) {
+	page := a.authorizePageContent(w, r)
+	if page == nil {
+		return
+	}
+
 	pageData := templateData{
 		Page: page,
 	}
 
 	var err error
 	var responseBytes bytes.Buffer
+	renderStarted := time.Now()
 
 	func() {
 		lockWaitStarted := time.Now()
@@ -1105,6 +1122,7 @@ func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	setContentRenderTiming(w, renderStarted)
 	_, _ = w.Write(responseBytes.Bytes())
 }
 
@@ -1202,6 +1220,7 @@ func (a *application) renderNotFound(
 	data := templateData{
 		App:             a,
 		NavigationPages: navigationPages,
+		PageDegraded:    collectPageStatusSources(navigationPages).snapshot(),
 		Dashboards: a.authorization.authorizedDashboards(
 			session.AuthorizationIdentity,
 			a.dashboards,
@@ -1210,6 +1229,7 @@ func (a *application) renderNotFound(
 		DashboardPath: dashboardPath,
 	}
 	a.populateTemplateRequestData(&data.Request, r, nil)
+	data.Request.HideFooter = session.Method == authMethodGuest && a.Config.Auth.Guest.HideFooter
 
 	if a.RequiresAuth && session.DisplayName != "" {
 		data.Request.AuthDisplayName = session.DisplayName
@@ -1289,7 +1309,7 @@ func (a *application) handleWidgetContentRequest(w http.ResponseWriter, r *http.
 
 	a.setAuthenticatedDynamicResponseHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(renderWidget(widget)))
+	_, _ = w.Write([]byte(prioritizeWidgetImages(string(renderWidget(widget)))))
 }
 
 func (a *application) handleWidgetExpandedRequest(w http.ResponseWriter, r *http.Request) {
@@ -1404,6 +1424,8 @@ func (a *application) router() http.Handler {
 	}
 
 	mux.HandleFunc("GET /api/pages/{page}/content/{$}", a.handlePageContentRequest)
+	mux.HandleFunc("GET /api/pages/{page}/layout/{$}", a.handlePageLayoutRequest)
+	mux.HandleFunc("GET /api/pages/{page}/widgets/{widget}/content/{$}", a.handlePageWidgetContentRequest)
 
 	if !a.Config.Theme.DisablePicker {
 		mux.HandleFunc("POST /api/set-theme/{key}", a.handleThemeChangeRequest)

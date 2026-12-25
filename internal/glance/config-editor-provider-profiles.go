@@ -66,7 +66,7 @@ func configEditorProviderProfileType(kind string) bool {
 	switch kind {
 	case "arr", "calendar", "change-detection", "custom-api", "dilbert", "dns-stats", "docker", "docker-containers",
 		"environment", "extension", "ics-events", "latest-media", "lobsters", "markdown", "media-history", "monitor", "now-playing",
-		"prometheus", "reddit", "releases", "repository", "rss", "seerr", "server-stats", "torrenting":
+		"prometheus", "releases", "repository", "rss", "seerr", "server-stats", "torrenting":
 		return true
 	default:
 		return false

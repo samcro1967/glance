@@ -19,6 +19,7 @@ type configPropertyDiagnostic struct {
 	Property    string
 	WidgetType  string
 	Replacement string
+	Retired     bool
 }
 
 func (d configPropertyDiagnostic) deprecated() bool { return d.Replacement != "" }
@@ -26,7 +27,7 @@ func (d configPropertyDiagnostic) deprecated() bool { return d.Replacement != ""
 func configValidationIssues(c *config) []error {
 	issues := append([]error(nil), c.recoverableErrors...)
 	for _, diagnostic := range c.propertyDiagnostics {
-		if !diagnostic.deprecated() {
+		if !diagnostic.deprecated() && !diagnostic.Retired {
 			issue := diagnostic.configDiagnostic
 			issues = append(issues, &issue)
 		}
@@ -37,7 +38,9 @@ func configValidationIssues(c *config) []error {
 func logConfigPropertyDiagnostics(diagnostics []configPropertyDiagnostic) {
 	for _, d := range diagnostics {
 		status, action := "unknown", "ignored"
-		if d.deprecated() {
+		if d.Retired {
+			status = "retired"
+		} else if d.deprecated() {
 			status, action = "deprecated", "supported"
 		}
 		attrs := []any{"file", d.File, "line", d.Line, "path", d.Path,
@@ -82,6 +85,7 @@ type configPropertyScanner struct {
 	fields      map[reflect.Type]map[string]configPropertyField
 	active      map[*yaml.Node]bool
 	seen        map[string]bool
+	retired     func(*yaml.Node)
 }
 
 func inspectConfigProperties(contents []byte, parsed *parsedYAMLConfig, observe ...func(*yaml.Node)) ([]configPropertyDiagnostic, error) {
@@ -228,26 +232,35 @@ func configYAMLProperties(node *yaml.Node, active map[*yaml.Node]bool) []configY
 	return properties
 }
 
-func (s *configPropertyScanner) report(key *yaml.Node, path, widgetType, replacement string) {
+func (s *configPropertyScanner) report(key *yaml.Node, path, widgetType, replacement string, retired bool) {
 	location := configSourceLocation{Line: key.Line}
 	if original, ok := s.parsed.sourceLocation(key.Line); ok {
 		location = original
 	}
 	// An anchor can be reused many times. Warn once per source key and widget
 	// type in this load, while still checking each use against its own schema.
-	identity := fmt.Sprintf("%s:%d:%d:%s:%s:%s", location.File, location.Line, key.Column, key.Value, widgetType, replacement)
+	identity := fmt.Sprintf("%s:%d:%d:%s:%s:%s:%t", location.File, location.Line, key.Column, key.Value, widgetType, replacement, retired)
 	if s.seen[identity] {
 		return
 	}
 	s.seen[identity] = true
 	message := fmt.Sprintf("unknown configuration property %q at %s; ignored by this version", key.Value, path)
-	if replacement != "" {
+	if retired {
+		message = fmt.Sprintf("retired configuration at %s; ignored by this version, remove the legacy entry", path)
+	} else if replacement != "" {
 		message = fmt.Sprintf("deprecated configuration property %q at %s; use %q instead", key.Value, path, replacement)
 	}
 	s.diagnostics = append(s.diagnostics, configPropertyDiagnostic{
 		configDiagnostic: configDiagnostic{File: location.File, Line: location.Line, Message: message},
-		Path:             path, Property: key.Value, WidgetType: widgetType, Replacement: replacement,
+		Path:             path, Property: key.Value, WidgetType: widgetType, Replacement: replacement, Retired: retired,
 	})
+}
+
+func (s *configPropertyScanner) reportRetired(key, value *yaml.Node, path, widgetType string) {
+	if s.retired != nil {
+		s.retired(value)
+	}
+	s.report(key, path, widgetType, "", true)
 }
 
 func (s *configPropertyScanner) walk(node *yaml.Node, t reflect.Type, path, widgetType string) {
@@ -274,6 +287,15 @@ func (s *configPropertyScanner) walk(node *yaml.Node, t reflect.Type, path, widg
 				}
 				var candidate widget
 				if t == reflect.TypeFor[widgets]() {
+					if meta.Type == retiredRedditType {
+						for _, property := range configYAMLProperties(item, make(map[*yaml.Node]bool)) {
+							if property.key.Value == "type" {
+								s.reportRetired(property.key, item, fmt.Sprintf("%s[%d]", path, index), meta.Type)
+								break
+							}
+						}
+						continue
+					}
 					if descriptor, ok := widgetRegistry[meta.Type]; ok {
 						candidate = descriptor.constructor()
 					}
@@ -302,7 +324,13 @@ func (s *configPropertyScanner) walk(node *yaml.Node, t reflect.Type, path, widg
 	properties := configYAMLProperties(node, make(map[*yaml.Node]bool))
 	if t.Kind() == reflect.Map {
 		for _, property := range properties {
-			s.walk(property.value, t.Elem(), configPropertyPath(path, property.key.Value), widgetType)
+			childPath := configPropertyPath(path, property.key.Value)
+			if (t == reflect.TypeFor[widgetDefaultTypes]() && property.key.Value == retiredRedditType) ||
+				(t == reflect.TypeFor[configEditorProviderProfiles]() && retiredRedditProfile(property.key.Value, property.value)) {
+				s.reportRetired(property.key, property.value, childPath, retiredRedditType)
+				continue
+			}
+			s.walk(property.value, t.Elem(), childPath, widgetType)
 		}
 		return
 	}
@@ -321,11 +349,17 @@ func (s *configPropertyScanner) walk(node *yaml.Node, t reflect.Type, path, widg
 		childPath := configPropertyPath(path, name)
 		field, known := fields[name]
 		if !known {
-			s.report(property.key, childPath, widgetType, "")
+			if (t == reflect.TypeFor[config]() && name == "playwright") ||
+				(t == reflect.TypeFor[rssFeedRequest]() && name == "use-playwright") ||
+				(t == reflect.TypeFor[widgetDefaultValues]() && path == "widget-defaults.global" && name == "proxy") {
+				s.reportRetired(property.key, property.value, childPath, widgetType)
+			} else {
+				s.report(property.key, childPath, widgetType, "", false)
+			}
 			continue // One warning for an ignored subtree; do not inspect its values.
 		}
 		if field.replacement != "" {
-			s.report(property.key, childPath, widgetType, field.replacement)
+			s.report(property.key, childPath, widgetType, field.replacement, false)
 		}
 		s.walk(property.value, field.typeOf, childPath, widgetType)
 	}

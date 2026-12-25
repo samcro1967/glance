@@ -230,6 +230,16 @@ body {
     translate: 0 -250%;
 }
 
+/* Progressive slots occupy their final layout positions until replaced. */
+.page-widget-slot {
+    min-height: 5rem;
+    padding: 1rem;
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    color: var(--color-text-subdue);
+}
+
 .page-load-error {
     min-height: 100%;
     display: flex;
@@ -863,6 +873,29 @@ body::-webkit-scrollbar-thumb {
             ) 18%,
             transparent
         );
+}
+
+.nav-item.nav-item-degraded,
+.nav-item.nav-item-degraded:not(.nav-item-current):hover,
+.nav-item.nav-item-degraded.nav-item-current {
+    color: var(--color-negative);
+}
+
+.nav-item-status {
+    flex-shrink: 0;
+    margin-inline-start: 0.6rem;
+    font-weight: 700;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    width: 1.5rem;
+    height: 1.5rem;
+    font-size: 1.1rem;
+    line-height: 1.3rem;
+    text-align: center;
+}
+
+.nav-item-status[hidden] {
+    display: none;
 }
 
 /* Modern keyboard focus without permanently decorating controls. */

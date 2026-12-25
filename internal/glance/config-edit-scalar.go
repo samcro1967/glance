@@ -423,10 +423,6 @@ func describeConfigEdit(document *configEditDocument, baseline *compiledConfigEd
 			return configEditProperty{}, errConfigEditSource
 		}
 	}
-	if widgetKind == "reddit" && len(selector.parts) == 1 && selector.parts[0].key == "proxy" && field == "timeout" &&
-		!configEditRedditProxyMapping(document, baseline, beforeTree, path, owner, expandedOwner) {
-		return configEditProperty{}, errConfigEditSource
-	}
 	if owner == nil || expandedOwner == nil {
 		if property, ok := document.missingMapping(path, beforeTree, field, scalar); ok {
 			return property, nil

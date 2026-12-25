@@ -76,15 +76,21 @@ pages:
           - type: split-column
             max-columns: 3
             widgets:
-              - type: reddit
-                subreddit: selfhosted
+              - type: rss
+                title: Self Hosted
                 collapse-after: 15
-              - type: reddit
-                subreddit: homelab
+                feeds:
+                  - url: https://selfh.st/rss/
+              - type: rss
+                title: Home Lab
                 collapse-after: 15
-              - type: reddit
-                subreddit: sysadmin
+                feeds:
+                  - url: https://www.jeffgeerling.com/blog.xml
+              - type: rss
+                title: Infrastructure
                 collapse-after: 15
+                feeds:
+                  - url: https://blog.cloudflare.com/rss/
 ```
 </details>
 <br>
@@ -110,18 +116,26 @@ pages:
           - type: split-column
             max-columns: 4
             widgets:
-              - type: reddit
-                subreddit: selfhosted
+              - type: rss
+                title: Self Hosted
                 collapse-after: 15
-              - type: reddit
-                subreddit: homelab
+                feeds:
+                  - url: https://selfh.st/rss/
+              - type: rss
+                title: Home Lab
                 collapse-after: 15
-              - type: reddit
-                subreddit: linux
+                feeds:
+                  - url: https://www.jeffgeerling.com/blog.xml
+              - type: rss
+                title: Linux
                 collapse-after: 15
-              - type: reddit
-                subreddit: sysadmin
+                feeds:
+                  - url: https://www.phoronix.com/rss.php
+              - type: rss
+                title: Infrastructure
                 collapse-after: 15
+                feeds:
+                  - url: https://blog.cloudflare.com/rss/
 ```
 </details>
 <br>
@@ -147,28 +161,44 @@ pages:
           - type: split-column
             max-columns: 5
             widgets:
-              - &subreddit-settings
-                type: reddit
-                subreddit: selfhosted
+              - &feed-settings
+                type: rss
                 collapse-after: 5
-              - subreddit: homelab
-                <<: *subreddit-settings
-              - subreddit: linux
-                <<: *subreddit-settings
-              - subreddit: sysadmin
-                <<: *subreddit-settings
-              - subreddit: DevOps
-                <<: *subreddit-settings
-              - subreddit: Networking
-                <<: *subreddit-settings
-              - subreddit: DataHoarding
-                <<: *subreddit-settings
-              - subreddit: OpenSource
-                <<: *subreddit-settings
-              - subreddit: Privacy
-                <<: *subreddit-settings
-              - subreddit: FreeSoftware
-                <<: *subreddit-settings
+                title: Self Hosted
+                feeds:
+                  - url: https://selfh.st/rss/
+              - title: Technology
+                feeds:
+                  - url: https://www.theverge.com/rss/index.xml
+                <<: *feed-settings
+              - title: Home Lab
+                feeds:
+                  - url: https://www.jeffgeerling.com/blog.xml
+                <<: *feed-settings
+              - title: Infrastructure
+                feeds:
+                  - url: https://blog.cloudflare.com/rss/
+                <<: *feed-settings
+              - title: Linux
+                feeds:
+                  - url: https://www.phoronix.com/rss.php
+                <<: *feed-settings
+              - title: PC Gamer
+                feeds:
+                  - url: https://www.pcgamer.com/rss/
+                <<: *feed-settings
+              - title: Rock Paper Shotgun
+                feeds:
+                  - url: https://www.rockpapershotgun.com/feed
+                <<: *feed-settings
+              - title: Games
+                feeds:
+                  - url: https://www.eurogamer.net/feed
+                <<: *feed-settings
+              - title: Markets
+                feeds:
+                  - url: https://feeds.content.dowjones.io/public/rss/mw_topstories
+                <<: *feed-settings
 ```
 </details>
 <br>

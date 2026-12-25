@@ -14,7 +14,7 @@ import (
 )
 
 func TestComprehensiveNewWidgetAllKnownTypes(t *testing.T) {
-	types := []string{"calendar", "calendar-legacy", "ics-events", "clock", "analog-clock", "weather", "bookmarks", "iframe", "markdown", "html", "hacker-news", "releases", "videos", "markets", "stocks", "reddit", "rss", "monitor", "prometheus", "twitch-top-games", "twitch-channels", "lobsters", "change-detection", "repository", "search", "extension", "group", "dns-stats", "split-column", "custom-api", "docker-containers", "server-stats", "timer", "to-do", "unit-converter", "calculator", "minesweeper", "sudoku", "2048", "stack", "status-bar", "word-of-the-day", "quote-of-the-day", "trivia", "on-this-day", "animal-of-the-day"}
+	types := []string{"calendar", "calendar-legacy", "ics-events", "clock", "analog-clock", "weather", "bookmarks", "iframe", "markdown", "html", "hacker-news", "releases", "videos", "markets", "stocks", "rss", "monitor", "prometheus", "twitch-top-games", "twitch-channels", "lobsters", "change-detection", "repository", "search", "extension", "group", "dns-stats", "split-column", "custom-api", "docker-containers", "server-stats", "timer", "to-do", "unit-converter", "calculator", "minesweeper", "sudoku", "2048", "stack", "status-bar", "word-of-the-day", "quote-of-the-day", "trivia", "on-this-day", "animal-of-the-day"}
 	seen := map[uint64]bool{}
 	for _, typ := range types {
 		t.Run(typ, func(t *testing.T) {
@@ -619,7 +619,7 @@ func TestGroupCriticalStateBrowserContract(t *testing.T) {
 		}
 	}
 
-	setupStart := strings.Index(pageSource, "function setupGroups()")
+	setupStart := strings.Index(pageSource, "function setupGroups(root = document)")
 	lazyStart := strings.Index(pageSource, "function setupLazyImages")
 	if setupStart == -1 || lazyStart == -1 || lazyStart <= setupStart {
 		t.Fatal("page.js group setup boundaries not found")
@@ -781,13 +781,15 @@ func TestStatusBarTickerBrowserContract(t *testing.T) {
 		`statusBar.removeEventListener("pointerup", handlePointerUp)`,
 		`return cleanupCallbacks`,
 		`...runStage("status_bar_tickers", () => setupStatusBarTickers(root))`,
-		`async function initializeContentRoot(root, diagnostics = false)`,
+		`async function initializeContentRoot(root, diagnostics = false, registerCleanup = null)`,
 		`const cleanupCallbacks = await initializeContentRoot(widgetElement)`,
 		`event.pointerType !== "mouse"`,
 		`event.target.closest("a")`,
 		`link.blur()`,
 		`"status_bar_tickers"`,
-		`const contentInitialization = initializeContentRoot(document, true)`,
+		`["shell", () => initializeContentRoot(document, true)]`,
+		`await initializeContentRoot(scope, false, register)`,
+		`registerLiveWidgetCleanup(scope.owner, callback)`,
 	}
 
 	for _, fragment := range required {
@@ -955,7 +957,7 @@ func TestSearchOpenDomainsBrowserContract(t *testing.T) {
 	pageSource := string(pageJS)
 	for _, fragment := range []string{
 		`import { setupSearchBoxes } from './search.js';`,
-		`runStage("search_boxes", () => setupSearchBoxes(root, registerLiveWidgetCleanup))`,
+		`runStage("search_boxes", () => setupSearchBoxes(root, registerCleanup ? null : registerLiveWidgetCleanup))`,
 	} {
 		if !strings.Contains(pageSource, fragment) {
 			t.Fatalf("page.js missing Search composition contract fragment %q", fragment)

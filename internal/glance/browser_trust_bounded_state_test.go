@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestSafeExternalURLRejectsUnsafeSchemes(t *testing.T) {
@@ -99,43 +97,6 @@ func TestCustomAPIRegexpCacheIsBounded(t *testing.T) {
 	}
 	if got := cache.len(); got != customAPIRegexpCacheCapacity {
 		t.Fatalf("cache length = %d, want %d", got, customAPIRegexpCacheCapacity)
-	}
-}
-
-func TestProxyOptionsScalarRetainsURL(t *testing.T) {
-	var field proxyOptionsField
-	if err := yaml.Unmarshal([]byte("http://user:secret@proxy.example.com:8080\n"), &field); err != nil {
-		t.Fatal(err)
-	}
-	if field.URL != "http://user:secret@proxy.example.com:8080" {
-		t.Fatalf("URL = %q, want scalar proxy URL", field.URL)
-	}
-}
-
-func TestRedditProxyRouteIdentityDoesNotExposeCredentials(t *testing.T) {
-	route := redditProxyRouteIdentity("http://user:secret@proxy.example.com:8080")
-	if strings.Contains(route, "user") || strings.Contains(route, "secret") || strings.Contains(route, "proxy.example.com") {
-		t.Fatalf("route identity exposed proxy details: %q", route)
-	}
-	if route == redditProxyRouteIdentity("http://other:secret@proxy.example.com:8080") {
-		t.Fatal("distinct proxy routes produced the same identity")
-	}
-}
-
-func TestRedditGuestTokenRouteStateIsBounded(t *testing.T) {
-	redditGuestTokenRoutes.Lock()
-	redditGuestTokenRoutes.states = make(map[string]*redditGuestTokenRouteState)
-	redditGuestTokenRoutes.Unlock()
-
-	for index := 0; index < redditGuestTokenRouteStateLimit+16; index++ {
-		redditGuestTokenRouteStateFor(fmt.Sprintf("route-%d", index))
-	}
-
-	redditGuestTokenRoutes.Lock()
-	got := len(redditGuestTokenRoutes.states)
-	redditGuestTokenRoutes.Unlock()
-	if got != redditGuestTokenRouteStateLimit {
-		t.Fatalf("route states = %d, want %d", got, redditGuestTokenRouteStateLimit)
 	}
 }
 

@@ -28,7 +28,7 @@ type configEditorSettings struct {
 	FileProfileRoot               string                                   `yaml:"file-profile-root" editor:"protected"`
 	FileProfiles                  map[string]configEditorFileProfile       `yaml:"file-profiles" editor:"protected"`
 	AccessRuleMigration           bool                                     `yaml:"access-rule-migration"`
-	ProviderProfiles              map[string]configEditorProviderProfile   `yaml:"provider-profiles"`
+	ProviderProfiles              configEditorProviderProfiles             `yaml:"provider-profiles"`
 	AllowLegacyProviderRemoval    bool                                     `yaml:"allow-legacy-provider-removal" editor:"protected"`
 	approvedOrigins               []string
 	originPresent, originsPresent bool

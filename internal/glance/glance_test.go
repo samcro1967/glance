@@ -2217,8 +2217,7 @@ pages:
 
           - type: split-column
             widgets:
-              - type: reddit
-                subreddit: golang
+              - type: lobsters
 
               - type: videos
                 channels:
@@ -2238,7 +2237,7 @@ pages:
 		"monitor",
 		"markets",
 		"releases",
-		"reddit",
+		"lobsters",
 		"videos",
 		"hacker-news",
 	}

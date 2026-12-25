@@ -100,7 +100,6 @@ Set custom CSS classes for the specific widget instance.
 | [Videos](widgets/videos.md) | Display videos from configured channels and playlists. |
 | [Hacker News](widgets/hacker-news.md) | Display Hacker News stories. |
 | [Lobsters](widgets/lobsters.md) | Display stories from Lobsters. |
-| [Reddit](widgets/reddit.md) | Display posts from Reddit. |
 
 ### Search, links & custom content
 

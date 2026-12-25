@@ -121,7 +121,7 @@ The URL which will be requested and its response will determine the status of th
 
 `error-url`
 
-If the health check fails to complete, the site title links here until a request completes. A completed HTTP error response keeps the normal `url` link. When `error-url` is omitted, the normal link remains in use during request failures.
+When a site is classified as failing, its link uses `error-url` instead of `url`. This includes connection errors, timeouts, HTTP error responses and other HTTP status codes not accepted by the Monitor. Status codes configured in `alt-status-codes` remain healthy and retain the normal link. When the site recovers, the normal link is restored automatically. If `error-url` is omitted, the normal link remains in use. This behavior also applies to footer and Status Bar Monitor micro-widgets.
 
 `icon`
 

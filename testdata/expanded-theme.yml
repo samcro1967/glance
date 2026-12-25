@@ -117,3 +117,8 @@ theme:
         border-color: 285 30 28
         radius: large
         shadow: medium
+
+    "Ocean #1? / 50%":
+      light: false
+      background-color: 210 25 8
+      primary-color: 195 70 65
