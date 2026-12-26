@@ -170,7 +170,14 @@ func (details weatherDetails) SunriseSunsetAsString(hourFormat string) string {
 		format = "15:04"
 	}
 
-	return fmt.Sprintf("%s / %s", details.Sunrise.Format(format), details.Sunset.Format(format))
+	formatTimestamp := func(value time.Time) string {
+		if value.IsZero() {
+			return "—"
+		}
+		return value.Format(format)
+	}
+
+	return fmt.Sprintf("%s / %s", formatTimestamp(details.Sunrise), formatTimestamp(details.Sunset))
 }
 
 type weatherForecastDay struct {
@@ -450,11 +457,11 @@ func buildWeatherFromOpenMeteoResponse(responseJson *openMeteoWeatherResponseJso
 	sunriseBar := -1
 	sunsetBar := -1
 
-	if len(responseJson.Daily.Sunrise) > 0 {
+	if len(responseJson.Daily.Sunrise) > 0 && responseJson.Daily.Sunrise[0] != 0 {
 		sunriseBar = time.Unix(responseJson.Daily.Sunrise[0], 0).In(place.location).Hour() / 2
 	}
 
-	if len(responseJson.Daily.Sunset) > 0 {
+	if len(responseJson.Daily.Sunset) > 0 && responseJson.Daily.Sunset[0] != 0 {
 		sunsetBar = (time.Unix(responseJson.Daily.Sunset[0], 0).In(place.location).Hour() - 1) / 2
 		if sunsetBar < 0 {
 			sunsetBar = 0
@@ -524,10 +531,10 @@ func buildWeatherFromOpenMeteoResponse(responseJson *openMeteoWeatherResponseJso
 	if len(responseJson.Daily.UVIndex) > 0 {
 		details.UVIndex = responseJson.Daily.UVIndex[0]
 	}
-	if len(responseJson.Daily.Sunrise) > 0 {
+	if len(responseJson.Daily.Sunrise) > 0 && responseJson.Daily.Sunrise[0] != 0 {
 		details.Sunrise = time.Unix(responseJson.Daily.Sunrise[0], 0).In(place.location)
 	}
-	if len(responseJson.Daily.Sunset) > 0 {
+	if len(responseJson.Daily.Sunset) > 0 && responseJson.Daily.Sunset[0] != 0 {
 		details.Sunset = time.Unix(responseJson.Daily.Sunset[0], 0).In(place.location)
 	}
 
@@ -585,10 +592,10 @@ func buildWeatherFromOpenMeteoResponse(responseJson *openMeteoWeatherResponseJso
 		if i < len(responseJson.Daily.WindDirection) {
 			day.WindDirection = responseJson.Daily.WindDirection[i]
 		}
-		if i < len(responseJson.Daily.Sunrise) {
+		if i < len(responseJson.Daily.Sunrise) && responseJson.Daily.Sunrise[i] != 0 {
 			day.Sunrise = time.Unix(responseJson.Daily.Sunrise[i], 0).In(place.location)
 		}
-		if i < len(responseJson.Daily.Sunset) {
+		if i < len(responseJson.Daily.Sunset) && responseJson.Daily.Sunset[i] != 0 {
 			day.Sunset = time.Unix(responseJson.Daily.Sunset[i], 0).In(place.location)
 		}
 		if i < len(responseJson.Daily.DaylightDuration) {
