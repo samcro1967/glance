@@ -65,7 +65,7 @@ The URL to fetch the data from. It must be accessible from the server that Glanc
 
 ### `headers`
 
-Optionally specify the headers that will be sent with the request.
+Optionally specify the headers that will be sent with the request. A configured `Content-Type` replaces the default `application/json` for JSON bodies (header names are case-insensitive). This also applies to named and template-created requests.
 
 ```yaml
 headers:
