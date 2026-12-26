@@ -133,7 +133,7 @@ Each entry in `feeds` supports its own request and presentation options.
 | --- | --- | --- | --- | --- |
 | `url` | string | yes | — | Feed URL |
 | `title` | string | no | feed title | Overrides the title supplied by the feed |
-| `hide-categories` | boolean | no | `false` | Applies to `detailed-list` |
+| `hide-categories` | boolean | no | `false` | Applies to `detailed-list`; at most six nonempty categories of up to 30 Unicode code points each are displayed |
 | `hide-description` | boolean | no | `false` | Applies to `detailed-list` |
 | `limit` | integer | no | — | Maximum articles from this feed |
 | `include` | array of strings | no | — | Additional feed-specific required words or phrases |

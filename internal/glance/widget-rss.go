@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mmcdole/gofeed"
 	gofeedext "github.com/mmcdole/gofeed/extensions"
@@ -437,7 +438,7 @@ func transformRSSFeedItemsFiltered(request rssFeedRequest, feed *gofeed.Feed, fe
 						break
 					}
 
-					if len(category) == 0 || len(category) > 30 {
+					if category == "" || utf8.RuneCountInString(category) > 30 {
 						continue
 					}
 
