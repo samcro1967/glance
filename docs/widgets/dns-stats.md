@@ -82,7 +82,7 @@ The graph displays the last 24 hours. AdGuard Home can return daily statistics w
 Pi-hole v6 may return fewer than 24 hours of history after a new installation or restart. Glance displays the available history, padding earlier missing intervals with zeros and retaining the latest 144 ten-minute samples. Valid empty history does not generate a partial-content warning. Failed or malformed history responses still retain the existing error handling.
 
 ### `hide-top-domains`
-Whether to hide the list of top blocked domains. AdGuard Home and Technitium entries without a domain name are omitted; named entries retain their percentages relative to the provider's total blocked queries.
+Whether to hide the list of top blocked domains. AdGuard Home and Technitium entries without a domain name are omitted; named entries retain their percentages relative to the provider's total blocked queries. Pi-hole v5 ranks the top five by exact query count (domain name breaks ties), then calculates the displayed integer percentages.
 
 ### `hour-format`
 Selects `12h` or `24h` clock labels for the graph.
