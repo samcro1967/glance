@@ -345,6 +345,42 @@ async function main() {
 
     await openPage(page, "/utilities", coveragePath);
 
+    // Exercise the real stylesheet with a custom font on ordinary text.
+    const glyphFonts = await page.evaluate(() => {
+      const fixture = document.createElement('div');
+      fixture.innerHTML = '<details><summary class="summary">Summary</summary></details>' +
+        '<a class="visited-indicator" href="#font-test">Link</a>' +
+        '<a class="visited-indicator text-truncate" href="#font-test">Truncated link</a>' +
+        '<a class="bookmarks-link" href="#font-test">Bookmark</a>';
+      document.body.append(fixture);
+      try {
+        return [
+          ['.summary', '::after'],
+          ['.visited-indicator:not(.text-truncate)', '::after'],
+          ['.visited-indicator.text-truncate', '::before'],
+          ['.bookmarks-link', '::after']
+        ].map(([selector, pseudo]) => {
+          const element = fixture.querySelector(selector);
+          // Explicitly apply the same arbitrary font to the element so
+          // the assertion cannot pass merely through stylesheet inheritance.
+          const defaultGlyph = getComputedStyle(element, pseudo).fontFamily;
+          element.style.fontFamily = 'Arial';
+          const glyph = getComputedStyle(element, pseudo);
+          return { selector, text: getComputedStyle(element).fontFamily, defaultGlyph, glyph: glyph.fontFamily, content: glyph.content };
+        });
+      } finally {
+        fixture.remove();
+      }
+    });
+    for (const font of glyphFonts) {
+      if (!font.text.includes('Arial') || !font.defaultGlyph.includes('JetBrains Mono') ||
+          !font.glyph.includes('JetBrains Mono') ||
+          font.content === 'none' || font.content === 'normal') {
+        throw new Error(`Custom font changed interface glyph: ${JSON.stringify(font)}`);
+      }
+    }
+    console.log('PASS custom font preserves link and summary glyphs');
+
     const assertPageStatus = async degraded => {
       await page.evaluate(value => {
         window.__glanceTestPageStatus({ "layout-composition": value });
