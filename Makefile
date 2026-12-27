@@ -6,7 +6,7 @@ export GH_PAGER := cat
 export GIT_EDITOR := true
 export GIT_MERGE_AUTOEDIT := no
 
-.PHONY: parked export export-dirty help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-notes-preview release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
+.PHONY: parked export export-dirty help deps build goreleaser-check frontend-audit frontend-unit frontend-check validate validate-all test-instance-fixture-start test-instance-fixture-stop test-instance-start test-instance-restart test-instance-status test-instance-stop test-prod-start test-prod-restart test-prod-status test-prod-stop test-container-restart test test-race test-count test-race-count fuzz fuzz-all fmt-check diff-check staged-check docs-check check coverage vuln image-vuln status staged-diff upstream-status upstream-dev-status branch abandon park push pr-create promote-create sync-dev-create pr-view pr-runs pr-watch pr-merge post-merge image-post-merge image-runs image-watch release-runs release-retry release-watch ci-watch ci-view verify-dev verify-main release-status release-notes-preview release-check release deploy-status deploy-dev deploy pr-finish promote-finish sync-finish release-finish ship ship-nonruntime deploy-finish workflow-status visual-check visual-screenshots visual-docs visual-docs-promote visual-all visual-final lint lighthouse performance-check performance
 
 export RELEASE_NOTES_TAG ?=
 export RELEASE_NOTES_FILE ?=
@@ -72,11 +72,6 @@ DEV_BRANCH ?= dev
 STABLE_BRANCH ?= main
 PR_BASE ?= $(DEV_BRANCH)
 
-# Internal lifecycle control. Normal workflows verify development images.
-# ship-nonruntime suppresses only the wait/verification step after its scope guard
-# proves the feature contains approved non-runtime changes.
-SKIP_IMAGE_WATCH ?= 0
-
 FORK_RELEASE_ID ?= samcro1967
 FORK_RELEASE_WIDTH ?= 3
 GORELEASER_VERSION ?= v2.18.1
@@ -96,6 +91,35 @@ DEPLOY_COMPOSE_FILE ?= docker-compose.yml
 DEPLOY_URL ?= http://127.0.0.1:8092/api/healthz
 DEPLOY_RETRIES ?= 6
 DEPLOY_RETRY_DELAY ?= 2
+
+
+# Timing emits fixed labels and status only; never prints command arguments.
+define stage_timing
+stage_time() { \
+	local label="$$1" started="$$SECONDS" rc=0; shift; \
+	printf '[$(1)] start stage=%s\n' "$$label" >&2; \
+	"$$@" || rc=$$?; \
+	printf '[$(1)] end stage=%s elapsed=%ss exit=%s\n' "$$label" "$$((SECONDS-started))" "$$rc" >&2; \
+	return "$$rc"; \
+}
+endef
+
+define shipping_timing
+$(call stage_timing,ship-timing); \
+ship_finish() { \
+	local rc="$$1" label="$$2" cleanup_rc=0; shift 2; \
+	rm -f -- "$$@" || cleanup_rc=$$?; \
+	if [ "$$rc" -eq 0 ]; then rc="$$cleanup_rc"; fi; \
+	printf '[ship-timing] total workflow=%s elapsed=%ss exit=%s\n' "$$label" "$$((SECONDS-ship_started))" "$$rc" >&2; \
+	exit "$$rc"; \
+}
+endef
+
+# Timing is Make-only; never export timing helpers into the test environment.
+define validation_stage
+$(if $(filter 1,$(VALIDATION_TIMING)),$(call stage_timing,validate-timing); stage_time "$(1)",)
+endef
+unexport VALIDATION_TIMING stage_timing shipping_timing validation_stage go_coverage
 
 define deploy_http_ready
 echo "=== HTTP CHECK ==="; \
@@ -143,11 +167,11 @@ help:
 	@echo
 	@echo "RECOVERY / RESUME STAGES -- USE WHEN A HIGH-LEVEL WORKFLOW STOPS:"
 	@echo "  Run make workflow-status first, then resume at the failed/incomplete stage."
-	@echo "  make pr-finish [PR=55]        feature -> dev: auto-resolve PR, CI, merge, cleanup, dev image"
+	@echo "  make pr-finish [PR=55]        feature -> dev: auto-resolve PR, CI, merge, cleanup, conditional dev image"
 	@echo "  make promote-finish [PR=56]   dev -> main: auto-resolve PR, CI, merge, update/verify main"
 	@echo "  make release-finish           main: create or recover, then verify formal release; no deploy"
 	@echo "  make deploy-finish            released main: deploy -> sync main back to dev -> verify"
-	@echo "  make sync-finish [PR=57]      main -> dev: auto-resolve PR, CI, merge, update dev, dev image"
+	@echo "  make sync-finish [PR=57]      main -> dev: auto-resolve PR, CI, merge, update dev, conditional dev image"
 	@echo "  make workflow-status          Inspect state before choosing a recovery stage"
 	@echo
 	@echo "LIFECYCLE:"
@@ -158,10 +182,12 @@ help:
 	@echo
 	@echo "SAFEGUARDS:"
 	@echo "  Composite stages fail immediately when any required command fails."
+	@echo "  [ship-timing] reports stage start/end, elapsed seconds and exit status; ship prints a total."
 	@echo "  ship-nonruntime refuses changes that can affect the runtime artifact."
 	@echo "  PR finish targets verify feature/dev/main direction before merging."
 	@echo "  PR CI watches match the exact PR head SHA, not merely the branch name."
-	@echo "  Dev image watches match the exact current dev SHA."
+	@echo "  Dev image verification is skipped only for a proven workflow-excluded merge diff."
+	@echo "  Required dev image watches match the exact current dev SHA."
 	@echo "  Feature push refuses dev/main and requires a clean worktree."
 	@echo "  Branch creation permits parked local dev commits only when origin/dev is an ancestor."
 	@echo "  Feature post-merge reconciles parked dev history only after verifying it reached origin/dev."
@@ -254,12 +280,13 @@ help:
 	@echo "  make test-focused TEST_RUN=pattern [TEST_PACKAGE=package]"
 	@echo "                                Run focused Go tests; TEST_PACKAGE defaults to ./..."
 	@echo "  make test-race                Go tests with race detector"
+	@echo "  make race-evidence-status     Verify existing local race evidence without running tests"
 	@echo "  make test-count COUNT=10      Repeated Go tests"
 	@echo "  make test-race-count COUNT=10 Repeated race tests"
 	@echo "  make fuzz FUZZ=FuzzName [FUZZTIME=30s] [FUZZ_PACKAGE=package]"
 	@echo "                                Run one Go fuzz target; package defaults to ./internal/glance"
 	@echo "  make fuzz-all [FUZZTIME=30s] Run all maintained Go fuzz targets sequentially"
-	@echo "  make coverage                 Generate test coverage"
+	@echo "  make coverage                 Run ordinary Go tests with coverage and report results"
 	@echo "  make vuln                     Scan Go source/dependencies and standard library with govulncheck"
 	@echo "  make image-vuln [IMAGE=image] Grype fixable container findings; production default; informational only"
 	@echo "  make fmt-check                Verify changed Go files are formatted"
@@ -279,16 +306,18 @@ help:
 	@echo "  make config-editor-ux-check   Qualify nested layout, draft history and contextual editing"
 	@echo "  make config-editor-coverage   Generate the configuration editor property inventory as JSON"
 	@echo "  make config-editor-docker-check  Qualify isolated Docker binds with GLANCE_EDITOR_CADDY_IMAGE"
-	@echo "  make frontend-coverage        Run frontend JavaScript execution coverage"
+	@echo "  make frontend-coverage        Run frontend regression with JavaScript execution coverage"
 	@echo "  make check                    Tests + race + build + format + whitespace + docs + lint + frontend audit"
+	@echo "  check-pr-common is CI-internal; local check/validate always run the race suite."
 	@echo "  make lint                     Run correctness-oriented Go static analysis"
 	@echo "  make validate                 Full release gate including four-language local CodeQL"
+	@echo "  Formal release validation may reuse recent exact-tree local race evidence; all other checks still run."
 	@echo "  make codeql-install           Install the pinned official CodeQL bundle"
 	@echo "  make codeql-status            Show the bundle, query packs, prerequisites and analysis settings"
 	@echo "  make codeql [LANGUAGE=go]     Analyze all languages or one of go, javascript-typescript, python, actions"
 	@echo "  make codeql-check             Run local CodeQL tooling tests without the scanner"
 	@echo "  make codeql-clean             Remove this worktree's local analysis artifacts"
-	@echo "  make validate-all             Full validation plus coverage, benchmarks, Lighthouse, and observability checks"
+	@echo "  make validate-all             Full validation with per-stage timings, Go/frontend coverage, benchmarks, Lighthouse, and observability checks"
 	@echo "  make goreleaser-check         Validate formal-release configuration"
 	@echo
 	@echo "REPOSITORY:"
@@ -342,7 +371,7 @@ help:
 	@echo "  make release-check RELEASE_NOTES_FILE=file   Full guarded formal-release validation"
 	@echo "  make release RELEASE_NOTES_FILE=file         Validate, tag, push next formal release"
 	@echo "  make release-finish [RELEASE_NOTES_FILE=file] Create or recover and verify; no deploy"
-	@echo "  make release-engineering-check Test note transport and guarded release workflows"
+	@echo "  make release-engineering-check Test note transport, image-trigger policy, stage timing, race evidence and guarded release workflows"
 	@echo "  make release-announcement-check Test announcement behavior in Chromium"
 	@echo "  make project-announcement-check Test Wiki announcement behavior in Chromium"
 	@echo "  make announcement-new TITLE=... Create public Wiki draft"
@@ -365,12 +394,24 @@ goreleaser-check:
 		-w /go/src/github.com/samcro1967/glance \
 		goreleaser/goreleaser:$(GORELEASER_VERSION) check
 
+define go_coverage
+set -euo pipefail; \
+profile="$(COVERAGE_FILE)"; \
+if [ -e "$$profile" ] || [ -L "$$profile" ]; then \
+	echo "Refusing to overwrite existing Go coverage profile: $$profile" >&2; exit 1; \
+fi; \
+set -o noclobber; : > "$$profile"; set +o noclobber; \
+trap 'rm -f -- "$$profile"' EXIT; \
+$(call validation_stage,go-test-coverage) go test ./... -coverprofile="$$profile"; \
+$(call validation_stage,go-coverage-report) go tool cover -func="$$profile"
+endef
+
 test:
-	go test ./...
+	@$(if $(filter 1,$(GO_COVERAGE)),$(go_coverage),echo "go test ./..."; go test ./...)
 
 .PHONY: test-yaml-parser
 test-yaml-parser:
-	go test -count=1 gopkg.in/yaml.v3
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,yaml-parser) go test -count=1 gopkg.in/yaml.v3
 
 # The inventory test also runs through test and test-race for every validation.
 .PHONY: config-editor-coverage
@@ -378,10 +419,14 @@ config-editor-coverage:
 	@GLANCE_EDITOR_COVERAGE_PATH="$(abspath $(or $(COVERAGE_FILE),config-editor-coverage.json))" $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigEditorCoverageInventory$$'
 
 test-race:
-	go test -race ./...
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,go-race) python3 scripts/local_race_validation.py run
+
+.PHONY: race-evidence-status
+race-evidence-status:
+	python3 scripts/local_race_validation.py verify
 
 benchmark:
-	go test ./... -run=^\$$ -bench=. -benchmem
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,go-benchmarks) go test ./... -run=^\$$ -bench=. -benchmem
 
 test-count:
 	go test ./... -count=$(COUNT)
@@ -413,7 +458,7 @@ fuzz-all:
 	$(MAKE) fuzz FUZZ=FuzzFindYAMLCommentStart FUZZTIME='$(FUZZTIME)'
 
 build:
-	go build ./...
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,go-build) go build ./...
 
 fmt-check:
 	@files="$$(git diff --name-only --diff-filter=ACMR $(BASE_REF)...HEAD -- '*.go'; \
@@ -436,30 +481,47 @@ staged-check:
 	git diff --cached --check
 
 docs-check: .glance-test-prod-config-tool
-	python3 scripts/check_docs.py
-	python3 -m unittest discover -s scripts -p test_check_docs.py -v
-	python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
-	@$(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigReference'
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,documentation) python3 scripts/check_docs.py
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,documentation-tool-tests) python3 -m unittest discover -s scripts -p test_check_docs.py -v
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,production-config-tool-tests) python3 -m unittest discover -s scripts -p test_prepare_test_prod_config.py -v
+	@$(call validation_stage,configuration-reference) $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestConfigReference'
 
-check: test-yaml-parser test test-race build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check pr-security-check codeql-check
+# Only the PR workflow may select the common checks after verifying race evidence.
+.PHONY: check-pr-common
+check: test-yaml-parser test test-race check-pr-common
+
+check-pr-common: test-yaml-parser test build fmt-check diff-check staged-check docs-check lint frontend-audit frontend-unit release-engineering-check project-announcement-tooling-check pr-security-check codeql-check
 
 lint:
 	@if [ "$(GOLANGCI_LINT_MODE)" = "native" ]; then \
 		command -v golangci-lint >/dev/null 2>&1 || { echo "golangci-lint executable not found"; exit 1; }; \
 		golangci-lint version | grep -Eq "version $$(printf %s $(GOLANGCI_LINT_VERSION) | sed s/^v//)([[:space:]]|$$)" || { echo "golangci-lint version does not match $(GOLANGCI_LINT_VERSION)"; exit 1; }; \
-		golangci-lint run ./...; \
+		$(call validation_stage,go-lint) golangci-lint run ./...; \
 	elif [ "$(GOLANGCI_LINT_MODE)" = "docker" ]; then \
-		docker run --rm -v "$(CURDIR):/app" -w /app golangci/golangci-lint:$(GOLANGCI_LINT_VERSION) golangci-lint run ./...; \
+		$(call validation_stage,go-lint) docker run --rm -v "$(CURDIR):/app" -w /app golangci/golangci-lint:$(GOLANGCI_LINT_VERSION) golangci-lint run ./...; \
 	else \
 		echo "Unsupported GOLANGCI_LINT_MODE: $(GOLANGCI_LINT_MODE)"; exit 2; \
 	fi
 
-validate: check frontend-check visual-check vuln
-	@python3 scripts/local_codeql.py analyze --full
-	@$(MAKE) --no-print-directory config-editor-check
-	@$(MAKE) --no-print-directory config-editor-ux-check
-	@$(MAKE) --no-print-directory release-announcement-check
-	@$(MAKE) --no-print-directory project-announcement-check
+.PHONY: validate-common validate-release
+validate: check validate-common
+
+validate-common: check-pr-common frontend-check visual-check vuln
+	@$(call validation_stage,codeql-full) python3 scripts/local_codeql.py analyze --full
+	@$(call validation_stage,config-editor-browser) $(MAKE) --no-print-directory config-editor-check
+	@$(call validation_stage,config-editor-ux) $(MAKE) --no-print-directory config-editor-ux-check
+	@$(call validation_stage,release-announcement-browser) $(MAKE) --no-print-directory release-announcement-check
+	@$(call validation_stage,project-announcement-browser) $(MAKE) --no-print-directory project-announcement-check
+
+# Only the guarded release-check target uses this decision; ordinary validation
+# always performs race testing and can record fresh local evidence.
+validate-release:
+	@set -euo pipefail; \
+	if timeout 90s python3 scripts/local_race_validation.py verify; then \
+		$(MAKE) validate-common; \
+	else \
+		$(MAKE) validate; \
+	fi
 
 .PHONY: release-engineering-check release-announcement-check project-announcement-check
 .PHONY: announcement-new announcement-publish announcement-list announcement-withdraw project-announcement-tooling-check
@@ -470,7 +532,7 @@ announcement-new announcement-publish announcement-list announcement-withdraw:
 	@python3 scripts/project_announcements.py $(@:announcement-%=%)
 
 project-announcement-tooling-check:
-	@python3 -m unittest discover -s scripts -p test_project_announcements.py -v
+	@$(call validation_stage,project-announcement-tooling) python3 -m unittest discover -s scripts -p test_project_announcements.py -v
 
 .PHONY: codeql-install codeql-status codeql codeql-check codeql-clean
 codeql-install codeql-status codeql-clean:
@@ -481,14 +543,19 @@ codeql:
 	@python3 scripts/local_codeql.py analyze
 
 codeql-check:
-	@python3 -m unittest discover -s scripts -p test_local_codeql.py -v
+	@$(call validation_stage,codeql-tooling-tests) python3 -m unittest discover -s scripts -p test_local_codeql.py -v
 
 .PHONY: pr-security-check
 pr-security-check:
-	@python3 -m unittest discover -s scripts -p test_pr_security.py -v
+	@$(call validation_stage,pr-security-tests) python3 -m unittest discover -s scripts -p test_pr_security.py -v
 
 release-engineering-check:
-	@python3 -m unittest discover -s scripts -p test_release_notes.py -v
+	@$(call validation_stage,release-workflow-tests) python3 -m unittest discover -s scripts -p test_release_notes.py -v
+	@$(call validation_stage,dev-image-policy-tests) python3 -m unittest discover -s scripts -p test_dev_image_policy.py -v
+	@$(call validation_stage,pr-race-reuse-tests) python3 -m unittest discover -s scripts -p test_pr_race_reuse.py -v
+	@$(call validation_stage,local-race-evidence-tests) python3 -m unittest discover -s scripts -p test_local_race_validation.py -v
+	@$(call validation_stage,frontend-validation-tests) python3 -m unittest discover -s scripts -p test_frontend_validation.py -v
+	@$(call validation_stage,go-validation-tests) python3 -m unittest discover -s scripts -p test_go_validation.py -v
 
 release-announcement-check:
 	@GLANCE_RELEASE_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestReleaseAnnouncementBrowser$$'
@@ -496,10 +563,15 @@ release-announcement-check:
 project-announcement-check:
 	@GLANCE_PROJECT_ANNOUNCEMENT_BROWSER=1 $(MAKE) --no-print-directory test-focused TEST_PACKAGE=./internal/glance TEST_RUN='^TestProjectAnnouncementBrowser$$'
 
-validate-all: validate coverage frontend-coverage benchmark lighthouse performance-check
+# Make-only switch; do not change Go race-test environment identity.
+unexport FRONTEND_COVERAGE GO_COVERAGE
+validate-all: override FRONTEND_COVERAGE := 1
+validate-all: override GO_COVERAGE := 1
+validate-all: override VALIDATION_TIMING := 1
+validate-all: validate benchmark lighthouse performance-check
 
 performance-check:
-	python3 scripts/check_performance_observability.py
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,performance-observability) python3 scripts/check_performance_observability.py
 
 performance: performance-check benchmark lighthouse performance-runtime
 	@echo
@@ -529,20 +601,20 @@ lighthouse:
 	if [ -z "$$url" ]; then \
 		$(MAKE) --no-print-directory test-instance-stop >/dev/null; \
 		managed=1; \
-		$(MAKE) --no-print-directory test-instance-start; \
+		$(call validation_stage,lighthouse-runtime-start) $(MAKE) --no-print-directory test-instance-start; \
 		url="$(TEST_URL)"; \
 	fi; \
 	echo "=== LIGHTHOUSE TARGET ==="; \
 	echo "$$url"; \
-	CHROME_PATH="$${GLANCE_VISUAL_CHROME:-/usr/bin/google-chrome}" npx --yes lighthouse@$(LIGHTHOUSE_VERSION) "$$url" --chrome-flags="--headless --no-sandbox" --output=json --output-path="$$report" --quiet; \
-	node scripts/report_lighthouse.js "$$report"; \
+	$(call validation_stage,lighthouse-scan) env CHROME_PATH="$${GLANCE_VISUAL_CHROME:-/usr/bin/google-chrome}" npx --yes lighthouse@$(LIGHTHOUSE_VERSION) "$$url" --chrome-flags="--headless --no-sandbox" --output=json --output-path="$$report" --quiet; \
+	$(call validation_stage,lighthouse-report) node scripts/report_lighthouse.js "$$report"; \
 	if [ "$$temporary" -eq 0 ]; then echo "Lighthouse JSON: $$report"; fi
 
 coverage:
-	@trap 'rm -f "$(COVERAGE_FILE)"' EXIT; go test ./... -coverprofile="$(COVERAGE_FILE)"; go tool cover -func="$(COVERAGE_FILE)"
+	@$(go_coverage)
 
 vuln:
-	govulncheck ./...
+	$(if $(filter 1,$(VALIDATION_TIMING)),@)$(call validation_stage,go-vulnerability-scan) govulncheck ./...
 
 image-vuln:
 	@image="$(or $(IMAGE),$(DEPLOY_IMAGE))"; grype="$(GRYPE)"; if [ -z "$$image" ]; then echo "IMAGE is required. Example: make image-vuln IMAGE=$(DEPLOY_DEV_IMAGE)"; exit 2; fi; if ! command -v "$$grype" >/dev/null 2>&1; then if [ -x "$(GRYPE_FALLBACK)" ]; then grype="$(GRYPE_FALLBACK)"; else echo "WARNING: CONTAINER VULNERABILITY SCAN UNAVAILABLE"; echo "Image: $$image"; echo "Grype executable was not found. Pipeline will continue without container vulnerability visibility."; exit 0; fi; fi; echo "=== CONTAINER VULNERABILITY SCAN ==="; echo "Image: $$image"; case "$$image" in *@sha256:*) echo "Immutable image digest supplied; skipping tag refresh." ;; */*:*) echo "=== REFRESH PUBLISHED IMAGE ==="; if ! docker pull "$$image"; then echo "WARNING: CONTAINER IMAGE REFRESH FAILED"; echo "Image: $$image"; echo "Refusing to scan a potentially stale local image."; echo "Pipeline will continue without container vulnerability visibility."; exit 0; fi ;; *) echo "Local image reference; skipping registry refresh." ;; esac; "$$grype" version || true; echo; if ! "$$grype" "$$image" --only-fixed; then echo; echo "WARNING: CONTAINER VULNERABILITY SCAN FAILED"; echo "Image: $$image"; echo "Security visibility is unavailable for this artifact. Pipeline will continue."; fi; echo; echo "Container vulnerability findings are informational. Pipeline will continue."
@@ -786,6 +858,7 @@ park:
 
 push:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	branch="$$(git branch --show-current)"; \
 	if [ -z "$$branch" ]; then \
 		echo "Unable to determine current branch."; \
@@ -801,7 +874,7 @@ push:
 		exit 1; \
 	fi; \
 	revision="$$(git rev-parse HEAD)"; \
-	python3 scripts/local_codeql.py analyze --revision "$$revision"; \
+	stage_time "push-local-codeql" python3 scripts/local_codeql.py analyze --revision "$$revision"; \
 	if [ "$$(git branch --show-current)" != "$$branch" ] || [ "$$(git rev-parse HEAD)" != "$$revision" ] || [ -n "$$(git status --porcelain)" ]; then \
 		echo "Push candidate changed during local CodeQL analysis."; \
 		exit 1; \
@@ -812,6 +885,7 @@ push:
 
 pr-create:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	if [ -z "$(TITLE)" ]; then \
 		echo "TITLE is required. Example: make pr-create TITLE='Add feature' BODY_FILE=/tmp/pr-body.md"; \
 		exit 2; \
@@ -861,7 +935,7 @@ pr-create:
 		echo "Run make push first."; \
 		exit 1; \
 	fi; \
-	python3 scripts/local_codeql.py analyze --revision "$$local_revision"; \
+	stage_time "pr-create-local-codeql" python3 scripts/local_codeql.py analyze --revision "$$local_revision"; \
 	if [ "$$(git branch --show-current)" != "$$branch" ] || [ "$$(git rev-parse HEAD)" != "$$local_revision" ] || [ -n "$$(git status --porcelain)" ] || \
 		[ "$$(git ls-remote --exit-code origin "refs/heads/$$branch" | cut -f1)" != "$$local_revision" ]; then \
 		echo "PR candidate changed during local CodeQL analysis."; \
@@ -1009,6 +1083,7 @@ pr-runs:
 
 pr-watch:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	pr="$(PR)"; \
 	if [ -z "$$pr" ]; then \
 		head="$$(git branch --show-current)"; \
@@ -1058,7 +1133,7 @@ pr-watch:
 	echo "Run=$$run_id"; \
 	echo; \
 	echo "=== WATCH PR VALIDATION ==="; \
-	gh run watch "$$run_id" \
+	stage_time "pr-validation-watch" gh run watch "$$run_id" \
 		--repo "$(REPO)" \
 		--exit-status; \
 	echo; \
@@ -1067,17 +1142,18 @@ pr-watch:
 		--repo "$(REPO)" \
 		--json status,conclusion,headSha,url; \
 	echo "=== VERIFY CODEQL ANALYSIS ==="; \
-	python3 scripts/pr_security.py --repo "$(REPO)" --pr "$$pr" --head "$$revision" --timeout "$(CODEQL_WAIT_TIMEOUT)"
+	stage_time "pr-codeql-wait" python3 scripts/pr_security.py --repo "$(REPO)" --pr "$$pr" --head "$$revision" --timeout "$(CODEQL_WAIT_TIMEOUT)"
 
 
 pr-merge:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	if [ -z "$(PR)" ]; then \
 		echo "PR is required. Example: make pr-merge PR=55"; \
 		exit 2; \
 	fi; \
 	revision="$$(gh pr view "$(PR)" --repo "$(REPO)" --json headRefOid --jq '.headRefOid')"; \
-	python3 scripts/pr_security.py --repo "$(REPO)" --pr "$(PR)" --head "$$revision" --timeout 0; \
+	stage_time "pr-codeql-recheck" python3 scripts/pr_security.py --repo "$(REPO)" --pr "$(PR)" --head "$$revision" --timeout 0; \
 	head_branch="$$(gh pr view "$(PR)" --repo "$(REPO)" --json headRefName --jq '.headRefName')"; \
 	if [ "$$head_branch" = "$(DEV_BRANCH)" ] || [ "$$head_branch" = "$(STABLE_BRANCH)" ]; then \
 		echo "Preserving long-lived branch $$head_branch."; \
@@ -1180,6 +1256,7 @@ post-merge:
 
 pr-finish:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	head="$$(git branch --show-current)"; \
 	if [ "$$head" = "$(DEV_BRANCH)" ] || [ "$$head" = "$(STABLE_BRANCH)" ]; then \
 		echo "Refusing pr-finish: current branch must be a feature branch; found $$head."; \
@@ -1201,19 +1278,15 @@ pr-finish:
 		exit 1; \
 	fi; \
 	echo "=== FEATURE PR #$$pr ==="; \
-	$(MAKE) pr-watch PR="$$pr"; \
-	$(MAKE) pr-merge PR="$$pr"; \
-	$(MAKE) post-merge PR="$$pr"; \
-	if [ "$(SKIP_IMAGE_WATCH)" = "1" ]; then \
-		echo "Skipping development image verification for guarded non-runtime workflow."; \
-	else \
-		$(MAKE) image-watch; \
-		$(MAKE) image-vuln IMAGE="$(DEPLOY_DEV_IMAGE)"; \
-	fi; \
+	stage_time "feature-pr-validation" $(MAKE) pr-watch PR="$$pr"; \
+	stage_time "feature-pr-merge" $(MAKE) pr-merge PR="$$pr"; \
+	stage_time "feature-post-merge" $(MAKE) post-merge PR="$$pr"; \
+	stage_time "feature-image-verification" $(MAKE) image-post-merge PR="$$pr" IMAGE_SCAN=1; \
 	$(MAKE) status
 
 promote-finish:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	branch="$$(git branch --show-current)"; \
 	if [ "$$branch" != "$(DEV_BRANCH)" ]; then \
 		echo "Promotion finish requires branch $(DEV_BRANCH); current branch is $$branch."; \
@@ -1240,13 +1313,14 @@ promote-finish:
 		exit 1; \
 	fi; \
 	echo "=== PROMOTION PR #$$pr ==="; \
-	$(MAKE) pr-watch PR="$$pr"; \
-	$(MAKE) pr-merge PR="$$pr"; \
-	$(MAKE) post-merge PR="$$pr"; \
+	stage_time "promotion-pr-validation" $(MAKE) pr-watch PR="$$pr"; \
+	stage_time "promotion-pr-merge" $(MAKE) pr-merge PR="$$pr"; \
+	stage_time "promotion-post-merge" $(MAKE) post-merge PR="$$pr"; \
 	$(MAKE) verify-main
 
 sync-finish:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	branch="$$(git branch --show-current)"; \
 	if [ "$$branch" != "$(DEV_BRANCH)" ]; then \
 		echo "Synchronization finish requires branch $(DEV_BRANCH); current branch is $$branch."; \
@@ -1261,7 +1335,6 @@ sync-finish:
 		echo "Origin: $$origin_revision"; \
 		exit 1; \
 	fi; \
-	pre_merge_tree="$$(git rev-parse $(DEV_BRANCH)^{tree})"; \
 	pr="$(PR)"; \
 	if [ -z "$$pr" ]; then \
 		pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)")"; \
@@ -1274,19 +1347,29 @@ sync-finish:
 		exit 1; \
 	fi; \
 	echo "=== SYNC PR #$$pr ==="; \
-	$(MAKE) pr-watch PR="$$pr"; \
-	$(MAKE) pr-merge PR="$$pr"; \
-	$(MAKE) post-merge PR="$$pr"; \
-	post_merge_tree="$$(git rev-parse $(DEV_BRANCH)^{tree})"; \
-	if [ "$(SKIP_IMAGE_WATCH)" = "1" ]; then \
-		echo "Skipping development image verification for guarded non-runtime workflow."; \
-	elif [ "$$pre_merge_tree" = "$$post_merge_tree" ]; then \
-		echo "Synchronization changed history only; development tree is unchanged."; \
-		echo "Skipping development image verification because no new image is required."; \
-	else \
-		$(MAKE) image-watch; \
-	fi; \
+	stage_time "synchronization-pr-validation" $(MAKE) pr-watch PR="$$pr"; \
+	stage_time "synchronization-pr-merge" $(MAKE) pr-merge PR="$$pr"; \
+	stage_time "synchronization-post-merge" $(MAKE) post-merge PR="$$pr"; \
+	stage_time "synchronization-image-verification" $(MAKE) image-post-merge PR="$$pr"; \
 	$(MAKE) status
+
+# Shared post-merge image decision for feature and synchronization PRs.
+image-post-merge:
+	@set -euo pipefail; \
+	$(shipping_timing); \
+	if [ -z "$(PR)" ] || [ "$$(git branch --show-current)" != "$(DEV_BRANCH)" ]; then \
+		echo "Image policy requires a merged PR and the $(DEV_BRANCH) checkout."; \
+		exit 1; \
+	fi; \
+	revision="$$(gh pr view "$(PR)" --repo "$(REPO)" --json mergeCommit --jq '.mergeCommit.oid')"; \
+	decision="$$(python3 scripts/dev_image_policy.py "$$revision" "$(DEV_BRANCH)" "$(IMAGE_WORKFLOW)")"; \
+	case "$$decision" in \
+		skip) echo "Skipping development image verification: merged changes are excluded by the image workflow." ;; \
+		watch) \
+			stage_time "development-image-watch" $(MAKE) image-watch; \
+			if [ "$(IMAGE_SCAN)" = "1" ]; then stage_time "development-image-scan" $(MAKE) image-vuln IMAGE="$(DEPLOY_DEV_IMAGE)"; fi ;; \
+		*) echo "Unexpected image policy decision: $$decision"; exit 1 ;; \
+	esac
 
 image-runs:
 	@gh run list \
@@ -1571,6 +1654,7 @@ release-status:
 
 release-check:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	if [ -z "$$RELEASE_NOTES_FILE" ]; then \
 		echo "RELEASE_NOTES_FILE is required for a new formal release." >&2; exit 1; \
 	fi; \
@@ -1648,10 +1732,10 @@ release-check:
 	echo "Next fork release: $$next_release"; \
 	echo; \
 	echo "Running standard validation..."; \
-	$(MAKE) validate BASE_REF=origin/$(STABLE_BRANCH); \
+	stage_time "local-release-validation" $(MAKE) validate-release BASE_REF=origin/$(STABLE_BRANCH); \
 	echo; \
 	echo "Validating GoReleaser configuration..."; \
-	$(MAKE) goreleaser-check; \
+	stage_time "goreleaser-config-check" $(MAKE) goreleaser-check; \
 	echo; \
 	echo "Release validation passed."
 
@@ -1699,6 +1783,8 @@ release:
 
 ship:
 	@set -euo pipefail; \
+	$(shipping_timing); \
+	notes=""; generated_feature_body=""; promotion_body=""; ship_started="$$SECONDS"; trap 'ship_finish "$$?" "ship" "$${notes:-}" "$${generated_feature_body:-}" "$${promotion_body:-}"' EXIT; \
 	if [ -z "$(TITLE)" ]; then \
 		echo "TITLE is required. Example: make ship TITLE='Add feature'"; \
 		exit 2; \
@@ -1711,7 +1797,6 @@ ship:
 		echo "BODY_FILE and RELEASE_NOTES_FILE must identify separate files." >&2; exit 1; \
 	fi; \
 	notes="$$(python3 scripts/release_notes.py stage "$$RELEASE_NOTES_FILE")"; \
-	trap 'rm -f -- "$$notes"' EXIT; \
 	$(MAKE) --no-print-directory release-notes-preview RELEASE_NOTES_FILE="$$notes" >/dev/null; \
 	current="$$(git branch --show-current)"; \
 	if [ "$$current" != "$(DEV_BRANCH)" ]; then \
@@ -1753,13 +1838,12 @@ ship:
 	echo "Title=$(TITLE)"; \
 	echo; \
 	echo "=== PRE-SHIP DEVELOPMENT RUNTIME CLEANUP ==="; \
-	$(MAKE) --no-print-directory test-all-stop; \
+	stage_time "pre-ship-runtime-cleanup" $(MAKE) --no-print-directory test-all-stop; \
 	echo; \
 	echo "=== PUSH SHIP BRANCH ==="; \
-	$(MAKE) push; \
+	stage_time "push-ship-branch" $(MAKE) push; \
 	generated_feature_body="$$(mktemp)"; \
 	promotion_body="$$(mktemp)"; \
-	trap 'rm -f -- "$$notes" "$$generated_feature_body" "$$promotion_body"' EXIT; \
 	if [ -n "$(BODY_FILE)" ]; then \
 		feature_body="$(BODY_FILE)"; \
 		echo "Feature PR body: $(BODY_FILE)"; \
@@ -1774,12 +1858,12 @@ ship:
 	echo "=== SHIP BRANCH -> $(DEV_BRANCH) ==="; \
 	feature_pr="$$(gh pr list --repo "$(REPO)" --head "$$feature" --base "$(DEV_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$feature_pr" ]; then \
-		$(MAKE) pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"; \
+		stage_time "feature-pr-create" $(MAKE) pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"; \
 		feature_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$$feature" --base "$(DEV_BRANCH)")"; \
 	else \
 		echo "Reusing existing feature PR #$$feature_pr."; \
 	fi; \
-	$(MAKE) pr-finish PR="$$feature_pr"; \
+	stage_time "feature-finish" $(MAKE) pr-finish PR="$$feature_pr"; \
 	echo; \
 	echo "=== $(DEV_BRANCH) -> $(STABLE_BRANCH) ==="; \
 	printf '%s\n\n%s\n' \
@@ -1787,21 +1871,21 @@ ship:
 		'Promote validated development changes to the stable branch for formal release.' > "$$promotion_body"; \
 	promotion_pr="$$(gh pr list --repo "$(REPO)" --head "$(DEV_BRANCH)" --base "$(STABLE_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$promotion_pr" ]; then \
-		$(MAKE) promote-create TITLE="Promote dev to main" BODY_FILE="$$promotion_body"; \
+		stage_time "promotion-pr-create" $(MAKE) promote-create TITLE="Promote dev to main" BODY_FILE="$$promotion_body"; \
 		promotion_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(DEV_BRANCH)" --base "$(STABLE_BRANCH)")"; \
 	else \
 		echo "Reusing existing promotion PR #$$promotion_pr."; \
 	fi; \
-	$(MAKE) promote-finish PR="$$promotion_pr"; \
+	stage_time "promotion-finish" $(MAKE) promote-finish PR="$$promotion_pr"; \
 	echo; \
 	echo "=== FORMAL RELEASE ==="; \
-	$(MAKE) release-finish RELEASE_NOTES_FILE="$$notes"; \
+	stage_time "formal-release-finish" $(MAKE) release-finish RELEASE_NOTES_FILE="$$notes"; \
 	echo; \
 	echo "=== PRODUCTION DEPLOYMENT + DEVELOPMENT SYNCHRONIZATION ==="; \
-	$(MAKE) deploy-finish; \
+	stage_time "deployment-and-synchronization" $(MAKE) deploy-finish; \
 	echo; \
 	echo "=== POST-SHIP DEVELOPMENT RUNTIME CLEANUP ==="; \
-	$(MAKE) --no-print-directory test-all-stop; \
+	stage_time "post-ship-runtime-cleanup" $(MAKE) --no-print-directory test-all-stop; \
 	if [ -n "$(BODY_FILE)" ]; then \
 		rm -f -- "$(BODY_FILE)"; \
 		echo "Removed consumed feature PR body: $(BODY_FILE)"; \
@@ -1814,6 +1898,8 @@ ship:
 
 ship-nonruntime:
 	@set -euo pipefail; \
+	$(shipping_timing); \
+	changed_paths=""; generated_feature_body=""; promotion_body=""; sync_body=""; ship_started="$$SECONDS"; trap 'ship_finish "$$?" "ship-nonruntime" "$${changed_paths:-}" "$${generated_feature_body:-}" "$${promotion_body:-}" "$${sync_body:-}"' EXIT; \
 	if [ -z "$(TITLE)" ]; then \
 		echo "TITLE is required. Example: make ship-nonruntime TITLE='Update documentation'"; \
 		exit 2; \
@@ -1849,7 +1935,6 @@ ship-nonruntime:
 	generated_feature_body="$$(mktemp)"; \
 	promotion_body="$$(mktemp)"; \
 	sync_body="$$(mktemp)"; \
-	trap 'rm -f "$$changed_paths" "$$generated_feature_body" "$$promotion_body" "$$sync_body"' EXIT; \
 	git diff --name-only "$$origin_revision...$$dev_revision" > "$$changed_paths"; \
 	if [ ! -s "$$changed_paths" ]; then \
 		echo "Refusing ship-nonruntime: $(DEV_BRANCH) contains no parked changes relative to origin/$(DEV_BRANCH)."; \
@@ -1879,7 +1964,7 @@ ship-nonruntime:
 	echo "Title=$(TITLE)"; \
 	echo; \
 	echo "=== PUSH SHIP BRANCH ==="; \
-	$(MAKE) push; \
+	stage_time "push-ship-branch" $(MAKE) push; \
 	if [ -n "$(BODY_FILE)" ]; then \
 		feature_body="$(BODY_FILE)"; \
 		echo "Feature PR body: $(BODY_FILE)"; \
@@ -1892,23 +1977,23 @@ ship-nonruntime:
 	echo "=== SHIP BRANCH -> $(DEV_BRANCH) ==="; \
 	feature_pr="$$(gh pr list --repo "$(REPO)" --head "$$feature" --base "$(DEV_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$feature_pr" ]; then \
-		$(MAKE) pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"; \
+		stage_time "feature-pr-create" $(MAKE) pr-create TITLE="$(TITLE)" BODY_FILE="$$feature_body"; \
 		feature_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$$feature" --base "$(DEV_BRANCH)")"; \
 	else \
 		echo "Reusing existing feature PR #$$feature_pr."; \
 	fi; \
-	$(MAKE) pr-finish PR="$$feature_pr" SKIP_IMAGE_WATCH=1; \
+	stage_time "feature-finish" $(MAKE) pr-finish PR="$$feature_pr"; \
 	echo; \
 	echo "=== $(DEV_BRANCH) -> $(STABLE_BRANCH) ==="; \
 	printf '%s\n\n%s\n' '## Summary' 'Promote validated non-runtime changes to the stable branch.' > "$$promotion_body"; \
 	promotion_pr="$$(gh pr list --repo "$(REPO)" --head "$(DEV_BRANCH)" --base "$(STABLE_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$promotion_pr" ]; then \
-		$(MAKE) promote-create TITLE="Promote non-runtime changes to main" BODY_FILE="$$promotion_body"; \
+		stage_time "promotion-pr-create" $(MAKE) promote-create TITLE="Promote non-runtime changes to main" BODY_FILE="$$promotion_body"; \
 		promotion_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(DEV_BRANCH)" --base "$(STABLE_BRANCH)")"; \
 	else \
 		echo "Reusing existing promotion PR #$$promotion_pr."; \
 	fi; \
-	$(MAKE) promote-finish PR="$$promotion_pr"; \
+	stage_time "promotion-finish" $(MAKE) promote-finish PR="$$promotion_pr"; \
 	echo; \
 	echo "=== PREPARE $(STABLE_BRANCH) -> $(DEV_BRANCH) SYNCHRONIZATION ==="; \
 	git switch "$(DEV_BRANCH)"; \
@@ -1916,12 +2001,12 @@ ship-nonruntime:
 	printf '%s\n\n%s\n' '## Summary' 'Synchronize stable documentation history back into development.' > "$$sync_body"; \
 	sync_pr="$$(gh pr list --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$sync_pr" ]; then \
-		$(MAKE) sync-dev-create TITLE="Sync documentation main back to dev" BODY_FILE="$$sync_body"; \
+		stage_time "synchronization-pr-create" $(MAKE) sync-dev-create TITLE="Sync documentation main back to dev" BODY_FILE="$$sync_body"; \
 		sync_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)")"; \
 	else \
 		echo "Reusing existing synchronization PR #$$sync_pr."; \
 	fi; \
-	$(MAKE) sync-finish PR="$$sync_pr" SKIP_IMAGE_WATCH=1; \
+	stage_time "synchronization-finish" $(MAKE) sync-finish PR="$$sync_pr"; \
 	echo; \
 	echo "=== FINAL NON-RUNTIME WORKFLOW VERIFICATION ==="; \
 	git fetch origin --prune; \
@@ -1965,19 +2050,19 @@ release-finish:
 		exit 1; \
 	fi
 	@echo "=== FORMAL RELEASE PIPELINE ==="
-	@release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; \
+	@$(shipping_timing); release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; \
 	if [ -z "$$release_tag" ]; then \
-		$(MAKE) release; \
+		stage_time "release-validation-and-tag" $(MAKE) release; \
 	else \
 		echo "Current $(STABLE_BRANCH) revision is already tagged as $$release_tag; recovering existing formal release."; \
-		$(MAKE) release-retry; \
+		stage_time "release-recovery" $(MAKE) release-retry; \
 	fi
-	@$(MAKE) release-watch
+	@$(shipping_timing); stage_time "formal-release-watch" $(MAKE) release-watch
 	@set -euo pipefail; \
 	release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; \
 	python3 scripts/release_notes.py verify "$$release_tag" "$$(git rev-parse HEAD)" "$(FORK_RELEASE_ID)" "$(REPO)" \
 		--require-workflow "$(RELEASE_WORKFLOW)"
-	@release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; $(MAKE) image-vuln IMAGE="ghcr.io/$(REPO):$$release_tag"
+	@$(shipping_timing); release_tag="$$(git tag --points-at HEAD --list 'v*-$(FORK_RELEASE_ID).r*' --sort=-version:refname | head -1)"; stage_time "formal-image-scan" $(MAKE) image-vuln IMAGE="ghcr.io/$(REPO):$$release_tag"
 	@$(MAKE) release-status
 	@$(MAKE) deploy-status
 	@echo
@@ -2303,6 +2388,7 @@ deploy:
 
 deploy-finish:
 	@set -euo pipefail; \
+	$(shipping_timing); \
 	branch="$$(git branch --show-current)"; \
 	if [ "$$branch" != "$(STABLE_BRANCH)" ]; then \
 		echo "deploy-finish requires $(STABLE_BRANCH); current branch is $$branch."; \
@@ -2322,7 +2408,7 @@ deploy-finish:
 	echo "Release=$$release_tag"; \
 	echo; \
 	echo "=== EXPLICIT PRODUCTION DEPLOYMENT ==="; \
-	$(MAKE) deploy; \
+	stage_time "production-deploy-and-health" $(MAKE) deploy; \
 	echo; \
 	echo "=== PREPARE $(DEV_BRANCH) SYNCHRONIZATION ==="; \
 	git fetch origin --prune; \
@@ -2337,12 +2423,12 @@ deploy-finish:
 	echo "=== $(STABLE_BRANCH) -> $(DEV_BRANCH) ==="; \
 	sync_pr="$$(gh pr list --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)" --state open --json number --jq '.[0].number // empty')"; \
 	if [ -z "$$sync_pr" ]; then \
-		$(MAKE) sync-dev-create TITLE="Sync main back to dev after $$release_tag" BODY_FILE="$$sync_body"; \
+		stage_time "synchronization-pr-create" $(MAKE) sync-dev-create TITLE="Sync main back to dev after $$release_tag" BODY_FILE="$$sync_body"; \
 		sync_pr="$$(python3 scripts/resolve_pr.py --repo "$(REPO)" --head "$(STABLE_BRANCH)" --base "$(DEV_BRANCH)")"; \
 	else \
 		echo "Reusing existing synchronization PR #$$sync_pr."; \
 	fi; \
-	$(MAKE) sync-finish PR="$$sync_pr"; \
+	stage_time "synchronization-finish" $(MAKE) sync-finish PR="$$sync_pr"; \
 	echo; \
 	echo "=== FINAL WORKFLOW VERIFICATION ==="; \
 	git fetch origin --prune; \
@@ -2382,7 +2468,7 @@ deploy-finish:
 	echo "Production release:    $$container_version"; \
 	echo "Production verified:   yes"; \
 	echo; \
-	$(MAKE) workflow-status; \
+	stage_time "final-workflow-status" $(MAKE) workflow-status; \
 	echo; \
 	echo "=== WORKFLOW COMPLETE ==="
 
@@ -2575,7 +2661,7 @@ test-instance-restart:
 	@set -euo pipefail; \
 	temporary="$$(mktemp "$@.XXXXXX")"; \
 	trap 'rm -f "$$temporary"' EXIT; \
-	go build -o "$$temporary" ./scripts/testprodconfig; \
+	$(call validation_stage,production-config-tool-build) go build -o "$$temporary" ./scripts/testprodconfig; \
 	mv -f -- "$$temporary" "$@"
 
 test-prod-config-refresh: .glance-test-prod-config-tool
@@ -3266,21 +3352,21 @@ config-editor-docker-check:
 
 frontend-audit:
 	@echo "=== FRONTEND ARCHITECTURE AUDIT ==="
-	@python3 scripts/audit_frontend.py
+	@$(call validation_stage,frontend-audit) python3 scripts/audit_frontend.py
 
 frontend-unit:
-	@node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs testdata/visual/config-editor-gallery.test.cjs
+	@$(call validation_stage,frontend-unit-editor) node --test testdata/visual/config-inspector-editor.test.mjs testdata/visual/config-editor-acceptance.test.cjs testdata/visual/config-editor-gallery.test.cjs
 	@echo "=== FRONTEND UNIT TESTS ==="
-	@node --test testdata/visual/search.test.mjs
-	@node --test testdata/visual/release-announcement-state.test.mjs
-	@node --test testdata/visual/project-announcement-state.test.mjs
-	@node --test testdata/visual/page-readiness.test.mjs testdata/visual/content-fetch.test.mjs testdata/visual/progressive-content.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/todo-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
+	@$(call validation_stage,frontend-unit-search) node --test testdata/visual/search.test.mjs
+	@$(call validation_stage,frontend-unit-release-announcement) node --test testdata/visual/release-announcement-state.test.mjs
+	@$(call validation_stage,frontend-unit-project-announcement) node --test testdata/visual/project-announcement-state.test.mjs
+	@$(call validation_stage,frontend-unit-main) node --test testdata/visual/page-readiness.test.mjs testdata/visual/content-fetch.test.mjs testdata/visual/progressive-content.test.mjs testdata/visual/widget-loading.test.mjs testdata/visual/personal-state.test.mjs testdata/visual/todo-state.test.mjs testdata/visual/minesweeper.test.mjs testdata/visual/sudoku.test.mjs testdata/visual/2048.test.mjs testdata/visual/presentation.test.mjs testdata/visual/decorations.test.mjs testdata/visual/decoration-runtime.test.mjs testdata/visual/guest-access-screenshots.test.mjs
 
 frontend-check:
 	@echo "=== FRONTEND REGRESSION CHECK ==="
-	@bash testdata/visual/run.sh frontend
-	@$(MAKE) login-return-check
-	@$(MAKE) todo-navigation-check
+	@$(call validation_stage,frontend-regression) bash testdata/visual/run.sh $(if $(filter 1,$(FRONTEND_COVERAGE)),frontend-coverage,frontend)
+	@$(call validation_stage,login-return-browser) $(MAKE) login-return-check
+	@$(call validation_stage,todo-navigation-browser) $(MAKE) todo-navigation-check
 
 .PHONY: todo-navigation-check
 todo-navigation-check:
@@ -3297,7 +3383,7 @@ frontend-coverage:
 
 visual-check:
 	@echo "=== VISUAL QA CONTRACT ==="
-	@python3 testdata/visual/check-gallery.py
+	@$(call validation_stage,visual-contracts) python3 testdata/visual/check-gallery.py
 
 visual-screenshots: visual-check
 	@echo "=== VISUAL QA SCREENSHOTS ==="

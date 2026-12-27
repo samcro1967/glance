@@ -37,6 +37,8 @@ Weather supports [expanded widget views](../expanded-views.md). Use the expand a
 
 The widget can display four independently configurable sections: current conditions, weather details, an hourly temperature and precipitation graph, and a 7-day forecast. All four sections are enabled by default.
 
+Incomplete Open-Meteo forecasts retain the available weather content. Missing sunrise or sunset times are displayed as `—` in both compact and expanded views. Daylight highlighting is omitted when either solar time is unavailable. The hourly graph is omitted when fewer than 24 temperature or precipitation-probability values are available.
+
 In the hourly graph, each bar represents a 2 hour interval. The background highlight represents daylight between sunrise and sunset, and precipitation markers identify periods with a high chance of precipitation. You can hover over the bars to view the exact temperature for that time.
 
 ## Configuration

@@ -101,7 +101,7 @@ GHCR package requests require GitHub authentication. Configure `token` with a Gi
 
 To include prereleases you can specify the repository as an object and use the `include-prereleases` property:
 
-**Note: This feature is currently only available for GitHub repositories.**
+**Note: This feature is currently only available for GitHub repositories.** Published stable and prerelease versions are eligible; unpublished drafts are always ignored, including when a token has write access. If the first result is a draft, Glance searches up to ten pages of 100 releases and reports an error if no published release can be found within that bound.
 
 ```yaml
 repositories:

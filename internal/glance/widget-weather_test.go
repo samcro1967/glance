@@ -582,3 +582,124 @@ func TestWeatherWidgetRenderSevenDayForecast(t *testing.T) {
 		t.Fatal("forecast does not label the first row Today")
 	}
 }
+
+func TestWeatherIncompleteForecastPresentation(t *testing.T) {
+	start := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	sunrise := start.Add(6*time.Hour + 30*time.Minute).Unix()
+	sunset := start.Add(19*time.Hour + 15*time.Minute).Unix()
+
+	tests := []struct {
+		name                        string
+		sunrise, sunset             []int64
+		temperatures, precipitation int
+		want12, want24              string
+		wantColumns                 int
+		wantDaylight                bool
+	}{
+		{"complete", []int64{sunrise}, []int64{sunset}, 24, 24, "6:30 AM / 7:15 PM", "06:30 / 19:15", 12, true},
+		{"missing sunrise", nil, []int64{sunset}, 24, 24, "— / 7:15 PM", "— / 19:15", 12, false},
+		{"missing sunset", []int64{sunrise}, nil, 24, 24, "6:30 AM / —", "06:30 / —", 12, false},
+		{"both missing", nil, nil, 24, 24, "— / —", "— / —", 12, false},
+		{"zero sunrise", []int64{0}, []int64{sunset}, 24, 24, "— / 7:15 PM", "— / 19:15", 12, false},
+		{"zero sunset", []int64{sunrise}, []int64{0}, 24, 24, "6:30 AM / —", "06:30 / —", 12, false},
+		{"short precipitation", []int64{sunrise}, []int64{sunset}, 24, 23, "6:30 AM / 7:15 PM", "06:30 / 19:15", 0, false},
+		{"missing precipitation", []int64{sunrise}, []int64{sunset}, 24, 0, "6:30 AM / 7:15 PM", "06:30 / 19:15", 0, false},
+		{"short temperature", []int64{sunrise}, []int64{sunset}, 23, 24, "6:30 AM / 7:15 PM", "06:30 / 19:15", 0, false},
+		{"longer hourly series", []int64{sunrise}, []int64{sunset}, 168, 24, "6:30 AM / 7:15 PM", "06:30 / 19:15", 12, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			place := &openMeteoPlaceResponseJson{
+				Name:     "Test Location",
+				Timezone: "UTC",
+				location: time.UTC,
+			}
+
+			response := &openMeteoWeatherResponseJson{}
+			response.Current.Temperature = 20
+			response.Current.WeatherCode = 1
+			response.Daily.Time = []int64{start.Unix()}
+			response.Daily.WeatherCode = []int{1}
+			response.Daily.HighTemperature = []float64{25}
+			response.Daily.LowTemperature = []float64{15}
+			response.Daily.Sunrise = tc.sunrise
+			response.Daily.Sunset = tc.sunset
+			response.Hourly.Temperature = make([]float64, tc.temperatures)
+			response.Hourly.PrecipitationProbability = make([]int, tc.precipitation)
+
+			got := buildWeatherFromOpenMeteoResponse(response, place)
+
+			if got.Temperature != 20 || len(got.Forecast) != 1 {
+				t.Fatalf("available weather content not preserved: %+v", got)
+			}
+
+			if len(got.Columns) != tc.wantColumns {
+				t.Fatalf("hourly columns = %d, want %d", len(got.Columns), tc.wantColumns)
+			}
+
+			missingSunrise := len(tc.sunrise) == 0 || tc.sunrise[0] == 0
+			missingSunset := len(tc.sunset) == 0 || tc.sunset[0] == 0
+
+			if missingSunrise && (!got.Details.Sunrise.IsZero() ||
+				!got.Forecast[0].Sunrise.IsZero() ||
+				got.SunriseColumn != -1) {
+				t.Fatal("unavailable sunrise was not preserved as missing")
+			}
+
+			if missingSunset && (!got.Details.Sunset.IsZero() ||
+				!got.Forecast[0].Sunset.IsZero() ||
+				got.SunsetColumn != -1) {
+				t.Fatal("unavailable sunset was not preserved as missing")
+			}
+
+			if value := got.Details.SunriseSunsetAsString("12h"); value != tc.want12 {
+				t.Errorf("12h solar times = %q, want %q", value, tc.want12)
+			}
+
+			if value := got.Details.SunriseSunsetAsString("24h"); value != tc.want24 {
+				t.Errorf("24h solar times = %q, want %q", value, tc.want24)
+			}
+
+			widget := weatherRenderTestWidget(t)
+			widget.Weather = got
+			widget.Place = place
+			widget.HourFormat = "12h"
+
+			rendered := string(widget.Render())
+			expanded := string(widget.RenderExpanded())
+
+			if !strings.Contains(rendered, tc.want12) {
+				t.Error("compact weather does not render expected solar times")
+			}
+
+			if !strings.Contains(expanded, tc.want12) {
+				t.Error("expanded weather does not render expected solar times")
+			}
+
+			if n := strings.Count(rendered, `class="weather-column-time"`); n != tc.wantColumns {
+				t.Errorf("rendered hourly columns = %d, want %d", n, tc.wantColumns)
+			}
+
+			if present := strings.Contains(rendered, `class="weather-columns `); present != (tc.wantColumns > 0) {
+				t.Errorf("hourly graph visibility = %t, want %t", present, tc.wantColumns > 0)
+			}
+
+			if daylight := strings.Contains(rendered, `class="weather-column-daylight`); daylight != tc.wantDaylight {
+				t.Errorf("daylight highlighting = %t, want %t", daylight, tc.wantDaylight)
+			}
+
+			if !strings.Contains(rendered, `class="weather-current"`) ||
+				!strings.Contains(rendered, `class="weather-forecast-day"`) {
+				t.Error("available current conditions or forecast were not rendered")
+			}
+
+			widget.HourFormat = "24h"
+
+			if !strings.Contains(string(widget.Render()), tc.want24) ||
+				!strings.Contains(string(widget.RenderExpanded()), tc.want24) {
+				t.Error("24-hour solar formatting was not rendered")
+			}
+		})
+	}
+}

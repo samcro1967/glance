@@ -32,7 +32,7 @@ All widgets also support the [shared widget properties](../widgets.md#shared-pro
 
 ### `limit`
 
-Sets the maximum number of stories displayed.
+Sets the maximum number of stories displayed. Glance fetches up to the greater of 40 or the configured limit (subject to available story IDs), then applies the configured sorting and display limit. Larger limits require more provider requests.
 
 ### `collapse-after`
 

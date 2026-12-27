@@ -11,6 +11,7 @@ import (
 )
 
 func TestRSSFilterLiteralMatching(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		term, text string
 		want       bool
@@ -37,6 +38,7 @@ func TestRSSFilterLiteralMatching(t *testing.T) {
 }
 
 func TestRSSFilterPrecedenceAndFields(t *testing.T) {
+	t.Parallel()
 	item := &gofeed.Item{Title: "Docker release", Description: "<p>Sponsored article about security</p>", Categories: []string{"Linux"}}
 	cases := []struct {
 		include, exclude []string
