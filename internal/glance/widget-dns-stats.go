@@ -247,13 +247,11 @@ func fetchAdguardStats(ctx context.Context, instanceURL string, allowInsecure bo
 			continue
 		}
 
-		stats.TopBlockedDomains = append(stats.TopBlockedDomains, dnsStatsBlockedDomain{
-			Domain: firstDomain,
-		})
-
+		blockedDomain := dnsStatsBlockedDomain{Domain: firstDomain}
 		if stats.BlockedQueries > 0 {
-			stats.TopBlockedDomains[i].PercentBlocked = int(float64(domain[firstDomain]) / float64(responseJson.BlockedQueries) * 100)
+			blockedDomain.PercentBlocked = int(float64(domain[firstDomain]) / float64(responseJson.BlockedQueries) * 100)
 		}
+		stats.TopBlockedDomains = append(stats.TopBlockedDomains, blockedDomain)
 	}
 
 	if noGraph || stats.GraphUnavailableReason != "" {
@@ -604,25 +602,26 @@ func fetchPihole5Stats(ctx context.Context, instanceURL string, allowInsecure bo
 	}
 
 	if len(responseJson.TopBlockedDomains) > 0 {
-		domains := make([]dnsStatsBlockedDomain, 0, len(responseJson.TopBlockedDomains))
-
-		for domain, count := range responseJson.TopBlockedDomains {
-			blockedDomain := dnsStatsBlockedDomain{
-				Domain: domain,
-			}
-
-			if responseJson.BlockedQueries > 0 {
-				blockedDomain.PercentBlocked = int(float64(count) / float64(responseJson.BlockedQueries) * 100)
-			}
-
-			domains = append(domains, blockedDomain)
+		domains := make([]string, 0, len(responseJson.TopBlockedDomains))
+		for domain := range responseJson.TopBlockedDomains {
+			domains = append(domains, domain)
 		}
-
 		sort.Slice(domains, func(a, b int) bool {
-			return domains[a].PercentBlocked > domains[b].PercentBlocked
+			countA := responseJson.TopBlockedDomains[domains[a]]
+			countB := responseJson.TopBlockedDomains[domains[b]]
+			if countA == countB {
+				return domains[a] < domains[b]
+			}
+			return countA > countB
 		})
 
-		stats.TopBlockedDomains = domains[:min(len(domains), 5)]
+		for _, domain := range domains[:min(len(domains), 5)] {
+			blockedDomain := dnsStatsBlockedDomain{Domain: domain}
+			if stats.BlockedQueries > 0 {
+				blockedDomain.PercentBlocked = int(float64(responseJson.TopBlockedDomains[domain]) / float64(stats.BlockedQueries) * 100)
+			}
+			stats.TopBlockedDomains = append(stats.TopBlockedDomains, blockedDomain)
+		}
 	}
 
 	if noGraph {
@@ -1069,13 +1068,11 @@ func fetchTechnitiumStats(ctx context.Context, instanceUrl string, allowInsecure
 			continue
 		}
 
-		stats.TopBlockedDomains = append(stats.TopBlockedDomains, dnsStatsBlockedDomain{
-			Domain: firstDomain,
-		})
-
+		blockedDomain := dnsStatsBlockedDomain{Domain: firstDomain}
 		if stats.BlockedQueries > 0 {
-			stats.TopBlockedDomains[i].PercentBlocked = int(float64(domain.Count) / float64(responseJson.Response.Stats.BlockedQueries) * 100)
+			blockedDomain.PercentBlocked = int(float64(domain.Count) / float64(responseJson.Response.Stats.BlockedQueries) * 100)
 		}
+		stats.TopBlockedDomains = append(stats.TopBlockedDomains, blockedDomain)
 	}
 
 	if noGraph {

@@ -247,7 +247,7 @@ theme:
   `text-color`                        HSL
   -----------------------------------------------------------------------
 
-Arbitrary font declarations remain available through custom CSS.
+Arbitrary font declarations remain available through custom CSS. Built-in link arrows and collapsible-summary glyphs use the bundled JetBrains Mono font independently of ordinary text typography; custom CSS can still explicitly override their pseudo-elements.
 
 ## Page appearance
 

@@ -294,37 +294,47 @@ type githubReleaseResponseJson struct {
 	TagName     string `json:"tag_name"`
 	PublishedAt string `json:"published_at"`
 	HtmlUrl     string `json:"html_url"`
+	Draft       bool   `json:"draft"`
 	Reactions   struct {
 		Downvotes int `json:"-1"`
 	} `json:"reactions"`
 }
 
 func fetchLatestGithubRelease(ctx context.Context, request *releaseRequest, timeouts ...durationField) (*appRelease, error) {
-	var requestURL string
-	if !request.IncludePreleases {
-		requestURL = fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", request.Repository)
-	} else {
-		requestURL = fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=1", request.Repository)
-	}
-
-	httpRequest, err := http.NewRequestWithContext(ctx, "GET", requestURL, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	if request.token != nil {
-		httpRequest.Header.Add("Authorization", "Bearer "+(*request.token))
+	baseURL := fmt.Sprintf("https://api.github.com/repos/%s/releases", request.Repository)
+	client := newProviderHTTPClient(timeouts...)
+	newRequest := func(suffix string) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+suffix, nil)
+		if err != nil {
+			return nil, err
+		}
+		if request.token != nil {
+			req.Header.Set("Authorization", "Bearer "+(*request.token))
+		}
+		return req, nil
 	}
 
 	var response githubReleaseResponseJson
-
 	if !request.IncludePreleases {
-		response, err = decodeJsonFromRequest[githubReleaseResponseJson](newProviderHTTPClient(timeouts...), httpRequest)
+		httpRequest, err := newRequest("/latest")
+		if err != nil {
+			return nil, err
+		}
+		response, err = decodeJsonFromRequest[githubReleaseResponseJson](client, httpRequest)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		responses, err := decodeJsonFromRequest[[]githubReleaseResponseJson](newProviderHTTPClient(timeouts...), httpRequest)
+		fetchPage := func(query string) ([]githubReleaseResponseJson, error) {
+			httpRequest, err := newRequest(query)
+			if err != nil {
+				return nil, err
+			}
+			return decodeJsonFromRequest[[]githubReleaseResponseJson](client, httpRequest)
+		}
+		// Keep the ordinary one-result request. Only tokens that can see a
+		// leading draft need the larger paginated search.
+		responses, err := fetchPage("?per_page=1")
 		if err != nil {
 			return nil, err
 		}
@@ -332,8 +342,34 @@ func fetchLatestGithubRelease(ctx context.Context, request *releaseRequest, time
 		if len(responses) == 0 {
 			return nil, fmt.Errorf("no releases found for repository %s", request.Repository)
 		}
-
-		response = responses[0]
+		if !responses[0].Draft {
+			response = responses[0]
+		} else {
+			// Bound additional requests even if a provider keeps returning
+			// full pages. Never follow a provider-supplied pagination URL.
+			const pageSize = 100
+			const maxPages = 10
+			found := false
+			for page := 1; page <= maxPages && !found; page++ {
+				responses, err = fetchPage(fmt.Sprintf("?per_page=%d&page=%d", pageSize, page))
+				if err != nil {
+					return nil, err
+				}
+				for _, candidate := range responses {
+					if !candidate.Draft {
+						response = candidate
+						found = true
+						break
+					}
+				}
+				if !found && len(responses) < pageSize {
+					return nil, fmt.Errorf("no published releases found for repository %s", request.Repository)
+				}
+			}
+			if !found {
+				return nil, fmt.Errorf("published release search limit reached for repository %s", request.Repository)
+			}
+		}
 	}
 
 	return &appRelease{

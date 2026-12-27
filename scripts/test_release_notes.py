@@ -392,6 +392,49 @@ esac
         self.assertEqual(result.stdout, "published\n")
         self.assertIn("Verified GoReleaser completion", result.stderr)
 
+    def test_shipping_timing_preserves_arguments_status_and_output(self):
+        recipe = (
+            "timing-fixture:\n"
+            "\t@set -euo pipefail; $(shipping_timing); "
+            "stage_time fixture bash -c 'printf \"%s\\n\" \"$$1\"; exit \"$$2\"' "
+            "fixture 'private value' $(STATUS); printf 'continued\\n'\n"
+        )
+        for status in (0, 17):
+            with self.subTest(status=status):
+                result = self.make("timing-fixture", f"STATUS={status}", overrides=recipe)
+                self.assertEqual(result.returncode == 0, status == 0, result.stderr)
+                self.assertIn("private value\n", result.stdout)
+                self.assertNotIn("private value", result.stderr)
+                self.assertEqual("continued\n" in result.stdout, status == 0)
+                self.assertRegex(result.stderr, r"\[ship-timing\] start stage=fixture\n")
+                self.assertRegex(result.stderr, rf"\[ship-timing\] end stage=fixture elapsed=\d+s exit={status}\n")
+
+    def test_shipping_timing_reports_early_guard_failures(self):
+        for target in ("ship", "ship-nonruntime"):
+            with self.subTest(target=target):
+                result = self.make(target, "TITLE=")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stderr, rf"\[ship-timing\] total workflow={target} elapsed=\d+s exit=2\n")
+                self.assertFalse(self.trace.exists())
+
+    def test_shipping_timing_total_preserves_cleanup_and_status(self):
+        recipe = (
+            "timing-total-fixture:\n"
+            "\t@set -euo pipefail; $(shipping_timing); "
+            "ship_started=$$SECONDS; "
+            "trap 'ship_finish \"$$?\" fixture \"$(TEMP_FILE)\"' EXIT; "
+            "exit $(STATUS)\n"
+        )
+        for status in (0, 17):
+            with self.subTest(status=status):
+                temp = self.boundaries / "timing fixture"
+                temp.write_text("temporary")
+                result = self.make("timing-total-fixture", f"STATUS={status}",
+                                   f"TEMP_FILE={temp}", overrides=recipe)
+                self.assertEqual(result.returncode == 0, status == 0, result.stderr)
+                self.assertFalse(temp.exists())
+                self.assertRegex(result.stderr, rf"\[ship-timing\] total workflow=fixture elapsed=\d+s exit={status}\n")
+
     def test_ship_keeps_pr_body_and_notes_independent_and_stops_on_release_failure(self):
         self.git("update-ref", "refs/remotes/origin/dev", self.revision)
         self.git("switch", "-q", "dev")
@@ -433,6 +476,9 @@ fi
         self.assertIn("BODY_FILE=" + str(body), trace)
         self.assertIn("release-finish RELEASE_NOTES_FILE=/tmp/glance-release-notes.", trace)
         self.assertNotIn("deploy-finish", trace)
+        self.assertRegex(result.stderr, r"\[ship-timing\] end stage=formal-release-finish elapsed=\d+s exit=93\n")
+        self.assertRegex(result.stderr, r"\[ship-timing\] total workflow=ship elapsed=\d+s exit=93\n")
+        self.assertNotIn("start stage=deployment-and-synchronization", result.stderr)
         self.assertTrue(body.exists())
         self.assertEqual(self.notes.read_bytes(), NOTES)
         self.assertFalse(Path((self.repo / ".git/snapshot-path").read_text().strip()).exists())

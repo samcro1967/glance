@@ -29,7 +29,7 @@ case "$MODE" in
         ;;
     frontend-coverage)
         RUNNER="testdata/visual/frontend-check.js"
-        RUNNER_ARGS=(--coverage=/tmp/glance-frontend-coverage-main.json)
+        RUNNER_ARGS=()
         ACTIVITY="Frontend coverage check"
         ;;
     todo-navigation|todo-navigation-server)
@@ -70,11 +70,14 @@ case "$MODE" in
 esac
 
 fixture_dir=""
+coverage_dir=""
 cleanup() {
     rc=$?
     trap - EXIT INT TERM
 
-    rm -f /tmp/glance-frontend-coverage-main.json
+    if [ -n "$coverage_dir" ]; then
+        rm -rf -- "$coverage_dir"
+    fi
 
     echo
     echo "=== RUNNER CLEANUP ==="
@@ -98,6 +101,12 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 cd "$ROOT"
+
+if [ "$MODE" = "frontend-coverage" ]; then
+    coverage_dir="$(mktemp -d "${TMPDIR:-/tmp}/glance-frontend-coverage.XXXXXX")"
+    coverage_output="$coverage_dir/main.json"
+    RUNNER_ARGS=(--coverage="$coverage_output")
+fi
 
 if [ "$MODE" = "config-editor-gallery" ]; then
     export GLANCE_EDITOR_GALLERY="${GLANCE_EDITOR_GALLERY:-testdata/visual/screenshots/editor-review}"
@@ -212,3 +221,6 @@ else
     echo "=== CAPTURE VISUALS ==="
 fi
 node "$RUNNER" "${RUNNER_ARGS[@]}" "$@"
+if [ "$MODE" = "frontend-coverage" ]; then
+    node testdata/visual/frontend-coverage.js "$coverage_output"
+fi

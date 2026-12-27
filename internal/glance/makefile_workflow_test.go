@@ -98,7 +98,7 @@ func TestMakefileWorkflowFinishTargets(t *testing.T) {
 				`$(MAKE) pr-watch`,
 				`$(MAKE) pr-merge`,
 				`$(MAKE) post-merge`,
-				`$(MAKE) image-watch`,
+				`$(MAKE) image-post-merge PR="$$pr" IMAGE_SCAN=1`,
 				`$(MAKE) status`,
 			},
 		},
@@ -125,7 +125,7 @@ func TestMakefileWorkflowFinishTargets(t *testing.T) {
 				`$(MAKE) pr-watch`,
 				`$(MAKE) pr-merge`,
 				`$(MAKE) post-merge`,
-				`$(MAKE) image-watch`,
+				`$(MAKE) image-post-merge PR="$$pr"`,
 				`$(MAKE) status`,
 			},
 		},
@@ -260,7 +260,19 @@ func TestMakefileImageVulnerabilityVisibility(t *testing.T) {
 	requireRecipeFragmentsInOrder(
 		t,
 		prFinish,
+		`$(MAKE) image-post-merge PR="$$pr" IMAGE_SCAN=1`,
+	)
+
+	imagePostMerge := makeTargetRecipe(t, makefile, "image-post-merge")
+	requireRecipeFragmentsInOrder(
+		t,
+		imagePostMerge,
+		`--json mergeCommit`,
+		`python3 scripts/dev_image_policy.py`,
+		`case "$$decision" in`,
+		`watch)`,
 		`$(MAKE) image-watch`,
+		`if [ "$(IMAGE_SCAN)" = "1" ]; then`,
 		`$(MAKE) image-vuln IMAGE="$(DEPLOY_DEV_IMAGE)"`,
 	)
 
@@ -275,7 +287,7 @@ func TestMakefileImageVulnerabilityVisibility(t *testing.T) {
 
 	nonRuntime := makeTargetRecipe(t, makefile, "ship-nonruntime")
 	if strings.Contains(nonRuntime, "image-vuln") {
-		t.Fatal("ship-nonruntime must not invoke container vulnerability scanning")
+		t.Fatal("ship-nonruntime must not invoke container vulnerability scanning directly")
 	}
 }
 
@@ -504,6 +516,10 @@ func TestMakefileNonRuntimeShippingWorkflow(t *testing.T) {
 	makefile := readRepositoryMakefile(t)
 	ship := makeTargetRecipe(t, makefile, "ship-nonruntime")
 
+	if strings.Contains(makefile, "SKIP_IMAGE_WATCH") {
+		t.Fatal("shipping workflows must not override the shared image detection policy")
+	}
+
 	if strings.Contains(makefile, "ship-docs") {
 		t.Fatal("obsolete ship-docs workflow must not remain")
 	}
@@ -515,9 +531,9 @@ func TestMakefileNonRuntimeShippingWorkflow(t *testing.T) {
 		`python3 scripts/check_nonruntime_changes.py`,
 		`feature="ship/$$(git rev-parse --short=12 "$$dev_revision")"`,
 		`$(MAKE) push`,
-		`$(MAKE) pr-finish PR="$$feature_pr" SKIP_IMAGE_WATCH=1`,
+		`$(MAKE) pr-finish PR="$$feature_pr"`,
 		`$(MAKE) promote-finish PR="$$promotion_pr"`,
-		`$(MAKE) sync-finish PR="$$sync_pr" SKIP_IMAGE_WATCH=1`,
+		`$(MAKE) sync-finish PR="$$sync_pr"`,
 	)
 
 	for _, forbidden := range []string{

@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+var editorHTTPFixturePasswordHash = newTestFixturePasswordHash("synthetic-password")
+
 func configEditorHTTPFixture(t *testing.T) (*configEditor, string, string) {
 	t.Helper()
 	return configEditorHTTPFixtureWithContent(t, editPersistenceFixture)
@@ -34,6 +36,7 @@ func configEditorHTTPFixtureWithSourceTransform(t *testing.T, content string, re
 	t.Helper()
 	root, configDir, recoveryDir := configEditDiskFixture(t)
 	secret := base64.StdEncoding.EncodeToString(make([]byte, AUTH_SECRET_KEY_LENGTH))
+	passwordHash := editorHTTPFixturePasswordHash(t)
 	source := fmt.Sprintf(`
 server:
   host: 127.0.0.1
@@ -49,12 +52,12 @@ server:
 auth:
   secret-key: %s
   users:
-    writer: {password: synthetic-password}
-    second: {password: synthetic-password}
-    reader: {password: synthetic-password}
+    writer: {password-hash: %q}
+    second: {password-hash: %q}
+    reader: {password-hash: %q}
   config-inspector: {local-users: [writer, reader]}
   config-inspector-writers: {local-users: [writer, second]}
-`, recoveryDir, restrictedTemplates, secret) + content
+`, recoveryDir, restrictedTemplates, secret, passwordHash, passwordHash, passwordHash) + content
 	if transform != nil {
 		source = transform(source)
 	}
@@ -667,6 +670,7 @@ func TestConfigEditorCapabilityEnumerationLimits(t *testing.T) {
 		{"large read-only", 95, 12, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var body strings.Builder
 			body.WriteString("footer-micro-widgets:\n  left: []\n  right: []\npages:\n")
 			for i := 1; i <= tc.pages; i++ {

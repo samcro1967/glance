@@ -513,6 +513,14 @@ func TestConfigInspectorHotReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// These reload checks use signed sessions, not plaintext authentication.
+	// Keep the original shared fixture for password and redaction tests.
+	passwordHash := newTestFixturePasswordHash("inspector-fixture-password")(t)
+	plaintext := []byte("password: inspector-fixture-password")
+	if bytes.Count(original, plaintext) != 2 {
+		t.Fatal("unexpected hot-reload credential fixture")
+	}
+	original = bytes.ReplaceAll(original, plaintext, []byte("password-hash: \""+passwordHash+"\""))
 	provider := &oidctest.Server{}
 	oidcServer := httptest.NewUnstartedServer(provider)
 	provider.SetIssuer("https://" + oidcServer.Listener.Addr().String())
